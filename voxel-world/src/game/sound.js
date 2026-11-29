@@ -310,6 +310,19 @@ class SoundEngine {
     }
   }
 
+  // 钓鱼：抛竿时“嗖”一声，收竿时线轮转一下
+  cast() {
+    const d = this.out(null, 0.6);
+    if (!d) return;
+    this.burst(d, { type: 'bandpass', freq: 2200, q: 0.7, gain: 0.25, attack: 0.04, decay: 0.18 });
+  }
+
+  reel() {
+    const d = this.out(null, 0.6);
+    if (!d) return;
+    for (let i = 0; i < 6; i++) this.burst(d, { type: 'highpass', freq: 4000, q: 1, gain: 0.12, decay: 0.02, delay: i * 0.04 });
+  }
+
   pickup() {
     const d = this.out(null, 0.5);
     if (!d) return;

@@ -1,7 +1,7 @@
 import { BED, BRICK, CHEST, DIRT, GLASS, IRON_ORE, LEAVES, LOG, PLANKS, SAND, SANDSTONE, STONE, TORCH } from './blocks.js';
 import {
   APPLE, BERRIES, BREAD, BUCKET, COAL, IRON_INGOT, IRON_PICKAXE, PIE, STICK, STONE_AXE, STONE_HOE, STONE_PICKAXE, STONE_SHOVEL, WHEAT,
-  RAW_MEAT, COOKED_MEAT, DUCK_EGG, EGG_PANCAKE, DOOR_ITEM, LADDER_ITEM, SCALE, SCALE_ARMOR, IRON_ARMOR, addItem, countOf, takeItem,
+  RAW_MEAT, COOKED_MEAT, DUCK_EGG, EGG_PANCAKE, DOOR_ITEM, LADDER_ITEM, SCALE, SCALE_ARMOR, IRON_ARMOR, FISHING_ROD, RAW_FISH, GOLDFIN, COOKED_FISH, addItem, countOf, takeItem,
 } from './items.js';
 
 // 合成配方：不用摆位置，材料够就能合成
@@ -24,15 +24,18 @@ export const RECIPES = [
   { id: 'ironPickaxe', inputs: [[IRON_INGOT, 3], [STICK, 2]], output: [IRON_PICKAXE, 1], hint: '挖石头、矿石快 8 倍' },
   { id: 'scaleArmor', inputs: [[SCALE, 6]], output: [SCALE_ARMOR, 1], hint: '鳞片从沙漠里的沙丘蜥身上来；被咬、被撞、被扎少受 25% 伤害' },
   { id: 'ironArmor', inputs: [[IRON_INGOT, 5]], output: [IRON_ARMOR, 1], hint: '被咬、被撞、被扎少受 45% 伤害（放在背包里就自动穿上）' },
+  { id: 'fishingRod', inputs: [[STICK, 3], [WHEAT, 2]], output: [FISHING_ROD, 1], hint: '麦秆搓成钓线。放到快捷栏最后一格，对着水右键抛竿' },
   { id: 'bucket', inputs: [[IRON_INGOT, 3]], output: [BUCKET, 1], hint: '空桶对着水能装水，水桶能把水倒到别处' },
   { id: 'bread', inputs: [[WHEAT, 3]], output: [BREAD, 1], hint: '小麦要自己种：草方块里挖麦种，种在耕地上' },
   { id: 'cookedMeat', inputs: [[RAW_MEAT, 2], [COAL, 1]], output: [COOKED_MEAT, 2], hint: '生肉从动物身上来：绒耳兔、鬃毛野猪、圆圆鸭' },
+  { id: 'cookedFish', inputs: [[RAW_FISH, 2], [COAL, 1]], output: [COOKED_FISH, 2], hint: '用钓竿在平静的水里钓鱼' },
+  { id: 'cookedGoldfin', inputs: [[GOLDFIN, 1], [COAL, 1]], output: [COOKED_FISH, 2], hint: '金鳍鱼比较少见，一条能烤出两份' },
   { id: 'eggPancake', inputs: [[DUCK_EGG, 2], [WHEAT, 1], [COAL, 1]], output: [EGG_PANCAKE, 2], hint: '鸭蛋是圆圆鸭下在地上的，捡起来就行' },
   { id: 'pie', inputs: [[APPLE, 2], [BERRIES, 3], [COAL, 1]], output: [PIE, 1], hint: '苹果从树叶里来，野莓从草方块里挖；一个果派顶 5 个鸡腿' },
 ];
 
 // 工具只做一把就够（背包里已经有了就不能再做）
-const SINGLE = new Set([STONE_PICKAXE, STONE_SHOVEL, STONE_AXE, IRON_PICKAXE, STONE_HOE, SCALE_ARMOR, IRON_ARMOR]);
+const SINGLE = new Set([STONE_PICKAXE, STONE_SHOVEL, STONE_AXE, IRON_PICKAXE, STONE_HOE, SCALE_ARMOR, IRON_ARMOR, FISHING_ROD]);
 export function isSingle(recipe) {
   return SINGLE.has(recipe.output[0]);
 }

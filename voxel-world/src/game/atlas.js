@@ -600,6 +600,42 @@ function armor(base, dark) {
 painters[TILE.scaleArmor] = armor([206, 172, 104], [140, 108, 60]);
 painters[TILE.ironArmor] = armor([196, 200, 208], [110, 114, 124]);
 
+// 钓竿：斜着的竹竿，竿尖垂下一根线和红白浮漂
+painters[TILE.fishingRod] = (put, rand) => {
+  transparent(put);
+  for (let i = 1; i < 13; i++) {
+    const k = 1 + (rand() - 0.5) * 0.2;
+    const knot = i % 4 === 0;
+    put(i, 14 - i, (knot ? 120 : 176) * k, (knot ? 96 : 140) * k, (knot ? 50 : 72) * k);
+    put(i + 1, 14 - i, 128 * k, 96 * k, 50 * k);
+  }
+  for (let y = 3; y < 11; y++) put(13, y, 230, 230, 230);
+  put(12, 11, 220, 40, 40); put(13, 11, 220, 40, 40); put(14, 11, 220, 40, 40);
+  put(12, 12, 245, 245, 245); put(13, 12, 245, 245, 245); put(14, 12, 245, 245, 245);
+};
+// 鱼：侧面的鱼身、尾巴和眼睛
+function fish(body, belly, fin) {
+  return (put, rand) => {
+    transparent(put);
+    for (let y = 4; y < 13; y++) for (let x = 1; x < 12; x++) {
+      const d = Math.hypot((x - 6.5) / 5.2, (y - 8.2) / 3.6);
+      if (d > 1) continue;
+      const k = 1 + (rand() - 0.5) * 0.1;
+      const c = y > 9 ? belly : body;
+      put(x, y, c[0] * k, c[1] * k, c[2] * k);
+    }
+    for (let y = 5; y < 12; y++) {
+      const w = Math.abs(y - 8.2) < 1 ? 1 : 3;
+      for (let x = 12; x < 12 + w && x < 16; x++) put(x, y, fin[0], fin[1], fin[2]);
+    }
+    for (let x = 5; x < 9; x++) put(x, 4, fin[0], fin[1], fin[2]);
+    put(3, 7, 20, 20, 30);
+  };
+}
+painters[TILE.rawFish] = fish([120, 150, 170], [210, 222, 226], [90, 116, 136]);
+painters[TILE.goldfin] = fish([226, 170, 60], [246, 224, 160], [230, 110, 40]);
+painters[TILE.cookedFish] = fish([170, 108, 56], [206, 150, 86], [130, 80, 40]);
+
 export function createAtlasCanvas(seed = 2024) {
   const canvas = document.createElement('canvas');
   canvas.width = ATLAS_COLS * TILE_PX;

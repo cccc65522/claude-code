@@ -96,6 +96,10 @@ export const TILE = {
   scale: 56,
   scaleArmor: 57,
   ironArmor: 58,
+  fishingRod: 59,
+  rawFish: 60,
+  goldfin: 61,
+  cookedFish: 62,
 };
 
 const all = (t) => ({ top: t, side: t, bottom: t });

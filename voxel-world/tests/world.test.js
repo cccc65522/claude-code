@@ -1943,3 +1943,73 @@ test('护甲：放在背包里就生效，用最好的一件；只能做一件�
   assert.equal(countOf(inv, SCALE), 6);
   assert.equal(armorOf(inv), 0.45);
 });
+
+// ---------- 钓鱼 ----------
+import * as fishing from '../src/game/fishing.js';
+import { FISHING_ROD as ROD, RAW_FISH as FISH, GOLDFIN as GOLD, COOKED_FISH as COOKED_F, ITEMS as ALL_ITEMS } from '../src/game/items.js';
+import { RECIPES as ALL_RECIPES, craft as craftRecipe } from '../src/game/crafting.js';
+import { canUseCustomSlot as customOk } from '../src/game/home.js';
+import { WATER as W_SRC, flowId as flowOf } from '../src/game/blocks.js';
+
+test('钓鱼：只能抛到上面空着的平静水面上', () => {
+  const w = empty();
+  w.set(3, 5, 3, W_SRC);
+  assert.deepEqual(fishing.castTarget(w, [3, 5, 3]).pos.map((v) => Math.round(v * 100) / 100), [3.5, 5.88, 3.5]);
+  assert.ok(fishing.castTarget(w, null).error);
+  w.set(4, 5, 3, STONE);
+  assert.ok(fishing.castTarget(w, [4, 5, 3]).error);
+  w.set(5, 5, 3, flowOf(3));
+  assert.match(fishing.castTarget(w, [5, 5, 3]).error, /流动/);
+  w.set(3, 6, 3, GLASS);
+  assert.match(fishing.castTarget(w, [3, 5, 3]).error, /挡住/);
+});
+
+test('钓鱼：等一会儿咬钩，没及时收竿鱼就跑了；咬钩时收竿才钓得到', () => {
+  const r = () => 0.5;
+  const line = fishing.createLine([3.5, 5.88, 3.5], {}, r);
+  assert.equal(fishing.reel(line, r), null);
+  const wait = line.timer;
+  assert.ok(wait >= fishing.WAIT_SECONDS[0] && wait <= fishing.WAIT_SECONDS[1]);
+  let ev = null;
+  let t = 0;
+  while (!ev && t < 60) { ev = fishing.stepLine(line, 0.1, {}, r); t += 0.1; }
+  assert.equal(ev, 'bite');
+  assert.ok(fishing.bobberOffset(line) < -0.08, '咬钩时浮漂往下沉');
+  assert.equal(fishing.reel(line, () => 0), FISH);
+  assert.equal(fishing.reel(line, () => 0.7), GOLD);
+  // 不收竿：过一会儿鱼跑了，重新开始等
+  ev = null;
+  t = 0;
+  while (!ev && t < 5) { ev = fishing.stepLine(line, 0.1, {}, r); t += 0.1; }
+  assert.equal(ev, 'escaped');
+  assert.equal(line.phase, 'waiting');
+  assert.equal(fishing.reel(line, r), null);
+  // 下雨天等得短
+  const rainy = fishing.createLine([0, 0, 0], { raining: true }, r);
+  assert.ok(rainy.timer < wait);
+});
+
+test('钓鱼：掉落几率加起来是 1，走太远或水没了线就断', () => {
+  const sum = fishing.CATCHES.reduce((s, [, p]) => s + p, 0);
+  assert.ok(Math.abs(sum - 1) < 1e-9);
+  const w = empty();
+  w.set(3, 5, 3, W_SRC);
+  const line = fishing.createLine([3.5, 5.88, 3.5]);
+  assert.equal(fishing.lineBroken(w, line, [5, 6, 5]), false);
+  assert.equal(fishing.lineBroken(w, line, [3.5, 6, 3.5 + fishing.LINE_LENGTH + 1]), true);
+  w.set(3, 5, 3, AIR);
+  assert.equal(fishing.lineBroken(w, line, [5, 6, 5]), true);
+});
+
+test('钓鱼：钓竿能合成、能放到快捷栏，鱼能吃也能烤', () => {
+  const inv = { 100: 3, 113: 2 };
+  const rod = ALL_RECIPES.find((r) => r.output[0] === ROD);
+  assert.ok(craftRecipe(inv, rod));
+  assert.equal(inv[ROD], 1);
+  inv[100] = 3; inv[113] = 2;
+  assert.equal(craftRecipe(inv, rod), 0, '钓竿只做一把');
+  assert.ok(customOk(ROD));
+  assert.ok(ALL_ITEMS[FISH].food > 0 && ALL_ITEMS[GOLD].food > ALL_ITEMS[FISH].food && ALL_ITEMS[COOKED_F].food > ALL_ITEMS[GOLD].food);
+  assert.ok(ALL_RECIPES.some((r) => r.output[0] === COOKED_F && r.inputs.some(([id]) => id === FISH)));
+  assert.ok(ALL_RECIPES.some((r) => r.output[0] === COOKED_F && r.inputs.some(([id]) => id === GOLD)));
+});

@@ -18,7 +18,8 @@ import {
 import { digInfo, toolKindName } from '../game/tools.js';
 import { EXHAUSTION, addExhaustion, fallDamage, hurt, regenerate, updateAir, updateHunger } from '../game/health.js';
 import { attackDamage } from '../game/tools.js';
-import { COAL, DOOR_ITEM, LADDER_ITEM, SEEDS, STONE_HOE, armorOf, armoredDamage, bonusDrop } from '../game/items.js';
+import { COAL, DOOR_ITEM, FISHING_ROD, LADDER_ITEM, SEEDS, STONE_HOE, armorOf, armoredDamage, bonusDrop } from '../game/items.js';
+import { CAST_REACH, bobberOffset, castTarget, createLine, lineBroken, reel, stepLine } from '../game/fishing.js';
 import {
   damageMonster, rayHitMonster, shouldRemove, stepMonster, trySpawn, DISSOLVE_SECONDS, SUNLIT,
 } from '../game/monsters.js';
@@ -326,7 +327,7 @@ function Highlight({ targetRef, digRef }) {
   );
 }
 
-function Controller({ world, sim, renderer, materials, input, playerRef, selectedRef, modeRef, inventory, onInventory, onEdit, onMessage, statsRef, activeRef, onFlyingChange, timeRef, underwaterRef, digUiRef, hurtUiRef, onHealth, onDeath, onAir, onHunger, monsters, animals, peacefulRef, chests, onOpenChest, onSleep, map, weatherRef }) {
+function Controller({ world, sim, renderer, materials, input, playerRef, selectedRef, modeRef, inventory, onInventory, onEdit, onMessage, statsRef, activeRef, onFlyingChange, timeRef, underwaterRef, digUiRef, hurtUiRef, onHealth, onDeath, onAir, onHunger, monsters, animals, peacefulRef, chests, onOpenChest, onSleep, map, weatherRef, lineRef }) {
   const { camera } = useThree();
   const targetRef = useRef(null);
   const statsTimer = useRef(0);
@@ -402,6 +403,33 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
     addItem(inventory, WATER_BUCKET);
     onInventory();
     onEdit();
+  };
+
+  // 这个位置现在有没有在下雨（下雨天鱼更容易咬钩）
+  const rainingAt = (pos) => weatherRef.current.state === 'rain' && precipitationAt(world, Math.floor(pos[0]), Math.floor(pos[2])) === 'rain';
+
+  // 钓竿：没抛竿时对着水抛竿；浮漂在水里时右键收竿（咬钩时收竿才钓得到）
+  const fish = () => {
+    const line = lineRef.current;
+    if (line) {
+      lineRef.current = null;
+      sound.reel();
+      const got = reel(line);
+      if (got === null) return onMessage('什么也没钓到：等浮漂往下一沉、听到水声再收竿');
+      if (modeRef.current === 'survival') {
+        addItem(inventory, got);
+        addExhaustion(playerRef.current, EXHAUSTION.dig);
+        onInventory();
+      }
+      sound.pickup();
+      return onMessage(`钓到了${itemName(got)}！`);
+    }
+    const w = raycast(world, camera.position.toArray(), lookDir().toArray(), CAST_REACH, { liquids: true });
+    const r = castTarget(world, w && isLiquid(w.block) ? w.hit : null);
+    if (r.error) return onMessage(r.error);
+    lineRef.current = createLine(r.pos, { raining: rainingAt(r.pos) });
+    sound.cast();
+    sound.splash(r.pos, false);
   };
 
   // 用麦种对着草地 / 泥土 / 耕地右键：需要的话先用锄头翻土，再种下
@@ -505,6 +533,7 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
       if (selected === SEEDS) return onMessage('没有麦种了：挖草方块有时能挖到，收割小麦也会给');
       return onMessage(`没有${itemName(selected)}了，${selected < 100 ? '去背包里合成或者挖一些' : '可以在背包里合成'}`);
     }
+    if (selected === FISHING_ROD) return fish();
     if (selected === BUCKET) return fillBucket();
     if (selected === SEEDS) return plant(t);
     if (selected === DOOR_ITEM || selected === LADDER_ITEM) return build(t, selected);
@@ -650,6 +679,19 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
     const prev = sfx.current.lastPos ?? p.pos;
     const landed = stepPlayer(world, p, control, dt);
     const moving = Math.hypot(control.forward, control.right) > 0.1;
+    // 钓鱼：换了别的格子、走太远、水没了就把线收回来；咬钩时浮漂一沉、有水声
+    if (lineRef.current) {
+      const line = lineRef.current;
+      if (selectedRef.current !== FISHING_ROD || (modeRef.current === 'survival' && countOf(inventory, FISHING_ROD) <= 0) || p.health <= 0) {
+        lineRef.current = null;
+      } else if (lineBroken(world, line, p.pos)) {
+        lineRef.current = null;
+        onMessage('走得太远，钓线收回来了');
+      } else if (active) {
+        const ev = stepLine(line, dt, { raining: rainingAt(line.pos) });
+        if (ev === 'bite') sound.splash(line.pos, true);
+      }
+    }
     // 脚步、落地、落水、划水
     {
       const st = sfx.current;
@@ -1165,8 +1207,74 @@ function Animals({ animals, world }) {
   return <group ref={group} />;
 }
 
+// 钓线和浮漂：线从竿尖（画面右下角）垂到水面上的浮漂
+const LINE_POINTS = 16;
+const ROD_TIP = new THREE.Vector3(0.32, -0.14, -0.6); // 竿尖（相对镜头）
+const ROD_BASE = new THREE.Vector3(0.5, -0.5, -0.42);
+function FishingLine({ lineRef, selectedRef }) {
+  const { camera } = useThree();
+  const { bobber, line, rod } = useMemo(() => {
+    // 选着钓竿时画面右下角拿着的竿子
+    const rod = new THREE.Group();
+    const len = ROD_TIP.distanceTo(ROD_BASE);
+    const stick = new THREE.Mesh(new THREE.BoxGeometry(0.022, len, 0.022), new THREE.MeshLambertMaterial({ color: '#b58c4a' }));
+    stick.position.copy(ROD_BASE).add(ROD_TIP).multiplyScalar(0.5);
+    stick.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), ROD_TIP.clone().sub(ROD_BASE).normalize());
+    rod.add(stick);
+    const bobber = new THREE.Group();
+    const top = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.08, 0.12), new THREE.MeshLambertMaterial({ color: '#d83a2c' }));
+    top.position.y = 0.06;
+    const bottom = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.08, 0.12), new THREE.MeshLambertMaterial({ color: '#f4f1ea' }));
+    bottom.position.y = -0.02;
+    bobber.add(top, bottom);
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(LINE_POINTS * 3), 3));
+    const line = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: '#e8e8e8', transparent: true, opacity: 0.8 }));
+    line.frustumCulled = false;
+    return { bobber, line, rod };
+  }, []);
+  useEffect(() => () => {
+    for (const g of [bobber, rod]) g.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); });
+    line.geometry.dispose();
+    line.material.dispose();
+  }, [bobber, line]);
+  const tip = useMemo(() => new THREE.Vector3(), []);
+  useFrame(() => {
+    const l = lineRef.current;
+    rod.visible = selectedRef.current === FISHING_ROD;
+    if (rod.visible) {
+      rod.position.copy(camera.position);
+      rod.quaternion.copy(camera.quaternion);
+    }
+    bobber.visible = line.visible = Boolean(l);
+    if (!l) return;
+    const y = l.pos[1] + bobberOffset(l);
+    bobber.position.set(l.pos[0], y, l.pos[2]);
+    tip.copy(ROD_TIP).applyQuaternion(camera.quaternion).add(camera.position);
+    const arr = line.geometry.attributes.position.array;
+    const end = [l.pos[0], y + 0.1, l.pos[2]];
+    const dist = Math.hypot(end[0] - tip.x, end[1] - tip.y, end[2] - tip.z);
+    for (let i = 0; i < LINE_POINTS; i++) {
+      const t = i / (LINE_POINTS - 1);
+      const sag = Math.sin(Math.PI * t) * Math.min(1.2, dist * 0.08); // 线中间往下垂一点
+      arr[i * 3] = tip.x + (end[0] - tip.x) * t;
+      arr[i * 3 + 1] = tip.y + (end[1] - tip.y) * t - sag;
+      arr[i * 3 + 2] = tip.z + (end[2] - tip.z) * t;
+    }
+    line.geometry.attributes.position.needsUpdate = true;
+  });
+  return (
+    <>
+      <primitive object={rod} />
+      <primitive object={bobber} />
+      <primitive object={line} />
+    </>
+  );
+}
+
 function WorldScene(props) {
   const { world, texture } = props;
+  const lineRef = useRef(null); // 钓鱼时水面上的浮漂（不存档）
   const materials = useMemo(
     () => ({
       solid: withBlockLight(new THREE.MeshLambertMaterial({ map: texture, vertexColors: true, alphaTest: 0.5 })),
@@ -1192,7 +1300,7 @@ function WorldScene(props) {
     return r;
   }, [world, materials]); // eslint-disable-line react-hooks/exhaustive-deps
   // 开发服务器里方便调试：可以手动重建区块（打包后没有）
-  if (import.meta.env.DEV && window.__voxel) window.__voxel.renderer = renderer;
+  if (import.meta.env.DEV && window.__voxel) Object.assign(window.__voxel, { renderer, line: lineRef });
   useEffect(() => () => {
     renderer.dispose();
     Object.values(materials).forEach((m) => m.dispose());
@@ -1206,7 +1314,8 @@ function WorldScene(props) {
       <Precipitation world={world} weatherRef={props.weatherRef} />
       <Monsters monsters={props.monsters} world={world} />
       <Animals animals={props.animals} world={world} />
-      <Controller {...props} renderer={renderer} materials={materials} />
+      <FishingLine lineRef={lineRef} selectedRef={props.selectedRef} />
+      <Controller {...props} renderer={renderer} materials={materials} lineRef={lineRef} />
     </>
   );
 }
