@@ -100,6 +100,7 @@ export const TILE = {
   rawFish: 60,
   goldfin: 61,
   cookedFish: 62,
+  boat: 63,
 };
 
 const all = (t) => ({ top: t, side: t, bottom: t });

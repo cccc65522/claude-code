@@ -18,7 +18,8 @@ import {
 import { digInfo, toolKindName } from '../game/tools.js';
 import { EXHAUSTION, addExhaustion, fallDamage, hurt, regenerate, updateAir, updateHunger } from '../game/health.js';
 import { attackDamage } from '../game/tools.js';
-import { COAL, DOOR_ITEM, FISHING_ROD, LADDER_ITEM, SEEDS, STONE_HOE, armorOf, armoredDamage, bonusDrop } from '../game/items.js';
+import { BOAT, COAL, DOOR_ITEM, FISHING_ROD, LADDER_ITEM, SEEDS, STONE_HOE, armorOf, armoredDamage, bonusDrop } from '../game/items.js';
+import { boatPlacement, createBoat, dismountSpot, seatPosition, stepBoat } from '../game/boats.js';
 import { CAST_REACH, bobberOffset, castTarget, createLine, lineBroken, reel, stepLine } from '../game/fishing.js';
 import {
   damageMonster, rayHitMonster, shouldRemove, stepMonster, trySpawn, DISSOLVE_SECONDS, SUNLIT,
@@ -327,8 +328,9 @@ function Highlight({ targetRef, digRef }) {
   );
 }
 
-function Controller({ world, sim, renderer, materials, input, playerRef, selectedRef, modeRef, inventory, onInventory, onEdit, onMessage, statsRef, activeRef, onFlyingChange, timeRef, underwaterRef, digUiRef, hurtUiRef, onHealth, onDeath, onAir, onHunger, monsters, animals, peacefulRef, chests, onOpenChest, onSleep, map, weatherRef, lineRef }) {
+function Controller({ world, sim, renderer, materials, input, playerRef, selectedRef, modeRef, inventory, onInventory, onEdit, onMessage, statsRef, activeRef, onFlyingChange, timeRef, underwaterRef, digUiRef, hurtUiRef, onHealth, onDeath, onAir, onHunger, monsters, animals, peacefulRef, chests, onOpenChest, onSleep, map, weatherRef, lineRef, boats, onRidingChange }) {
   const { camera } = useThree();
+  const lastRiding = useRef(false);
   const targetRef = useRef(null);
   const statsTimer = useRef(0);
   const fluidTimer = useRef(0);
@@ -432,6 +434,56 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
     sound.splash(r.pos, false);
   };
 
+  // ---------- 小船 ----------
+  const placeBoat = () => {
+    const w = raycast(world, camera.position.toArray(), lookDir().toArray(), REACH, { liquids: true });
+    const r = boatPlacement(world, w && isLiquid(w.block) ? w.hit : null, boats);
+    if (r.error) return onMessage(r.error);
+    boats.push(createBoat(r.pos, playerRef.current.yaw));
+    sound.splash(r.pos, false);
+    if (modeRef.current === 'survival') {
+      takeItem(inventory, BOAT);
+      onInventory();
+    }
+    onMessage('右键坐上小船');
+    onEdit();
+  };
+
+  const board = (b) => {
+    const p = playerRef.current;
+    if (p.riding) return;
+    p.riding = b;
+    p.flying = false;
+    p.vel = [0, 0, 0];
+    lineRef.current = null;
+    sound.splash(b.pos, false);
+    onMessage('往前走就往镜头方向划（W / 摇杆），C 或“下船”按钮下来');
+  };
+
+  const dismount = () => {
+    const p = playerRef.current;
+    const b = p.riding;
+    if (!b) return;
+    p.riding = null;
+    p.pos = dismountSpot(world, b);
+    p.vel = [0, 0, 0];
+    p.fallStartY = null;
+  };
+
+  // 打一下就把船拆回背包（有人坐着的不行）
+  const breakBoat = (b) => {
+    if (playerRef.current.riding === b) return;
+    const i = boats.indexOf(b);
+    if (i < 0) return;
+    boats.splice(i, 1);
+    sound.block('wood', b.pos, 'break');
+    if (modeRef.current === 'survival') {
+      pickUp(BOAT);
+      onInventory();
+    }
+    onEdit();
+  };
+
   // 用麦种对着草地 / 泥土 / 耕地右键：需要的话先用锄头翻土，再种下
   const plant = (t) => {
     if (!t) return;
@@ -523,6 +575,7 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
     const survival = modeRef.current === 'survival';
     const selected = selectedRef.current;
     const target = entityInSight();
+    if (target?.boat) return board(target);
     if (target && isAnimal(target)) return feed(target);
     // 对着床 / 箱子右键是用它，不是放方块
     const use = t && BLOCKS[t.block]?.interact;
@@ -534,6 +587,7 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
       return onMessage(`没有${itemName(selected)}了，${selected < 100 ? '去背包里合成或者挖一些' : '可以在背包里合成'}`);
     }
     if (selected === FISHING_ROD) return fish();
+    if (selected === BOAT) return placeBoat();
     if (selected === BUCKET) return fillBucket();
     if (selected === SEEDS) return plant(t);
     if (selected === DOOR_ITEM || selected === LADDER_ITEM) return build(t, selected);
@@ -608,7 +662,7 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
   // 准星对着的怪物（比方块近才算）
   // 准星对着的怪物或动物（比方块近才算）。怪物只在生存模式里有。
   const entityInSight = () => {
-    const list = modeRef.current === 'survival' ? [...monsters, ...animals] : animals;
+    const list = modeRef.current === 'survival' ? [...monsters, ...animals, ...boats] : [...animals, ...boats];
     if (!list.length) return null;
     const hit = rayHitMonster(camera.position.toArray(), lookDir().toArray(), 3.5, list);
     const t = targetRef.current;
@@ -623,6 +677,7 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
     const survival = modeRef.current === 'survival';
     if (survival) addExhaustion(playerRef.current, EXHAUSTION.attack);
     const from = playerRef.current.pos;
+    if (e.boat) return breakBoat(e);
     if (isAnimal(e)) {
       sound.animal(e.species, e.pos, 'hit');
       if (!damageAnimal(e, attackDamage(inventory), from, { hostile: survival && !peacefulRef.current })) return;
@@ -677,7 +732,26 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
       sprint: k('ShiftLeft') || k('ShiftRight') || Math.hypot(move.x, move.y) > 0.95,
     };
     const prev = sfx.current.lastPos ?? p.pos;
-    const landed = stepPlayer(world, p, control, dt);
+    // 坐船：船跟着操作走，人坐在船上（不会摔、不会淹、不算走路）；按 C 下船
+    if (p.riding && (p.health <= 0 || !boats.includes(p.riding))) p.riding = null;
+    if (p.riding && active && control.down) dismount();
+    let landed = 0;
+    if (p.riding) {
+      stepBoat(world, p.riding, dt, active ? control : null, p.yaw);
+      p.pos = seatPosition(p.riding);
+      p.vel = [0, 0, 0];
+      p.onGround = true;
+      p.inWater = false;
+      p.fallStartY = null;
+    } else {
+      landed = stepPlayer(world, p, control, dt);
+    }
+    // 没人坐的船漂在水上慢慢停下
+    for (const b of boats) if (b !== p.riding) stepBoat(world, b, dt);
+    if (Boolean(p.riding) !== lastRiding.current) {
+      lastRiding.current = Boolean(p.riding);
+      onRidingChange?.(lastRiding.current);
+    }
     const moving = Math.hypot(control.forward, control.right) > 0.1;
     // 钓鱼：换了别的格子、走太远、水没了就把线收回来；咬钩时浮漂一沉、有水声
     if (lineRef.current) {
@@ -699,7 +773,7 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
       st.lastPos = [...p.pos];
       const feet = [p.pos[0], p.pos[1], p.pos[2]];
       const below = world.get(Math.floor(p.pos[0]), Math.floor(p.pos[1] - 0.05), Math.floor(p.pos[2]));
-      if (active && !p.flying && !p.inWater && stepFootsteps(st, moved, { onGround: p.onGround, sprinting: control.sprint })) {
+      if (active && !p.flying && !p.inWater && !p.riding && stepFootsteps(st, moved, { onGround: p.onGround, sprinting: control.sprint })) {
         sound.block(soundMaterial(below), feet, 'step');
       }
       if (landed > 1.2) sound.land(feet, landed);
@@ -956,7 +1030,7 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
           ? `  · ${precipitationAt(world, Math.floor(p.pos[0]), Math.floor(p.pos[2])) === 'snow' ? '下雪' : precipitationAt(world, Math.floor(p.pos[0]), Math.floor(p.pos[2])) === 'rain' ? WEATHER.rain.name : '阴天'}`
           : '') +
         (p.flying ? '  · 飞行中' : p.inWater ? '  · 游泳中' : '') +
-        ((e) => (e ? `  · 对准：${isAnimal(e) ? animalName(e) : '夜影'}` : t ? `  · 对准：${BLOCKS[t.block]?.name ?? '?'}` : ''))(entityInSight());
+        ((e) => (e ? `  · 对准：${e.boat ? '小船' : isAnimal(e) ? animalName(e) : '夜影'}` : t ? `  · 对准：${BLOCKS[t.block]?.name ?? '?'}` : ''))(entityInSight());
     }
   });
 
@@ -1207,6 +1281,56 @@ function Animals({ animals, world }) {
   return <group ref={group} />;
 }
 
+// 小船：船底、四面船舷和一根横梁
+function Boats({ boats, world }) {
+  const group = useRef();
+  const meshes = useRef(new Map());
+  const shared = useMemo(() => ({
+    bottom: box(1.1, 0.08, 1.7),
+    side: box(0.08, 0.36, 1.7),
+    end: box(1.1, 0.36, 0.08),
+    seat: box(1.0, 0.06, 0.24),
+    base: new THREE.Color('#a8763e'),
+  }), []);
+  useEffect(() => () => {
+    for (const obj of meshes.current.values()) obj.userData.mat.dispose();
+    meshes.current.clear();
+    for (const v of Object.values(shared)) v.dispose?.();
+  }, [shared]);
+  useFrame(() => {
+    const g = group.current;
+    if (!g) return;
+    for (const b of boats) {
+      let obj = meshes.current.get(b);
+      if (!obj) {
+        const mat = new THREE.MeshLambertMaterial({ color: shared.base.clone() });
+        obj = new THREE.Group();
+        obj.add(
+          part(shared.bottom, mat, 0, 0.04, 0),
+          part(shared.side, mat, -0.55, 0.22, 0),
+          part(shared.side, mat, 0.55, 0.22, 0),
+          part(shared.end, mat, 0, 0.22, -0.81),
+          part(shared.end, mat, 0, 0.22, 0.81),
+          part(shared.seat, mat, 0, 0.3, 0.15),
+        );
+        obj.userData = { mat };
+        meshes.current.set(b, obj);
+        g.add(obj);
+      }
+      obj.position.set(b.pos[0], b.pos[1], b.pos[2]);
+      obj.rotation.y = b.yaw;
+      obj.userData.mat.color.copy(shared.base).multiplyScalar(entityBrightness(world, b.pos, 1));
+    }
+    for (const [b, obj] of meshes.current) {
+      if (boats.includes(b)) continue;
+      g.remove(obj);
+      obj.userData.mat.dispose();
+      meshes.current.delete(b);
+    }
+  });
+  return <group ref={group} />;
+}
+
 // 钓线和浮漂：线从竿尖（画面右下角）垂到水面上的浮漂
 const LINE_POINTS = 16;
 const ROD_TIP = new THREE.Vector3(0.32, -0.14, -0.6); // 竿尖（相对镜头）
@@ -1314,6 +1438,7 @@ function WorldScene(props) {
       <Precipitation world={world} weatherRef={props.weatherRef} />
       <Monsters monsters={props.monsters} world={world} />
       <Animals animals={props.animals} world={world} />
+      <Boats boats={props.boats} world={world} />
       <FishingLine lineRef={lineRef} selectedRef={props.selectedRef} />
       <Controller {...props} renderer={renderer} materials={materials} lineRef={lineRef} />
     </>

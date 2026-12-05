@@ -636,6 +636,21 @@ painters[TILE.rawFish] = fish([120, 150, 170], [210, 222, 226], [90, 116, 136]);
 painters[TILE.goldfin] = fish([226, 170, 60], [246, 224, 160], [230, 110, 40]);
 painters[TILE.cookedFish] = fish([170, 108, 56], [206, 150, 86], [130, 80, 40]);
 
+// 小船：侧面看的木船，船舷深一点
+painters[TILE.boat] = (put, rand) => {
+  transparent(put);
+  for (let y = 7; y < 13; y++) {
+    const inset = y - 7 > 2 ? y - 9 : 0;
+    for (let x = 1 + inset; x < 15 - inset; x++) {
+      const k = 1 + (rand() - 0.5) * 0.15;
+      const rim = y === 7;
+      const plank = y % 2 === 0;
+      put(x, y, (rim ? 120 : plank ? 170 : 186) * k, (rim ? 82 : plank ? 124 : 138) * k, (rim ? 44 : plank ? 70 : 80) * k);
+    }
+  }
+  for (let y = 4; y < 7; y++) { put(4, y, 110, 76, 40); put(11, y, 110, 76, 40); } // 船桨
+};
+
 export function createAtlasCanvas(seed = 2024) {
   const canvas = document.createElement('canvas');
   canvas.width = ATLAS_COLS * TILE_PX;

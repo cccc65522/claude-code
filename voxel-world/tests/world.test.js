@@ -2013,3 +2013,86 @@ test('钓鱼：钓竿能合成、能放到快捷栏，鱼能吃也能烤', () =>
   assert.ok(ALL_RECIPES.some((r) => r.output[0] === COOKED_F && r.inputs.some(([id]) => id === FISH)));
   assert.ok(ALL_RECIPES.some((r) => r.output[0] === COOKED_F && r.inputs.some(([id]) => id === GOLD)));
 });
+
+// ---------- 小船 ----------
+import * as boatsMod from '../src/game/boats.js';
+import { BOAT as BOAT_ID } from '../src/game/items.js';
+
+// 一个 12x12 的水池（水面在 y=5 那一层），四周是一格高的岸
+function pond() {
+  const w = empty();
+  for (let x = 0; x < 16; x++) for (let z = 0; z < 16; z++) {
+    w.set(x, 4, z, STONE);
+    w.set(x, 5, z, x >= 2 && x < 14 && z >= 2 && z < 14 ? W_SRC : GRASS);
+  }
+  return w;
+}
+
+test('小船：只能放在上面空着的水面上，不能叠在一起', () => {
+  const w = pond();
+  const r = boatsMod.boatPlacement(w, [6, 5, 6]);
+  assert.ok(r.pos);
+  assert.ok(Math.abs(r.pos[1] - (5 + 0.88 - boatsMod.SINK)) < 1e-9);
+  assert.ok(boatsMod.boatPlacement(w, [1, 5, 1]).error, '草地上放不了');
+  assert.ok(boatsMod.boatPlacement(w, null).error);
+  const b = boatsMod.createBoat(r.pos);
+  assert.match(boatsMod.boatPlacement(w, [6, 5, 6], [b]).error, /已经有/);
+  assert.ok(boatsMod.boatPlacement(w, [9, 5, 9], [b]).pos);
+  w.set(9, 6, 9, STONE);
+  assert.ok(boatsMod.boatPlacement(w, [9, 5, 9]).error);
+});
+
+test('小船：浮在水面上，往前划比游泳快，撞到岸就停', () => {
+  const w = pond();
+  const b = boatsMod.createBoat([7.5, 5.73, 12.5], 0);
+  const start = b.pos[2];
+  for (let i = 0; i < 30; i++) boatsMod.stepBoat(w, b, 0.05, { forward: 1 }, 0); // 1.5 秒，朝 -z 划
+  assert.ok(b.afloat);
+  assert.ok(start - b.pos[2] > 4.5, `划了 ${start - b.pos[2]}`);
+  assert.ok(Math.abs(b.pos[1] - (5.88 - boatsMod.SINK)) < 0.05, '船浮在水面上');
+  for (let i = 0; i < 60; i++) boatsMod.stepBoat(w, b, 0.05, { forward: 1 }, 0);
+  assert.ok(b.pos[2] >= 2 + boatsMod.BOAT_HALF - 0.01, '撞到岸边停下');
+  // 松开以后慢慢停下
+  for (let i = 0; i < 100; i++) boatsMod.stepBoat(w, b, 0.05);
+  assert.ok(Math.hypot(b.vel[0], b.vel[2]) < 0.1);
+});
+
+test('小船：船头慢慢转向镜头方向，倒退比前进慢', () => {
+  const w = pond();
+  const b = boatsMod.createBoat([7.5, 5.73, 7.5], 0);
+  boatsMod.stepBoat(w, b, 0.1, { forward: 0 }, Math.PI / 2);
+  assert.ok(b.yaw > 0.3 && b.yaw < Math.PI / 2, '一下子转不过去');
+  for (let i = 0; i < 20; i++) boatsMod.stepBoat(w, b, 0.1, { forward: 0 }, Math.PI / 2);
+  assert.ok(Math.abs(b.yaw - Math.PI / 2) < 1e-6);
+  const c = boatsMod.createBoat([7.5, 5.73, 7.5], 0);
+  for (let i = 0; i < 20; i++) boatsMod.stepBoat(w, c, 0.05, { forward: -1 }, 0);
+  assert.ok(c.vel[2] > 0 && c.vel[2] <= boatsMod.BOAT_SPEED * 0.5 + 1e-9);
+});
+
+test('小船：搁浅在地上走得很慢，没水的地方会掉下去', () => {
+  const w = pond();
+  const b = boatsMod.createBoat([0.9, 9, 8.5], -Math.PI / 2); // 岸上空中，船头朝 +x
+  for (let i = 0; i < 40; i++) boatsMod.stepBoat(w, b, 0.05);
+  assert.ok(b.onGround && !b.afloat);
+  assert.ok(Math.abs(b.pos[1] - 6) < 0.01, '落在草地上');
+  const x0 = b.pos[0];
+  boatsMod.stepBoat(w, b, 0.5, { forward: 1 }, -Math.PI / 2);
+  assert.ok(b.pos[0] - x0 < boatsMod.BEACHED_SPEED * 0.5 + 0.01);
+});
+
+test('小船：下船找岸上能站的地方；存档读档', () => {
+  const w = pond();
+  const near = boatsMod.createBoat([2.6, 5.73, 8.5]);
+  const spot = boatsMod.dismountSpot(w, near);
+  assert.equal(w.get(Math.floor(spot[0]), Math.floor(spot[1]) - 1, Math.floor(spot[2])), GRASS);
+  assert.ok(Math.abs(spot[0] - 2.6) <= 2.5);
+  const far = boatsMod.createBoat([7.5, 5.73, 7.5]);
+  assert.ok(boatsMod.dismountSpot(w, far)[1] > far.pos[1], '找不到岸就站到船上面');
+  const saved = JSON.parse(JSON.stringify(boatsMod.serializeBoats([near, far])));
+  const back = boatsMod.deserializeBoats([...saved, [1, 2], ['x', 1, 1, 1], [999, 5, 5, 0]], w);
+  assert.equal(back.length, 2);
+  assert.deepEqual(back[0].pos, [2.6, 5.73, 8.5]);
+  assert.deepEqual(boatsMod.deserializeBoats(null, w), []);
+  assert.ok(customOk(BOAT_ID));
+  assert.ok(ALL_RECIPES.some((r) => r.output[0] === BOAT_ID));
+});

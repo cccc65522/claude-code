@@ -1,5 +1,5 @@
 import { BED, BLOCKS, CHEST } from './blocks.js';
-import { DOOR_ITEM, FISHING_ROD, ITEMS, LADDER_ITEM, SEEDS, addItem, countOf, itemName, sanitizeInventory, takeItem } from './items.js';
+import { BOAT, DOOR_ITEM, FISHING_ROD, ITEMS, LADDER_ITEM, SEEDS, addItem, countOf, itemName, sanitizeInventory, takeItem } from './items.js';
 
 // 家：床（睡觉、重生点）、箱子（存东西）、快捷栏最后一格（自选）。
 
@@ -41,7 +41,7 @@ export function canUseCustomSlot(id) {
 // 创造模式的方块选择器里列出的东西
 export function creativePalette() {
   const ids = Object.keys(BLOCKS).map(Number).filter(canUseCustomSlot);
-  return [...ids.sort((a, b) => a - b), SEEDS, DOOR_ITEM, LADDER_ITEM, FISHING_ROD];
+  return [...ids.sort((a, b) => a - b), SEEDS, DOOR_ITEM, LADDER_ITEM, FISHING_ROD, BOAT];
 }
 
 // ---------- 箱子 ----------

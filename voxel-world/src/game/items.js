@@ -32,6 +32,7 @@ export const RAW_FISH = 125;
 export const GOLDFIN = 126;
 export const COOKED_FISH = 127;
 export const FISHING_ROD = 128;
+export const BOAT = 129;
 
 export const ITEMS = {
   [STICK]: { name: '木棍', icon: TILE.stick },
@@ -66,6 +67,7 @@ export const ITEMS = {
   [RAW_FISH]: { name: '生鱼', icon: TILE.rawFish, food: 2 },
   [GOLDFIN]: { name: '金鳍鱼', icon: TILE.goldfin, food: 3 },
   [COOKED_FISH]: { name: '烤鱼', icon: TILE.cookedFish, food: 6 },
+  [BOAT]: { name: '小船', icon: TILE.boat, usable: true },
 };
 
 export function itemName(id) {
@@ -102,7 +104,7 @@ export const ITEM_ORDER = [
   DIRT, STONE, SAND, LOG, PLANKS, STICK, COAL, IRON_ORE, IRON_INGOT, LEAVES, GLASS, BRICK, TORCH,
   STONE_PICKAXE, IRON_PICKAXE, STONE_SHOVEL, STONE_AXE, STONE_HOE, BUCKET, WATER_BUCKET,
   SEEDS, WHEAT, APPLE, BERRIES, BREAD, PIE, RAW_MEAT, COOKED_MEAT, DUCK_EGG, EGG_PANCAKE, BED, CHEST, DOOR_ITEM, LADDER_ITEM, SCALE, SCALE_ARMOR, IRON_ARMOR,
-  FISHING_ROD, RAW_FISH, GOLDFIN, COOKED_FISH,
+  FISHING_ROD, RAW_FISH, GOLDFIN, COOKED_FISH, BOAT,
 ];
 
 // ---------- 食物 ----------
