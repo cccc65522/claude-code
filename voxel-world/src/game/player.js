@@ -90,7 +90,7 @@ function collides(world, pos, half, height) {
 }
 
 // 沿一个轴移动，撞到方块就贴着方块停下
-function moveAxis(world, p, axis, amount) {
+export function moveAxis(world, p, axis, amount) {
   if (amount === 0) return false;
   const half = halfOf(p);
   const height = heightOf(p);

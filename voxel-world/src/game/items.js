@@ -28,6 +28,11 @@ export const LADDER_ITEM = 121;
 export const SCALE = 122;
 export const SCALE_ARMOR = 123;
 export const IRON_ARMOR = 124;
+export const RAW_FISH = 125;
+export const GOLDFIN = 126;
+export const COOKED_FISH = 127;
+export const FISHING_ROD = 128;
+export const BOAT = 129;
 
 export const ITEMS = {
   [STICK]: { name: '木棍', icon: TILE.stick },
@@ -57,6 +62,12 @@ export const ITEMS = {
   // 护甲：放在背包里就自动穿上（用最好的那件），被咬、被撞、被扎时少受伤
   [SCALE_ARMOR]: { name: '鳞甲', icon: TILE.scaleArmor, armor: 0.25 },
   [IRON_ARMOR]: { name: '铁甲', icon: TILE.ironArmor, armor: 0.45 },
+  // 钓鱼：钓竿要放到快捷栏最后一格才能用（usable）
+  [FISHING_ROD]: { name: '钓竿', icon: TILE.fishingRod, usable: true },
+  [RAW_FISH]: { name: '生鱼', icon: TILE.rawFish, food: 2 },
+  [GOLDFIN]: { name: '金鳍鱼', icon: TILE.goldfin, food: 3 },
+  [COOKED_FISH]: { name: '烤鱼', icon: TILE.cookedFish, food: 6 },
+  [BOAT]: { name: '小船', icon: TILE.boat, usable: true },
 };
 
 export function itemName(id) {
@@ -93,10 +104,11 @@ export const ITEM_ORDER = [
   DIRT, STONE, SAND, LOG, PLANKS, STICK, COAL, IRON_ORE, IRON_INGOT, LEAVES, GLASS, BRICK, TORCH,
   STONE_PICKAXE, IRON_PICKAXE, STONE_SHOVEL, STONE_AXE, STONE_HOE, BUCKET, WATER_BUCKET,
   SEEDS, WHEAT, APPLE, BERRIES, BREAD, PIE, RAW_MEAT, COOKED_MEAT, DUCK_EGG, EGG_PANCAKE, BED, CHEST, DOOR_ITEM, LADDER_ITEM, SCALE, SCALE_ARMOR, IRON_ARMOR,
+  FISHING_ROD, RAW_FISH, GOLDFIN, COOKED_FISH, BOAT,
 ];
 
 // ---------- 食物 ----------
-export const FOODS = [APPLE, BERRIES, RAW_MEAT, BREAD, EGG_PANCAKE, COOKED_MEAT, PIE];
+export const FOODS = [APPLE, BERRIES, RAW_MEAT, RAW_FISH, GOLDFIN, BREAD, EGG_PANCAKE, COOKED_FISH, COOKED_MEAT, PIE];
 
 export function foodValue(id) {
   return ITEMS[id]?.food ?? 0;

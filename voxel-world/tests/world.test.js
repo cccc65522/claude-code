@@ -1943,3 +1943,156 @@ test('护甲：放在背包里就生效，用最好的一件；只能做一件�
   assert.equal(countOf(inv, SCALE), 6);
   assert.equal(armorOf(inv), 0.45);
 });
+
+// ---------- 钓鱼 ----------
+import * as fishing from '../src/game/fishing.js';
+import { FISHING_ROD as ROD, RAW_FISH as FISH, GOLDFIN as GOLD, COOKED_FISH as COOKED_F, ITEMS as ALL_ITEMS } from '../src/game/items.js';
+import { RECIPES as ALL_RECIPES, craft as craftRecipe } from '../src/game/crafting.js';
+import { canUseCustomSlot as customOk } from '../src/game/home.js';
+import { WATER as W_SRC, flowId as flowOf } from '../src/game/blocks.js';
+
+test('钓鱼：只能抛到上面空着的平静水面上', () => {
+  const w = empty();
+  w.set(3, 5, 3, W_SRC);
+  assert.deepEqual(fishing.castTarget(w, [3, 5, 3]).pos.map((v) => Math.round(v * 100) / 100), [3.5, 5.88, 3.5]);
+  assert.ok(fishing.castTarget(w, null).error);
+  w.set(4, 5, 3, STONE);
+  assert.ok(fishing.castTarget(w, [4, 5, 3]).error);
+  w.set(5, 5, 3, flowOf(3));
+  assert.match(fishing.castTarget(w, [5, 5, 3]).error, /流动/);
+  w.set(3, 6, 3, GLASS);
+  assert.match(fishing.castTarget(w, [3, 5, 3]).error, /挡住/);
+});
+
+test('钓鱼：等一会儿咬钩，没及时收竿鱼就跑了；咬钩时收竿才钓得到', () => {
+  const r = () => 0.5;
+  const line = fishing.createLine([3.5, 5.88, 3.5], {}, r);
+  assert.equal(fishing.reel(line, r), null);
+  const wait = line.timer;
+  assert.ok(wait >= fishing.WAIT_SECONDS[0] && wait <= fishing.WAIT_SECONDS[1]);
+  let ev = null;
+  let t = 0;
+  while (!ev && t < 60) { ev = fishing.stepLine(line, 0.1, {}, r); t += 0.1; }
+  assert.equal(ev, 'bite');
+  assert.ok(fishing.bobberOffset(line) < -0.08, '咬钩时浮漂往下沉');
+  assert.equal(fishing.reel(line, () => 0), FISH);
+  assert.equal(fishing.reel(line, () => 0.7), GOLD);
+  // 不收竿：过一会儿鱼跑了，重新开始等
+  ev = null;
+  t = 0;
+  while (!ev && t < 5) { ev = fishing.stepLine(line, 0.1, {}, r); t += 0.1; }
+  assert.equal(ev, 'escaped');
+  assert.equal(line.phase, 'waiting');
+  assert.equal(fishing.reel(line, r), null);
+  // 下雨天等得短
+  const rainy = fishing.createLine([0, 0, 0], { raining: true }, r);
+  assert.ok(rainy.timer < wait);
+});
+
+test('钓鱼：掉落几率加起来是 1，走太远或水没了线就断', () => {
+  const sum = fishing.CATCHES.reduce((s, [, p]) => s + p, 0);
+  assert.ok(Math.abs(sum - 1) < 1e-9);
+  const w = empty();
+  w.set(3, 5, 3, W_SRC);
+  const line = fishing.createLine([3.5, 5.88, 3.5]);
+  assert.equal(fishing.lineBroken(w, line, [5, 6, 5]), false);
+  assert.equal(fishing.lineBroken(w, line, [3.5, 6, 3.5 + fishing.LINE_LENGTH + 1]), true);
+  w.set(3, 5, 3, AIR);
+  assert.equal(fishing.lineBroken(w, line, [5, 6, 5]), true);
+});
+
+test('钓鱼：钓竿能合成、能放到快捷栏，鱼能吃也能烤', () => {
+  const inv = { 100: 3, 113: 2 };
+  const rod = ALL_RECIPES.find((r) => r.output[0] === ROD);
+  assert.ok(craftRecipe(inv, rod));
+  assert.equal(inv[ROD], 1);
+  inv[100] = 3; inv[113] = 2;
+  assert.equal(craftRecipe(inv, rod), 0, '钓竿只做一把');
+  assert.ok(customOk(ROD));
+  assert.ok(ALL_ITEMS[FISH].food > 0 && ALL_ITEMS[GOLD].food > ALL_ITEMS[FISH].food && ALL_ITEMS[COOKED_F].food > ALL_ITEMS[GOLD].food);
+  assert.ok(ALL_RECIPES.some((r) => r.output[0] === COOKED_F && r.inputs.some(([id]) => id === FISH)));
+  assert.ok(ALL_RECIPES.some((r) => r.output[0] === COOKED_F && r.inputs.some(([id]) => id === GOLD)));
+});
+
+// ---------- 小船 ----------
+import * as boatsMod from '../src/game/boats.js';
+import { BOAT as BOAT_ID } from '../src/game/items.js';
+
+// 一个 12x12 的水池（水面在 y=5 那一层），四周是一格高的岸
+function pond() {
+  const w = empty();
+  for (let x = 0; x < 16; x++) for (let z = 0; z < 16; z++) {
+    w.set(x, 4, z, STONE);
+    w.set(x, 5, z, x >= 2 && x < 14 && z >= 2 && z < 14 ? W_SRC : GRASS);
+  }
+  return w;
+}
+
+test('小船：只能放在上面空着的水面上，不能叠在一起', () => {
+  const w = pond();
+  const r = boatsMod.boatPlacement(w, [6, 5, 6]);
+  assert.ok(r.pos);
+  assert.ok(Math.abs(r.pos[1] - (5 + 0.88 - boatsMod.SINK)) < 1e-9);
+  assert.ok(boatsMod.boatPlacement(w, [1, 5, 1]).error, '草地上放不了');
+  assert.ok(boatsMod.boatPlacement(w, null).error);
+  const b = boatsMod.createBoat(r.pos);
+  assert.match(boatsMod.boatPlacement(w, [6, 5, 6], [b]).error, /已经有/);
+  assert.ok(boatsMod.boatPlacement(w, [9, 5, 9], [b]).pos);
+  w.set(9, 6, 9, STONE);
+  assert.ok(boatsMod.boatPlacement(w, [9, 5, 9]).error);
+});
+
+test('小船：浮在水面上，往前划比游泳快，撞到岸就停', () => {
+  const w = pond();
+  const b = boatsMod.createBoat([7.5, 5.73, 12.5], 0);
+  const start = b.pos[2];
+  for (let i = 0; i < 30; i++) boatsMod.stepBoat(w, b, 0.05, { forward: 1 }, 0); // 1.5 秒，朝 -z 划
+  assert.ok(b.afloat);
+  assert.ok(start - b.pos[2] > 4.5, `划了 ${start - b.pos[2]}`);
+  assert.ok(Math.abs(b.pos[1] - (5.88 - boatsMod.SINK)) < 0.05, '船浮在水面上');
+  for (let i = 0; i < 60; i++) boatsMod.stepBoat(w, b, 0.05, { forward: 1 }, 0);
+  assert.ok(b.pos[2] >= 2 + boatsMod.BOAT_HALF - 0.01, '撞到岸边停下');
+  // 松开以后慢慢停下
+  for (let i = 0; i < 100; i++) boatsMod.stepBoat(w, b, 0.05);
+  assert.ok(Math.hypot(b.vel[0], b.vel[2]) < 0.1);
+});
+
+test('小船：船头慢慢转向镜头方向，倒退比前进慢', () => {
+  const w = pond();
+  const b = boatsMod.createBoat([7.5, 5.73, 7.5], 0);
+  boatsMod.stepBoat(w, b, 0.1, { forward: 0 }, Math.PI / 2);
+  assert.ok(b.yaw > 0.3 && b.yaw < Math.PI / 2, '一下子转不过去');
+  for (let i = 0; i < 20; i++) boatsMod.stepBoat(w, b, 0.1, { forward: 0 }, Math.PI / 2);
+  assert.ok(Math.abs(b.yaw - Math.PI / 2) < 1e-6);
+  const c = boatsMod.createBoat([7.5, 5.73, 7.5], 0);
+  for (let i = 0; i < 20; i++) boatsMod.stepBoat(w, c, 0.05, { forward: -1 }, 0);
+  assert.ok(c.vel[2] > 0 && c.vel[2] <= boatsMod.BOAT_SPEED * 0.5 + 1e-9);
+});
+
+test('小船：搁浅在地上走得很慢，没水的地方会掉下去', () => {
+  const w = pond();
+  const b = boatsMod.createBoat([0.9, 9, 8.5], -Math.PI / 2); // 岸上空中，船头朝 +x
+  for (let i = 0; i < 40; i++) boatsMod.stepBoat(w, b, 0.05);
+  assert.ok(b.onGround && !b.afloat);
+  assert.ok(Math.abs(b.pos[1] - 6) < 0.01, '落在草地上');
+  const x0 = b.pos[0];
+  boatsMod.stepBoat(w, b, 0.5, { forward: 1 }, -Math.PI / 2);
+  assert.ok(b.pos[0] - x0 < boatsMod.BEACHED_SPEED * 0.5 + 0.01);
+});
+
+test('小船：下船找岸上能站的地方；存档读档', () => {
+  const w = pond();
+  const near = boatsMod.createBoat([2.6, 5.73, 8.5]);
+  const spot = boatsMod.dismountSpot(w, near);
+  assert.equal(w.get(Math.floor(spot[0]), Math.floor(spot[1]) - 1, Math.floor(spot[2])), GRASS);
+  assert.ok(Math.abs(spot[0] - 2.6) <= 2.5);
+  const far = boatsMod.createBoat([7.5, 5.73, 7.5]);
+  assert.ok(boatsMod.dismountSpot(w, far)[1] > far.pos[1], '找不到岸就站到船上面');
+  const saved = JSON.parse(JSON.stringify(boatsMod.serializeBoats([near, far])));
+  const back = boatsMod.deserializeBoats([...saved, [1, 2], ['x', 1, 1, 1], [999, 5, 5, 0]], w);
+  assert.equal(back.length, 2);
+  assert.deepEqual(back[0].pos, [2.6, 5.73, 8.5]);
+  assert.deepEqual(boatsMod.deserializeBoats(null, w), []);
+  assert.ok(customOk(BOAT_ID));
+  assert.ok(ALL_RECIPES.some((r) => r.output[0] === BOAT_ID));
+});
