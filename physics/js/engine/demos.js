@@ -309,4 +309,47 @@ DEMOS.push(
   }
 );
 
+DEMOS.push({
+  id: 'glass',
+  name: '玻璃房',
+  desc: '一颗铁球飞过来，撞穿玻璃窗，再砸进玻璃塔。玻璃按撞击点裂成碎片，碎片落地还会再碎。',
+  view: { x: 0, y: 3.6, w: 24, h: 9 },
+  build() {
+    const b = new SceneBuilder();
+    b.box(0, -0.5, 60, 1, { m: 'stone', fixed: true });
+    b.box(-2, 2.2, 0.1, 4.4, { m: 'glass', fixed: true });
+    b.box(-2, 4.5, 0.8, 0.2, { m: 'stone', fixed: true });
+    for (let r = 0; r < 5; r++) for (let c = 0; c < 3 - (r > 2 ? 1 : 0); c++) {
+      b.box(3.6 + c * 0.92 + (r > 2 ? 0.46 : 0), 0.45 + r * 0.9, 0.9, 0.88, { m: 'glass', sleep: true });
+    }
+    b.box(8.2, 0.9, 1.2, 1.8, { m: 'stone', fixed: true });
+    b.box(8.2, 2.0, 0.9, 0.4, { m: 'glass', sleep: true });
+    b.ball(-10, 2.2, 0.5, { m: 'metal', v: [22, 3] });
+    return b.scene();
+  }
+});
+
+DEMOS.push({
+  id: 'jelly',
+  name: '果冻',
+  desc: '软体：铁球砸进果冻垫子又被弹起来，几块形状各异的果冻掉下来、压扁、再弹回原形。运行时可以拖住果冻把它拉长。',
+  view: { x: 0, y: 4.2, w: 16, h: 10 },
+  build() {
+    const b = new SceneBuilder();
+    b.box(0, -0.5, 40, 1, { m: 'stone', fixed: true });
+    b.line([[8.6, 3.4], [5.2, 0.55]], 0.3, { fixed: true });
+    b.add({ shape: { t: 'box', w: 6, h: 0.9 }, x: -1, y: 0.47, a: 0, m: 'jelly' });
+    b.ball(-1.6, 6.5, 0.45, { m: 'metal' });
+    b.add({ shape: { t: 'box', w: 1.3, h: 1.3 }, x: -5.6, y: 5, a: 0.3, m: 'jelly', col: '#f39c4a' });
+    b.add({ shape: { t: 'circle', r: 0.65 }, x: 7.6, y: 5, a: 0, m: 'jelly', col: '#ef6f9a' });
+    const star = [];
+    for (let i = 0; i < 10; i++) {
+      const r = i % 2 ? 0.45 : 1, a = Math.PI / 2 + i * Math.PI / 5;
+      star.push(Math.round(r * Math.cos(a) * 1e4) / 1e4, Math.round(r * Math.sin(a) * 1e4) / 1e4);
+    }
+    b.add({ shape: { t: 'poly', pts: star }, x: 1.2, y: 7.5, a: 0, m: 'jelly', col: '#f7c948' });
+    return b.scene();
+  }
+});
+
 export const demo = id => DEMOS.find(d => d.id === id);

@@ -297,12 +297,18 @@ class App {
     if (limit) { toast(limit); this.invalidate(); return null; }
     spec.m = this.material;
     if (this.fixedNew && !this.levelMode) spec.fixed = true;
+    if (material(this.material).soft) {
+      if (spec.shape.t === 'line') { toast('果冻要画成封闭的形状'); this.invalidate(); return null; }
+      delete spec.fixed;
+    }
     this.beginEdit();
     const b = addBody(this.world, spec);
+    if (!b) { this.dropEdit(); return null; }
     if (this.levelMode) {
-      const problem = placementProblem(this.world, b, this.level);
+      const parts = b.soft ? b.soft.particles : [b];
+      const problem = parts.map(p => placementProblem(this.world, p, this.level)).find(Boolean);
       if (problem) {
-        this.world.destroyBody(b);
+        this.removeBody(b);
         this.dropEdit();
         toast(problem);
         return null;
@@ -351,6 +357,16 @@ class App {
   }
 
   removeBody(b) {
+    if (b.soft) {
+      // a jelly goes as a whole
+      const sb = b.soft;
+      if (this.selection?.body?.soft === sb) this.selection = null;
+      for (const p of sb.particles.slice()) {
+        for (const j of p.joints) if (this.selection?.joint === j) this.selection = null;
+        this.world.destroyBody(p);
+      }
+      return;
+    }
     if (b.ropeId) {
       for (const j of this.world.joints.slice()) if (j.ropeId === b.ropeId) this.world.destroyJoint(j);
     }
@@ -378,13 +394,39 @@ class App {
 
   // Topmost body under a world point (not the background).
   pickBody(x, y, forErase = false) {
-    const list = this.world.bodiesAt(x, y, b => (this.levelMode ? !b.locked : true));
     if (forErase && this.levelMode && this.levelPhase !== 'edit') return null;
-    return list[0] || null;
+    const list = this.world.bodiesAt(x, y, b => (this.levelMode ? !b.locked : true));
+    return list[0] || this.softAt(x, y);
   }
 
   bodiesAt(x, y) {
-    return this.world.bodiesAt(x, y);
+    const list = this.world.bodiesAt(x, y);
+    if (list.length) return list;
+    const s = this.softAt(x, y);
+    return s ? [s] : [];
+  }
+
+  // A point inside a jelly's skin but between its particles still means that jelly: returns its particle
+  // nearest to the point.
+  softAt(x, y) {
+    const softs = this.world.softBodies;
+    for (let k = softs.length - 1; k >= 0; k--) {
+      const sb = softs[k];
+      if (!sb.particles.length || (this.levelMode && sb.particles[0].locked)) continue;
+      const o = sb.outlinePoints();
+      let inside = false;
+      for (let i = 0, j = o.length - 1; i < o.length; j = i++) {
+        if ((o[i].y > y) !== (o[j].y > y) && x < (o[j].x - o[i].x) * (y - o[i].y) / (o[j].y - o[i].y) + o[i].x) inside = !inside;
+      }
+      if (!inside) continue;
+      let best = null, bestD = Infinity;
+      for (const p of sb.particles) {
+        const d = (p.x - x) * (p.x - x) + (p.y - y) * (p.y - y);
+        if (d < bestD) { bestD = d; best = p; }
+      }
+      return best;
+    }
+    return null;
   }
 
   // The joint drawn nearest to a screen point (within a finger's reach).
@@ -411,6 +453,7 @@ class App {
     const out = new Set([b]), stack = [b];
     while (stack.length) {
       const x = stack.pop();
+      if (x.soft) for (const p of x.soft.particles) if (!out.has(p)) { out.add(p); stack.push(p); }
       for (const j of x.joints) {
         if (j.type === 'mouse') continue;
         const o = j.bodyA === x ? j.bodyB : j.bodyA;
@@ -583,6 +626,10 @@ class App {
       const loud = material(mover.mat).sound === 'rubber' ? material(other.mat).sound : material(mover.mat).sound;
       this.sound.impact(loud, e.speed, mover.extent * 2);
       if (e.speed > 6 && i < 3) this.renderer.addEffect({ kind: 'spark', x: e.x, y: e.y, n: 4, dir: Math.random() * Math.PI * 2, size: Math.min(2, e.speed / 8), life: 320 });
+    }
+    for (const s of this.world.shatters) {
+      this.sound.shatter(s.size);
+      this.renderer.addEffect({ kind: 'shatter', x: s.x, y: s.y, size: s.size, seed: Math.random() * 6, life: 600 });
     }
   }
 
@@ -856,14 +903,21 @@ class App {
     }
     const close = h('button', { class: 'btn icon small', 'aria-label': '关闭', 'data-icon': 'close', onclick: () => this.select(null) });
     const parts = [];
-    if (s.body) {
+    if (s.body && s.body.soft) {
+      const sb = s.body.soft;
+      const mass = sb.particles.reduce((m, p) => m + p.mass, 0);
+      parts.push(h('h3', {}, '果冻', close));
+      parts.push(h('div', { class: 'sub' }, `${sb.particles.length} 个粒子 · ${mass.toFixed(2)} 千克。运行时拖住一边可以把它拉长。`));
+      if (this.editable(s.body)) parts.push(h('div', { class: 'row actions' }, h('button', { class: 'btn small danger', 'data-icon': 'trash', onclick: () => this.deleteSelection() }, h('span', {}, '删除'))));
+    } else if (s.body) {
       const b = s.body, sp = b.shapeSpec;
       const name = b.tag === 'link' ? '绳子的一节' : b.tag === 'ball' ? '小球' : SHAPE_NAMES[sp.t];
       const size = sp.t === 'circle' ? `半径 ${sp.r.toFixed(2)} 米` : sp.t === 'box' ? `${sp.w.toFixed(2)} × ${sp.h.toFixed(2)} 米` : `${b.fixtures.length} 块凸多边形`;
       parts.push(h('h3', {}, name, close));
       parts.push(h('div', { class: 'sub' }, b.isStatic ? `固定 · ${size}` : `${material(b.mat).name} · ${b.mass.toFixed(2)} 千克 · ${size}`));
       if (this.editable(b)) {
-        const mats = h('div', { class: 'mats' }, ...MATERIAL_KEYS.map(k => {
+        // a rigid body can't turn into jelly in place (jelly is made of particles)
+        const mats = h('div', { class: 'mats' }, ...MATERIAL_KEYS.filter(k => !MATERIALS[k].soft).map(k => {
           const c = h('button', { class: 'chip', role: 'radio', 'aria-checked': String(b.mat === k), onclick: () => {
             this.beginEdit();
             setMaterial(this.world, b, k);

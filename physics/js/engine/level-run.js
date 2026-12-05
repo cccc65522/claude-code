@@ -82,7 +82,8 @@ export function runLevel(level, user) {
 export function usage(world, level = null) {
   const u = { shapes: 0, pins: 0, motors: 0, ropes: 0, springs: 0, welds: 0 };
   u.water = world.fluid.n - (level?.scene.water ? level.scene.water.length / 4 : 0);
-  for (const b of world.bodies) if (!b.locked && b.tag !== 'link') u.shapes++;
+  for (const b of world.bodies) if (!b.locked && b.tag !== 'link' && b.tag !== 'jelly') u.shapes++;
+  for (const sb of world.softBodies) if (sb.particles.length && !sb.particles[0].locked) u.shapes++;
   for (const j of world.joints) {
     if (j.locked || !j.kind) continue;
     if (j.rope === 2) u.ropes++;

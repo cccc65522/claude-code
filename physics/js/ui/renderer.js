@@ -23,6 +23,15 @@ function shade(hex, k) {
   return `rgb(${r},${g},${b})`;
 }
 
+function polyBounds(pts) {
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (let i = 0; i < pts.length; i += 2) {
+    minX = Math.min(minX, pts[i]); maxX = Math.max(maxX, pts[i]);
+    minY = Math.min(minY, pts[i + 1]); maxY = Math.max(maxY, pts[i + 1]);
+  }
+  return { w: maxX - minX, h: maxY - minY };
+}
+
 export class Renderer {
   constructor(canvas, camera) {
     this.canvas = canvas;
@@ -88,8 +97,10 @@ export class Renderer {
     const px = 1 / this.camera.scale; // one screen pixel in local units
     this.bodyTransform(b, alpha);
     const mat = material(b.mat);
-    const fill = b.isStatic ? th.static : b.color || mat.color;
-    const edge = b.isStatic ? th.staticEdge : this.edgeColor(b);
+    const glass = mat.breakable === true;
+    // fixed things are drawn in the ground colour, except glass, which should always look like glass
+    const fill = b.isStatic && !glass ? th.static : b.color || mat.color;
+    const edge = b.isStatic && !glass ? th.staticEdge : this.edgeColor(b);
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
     if (b.tag === 'link' && spec.t === 'box' && spec.h <= 0.15) {
@@ -117,10 +128,28 @@ export class Renderer {
     } else {
       this.shapePath(spec);
       ctx.fillStyle = fill;
+      if (glass) ctx.globalAlpha = 0.55;
       ctx.fill();
+      ctx.globalAlpha = 1;
       ctx.strokeStyle = edge;
       ctx.lineWidth = Math.min(1.6 * px, 0.08);
       ctx.stroke();
+      if (glass && b.tag !== 'shard') {
+        // a couple of reflections
+        const bb = spec.t === 'circle' ? { w: spec.r * 2, h: spec.r * 2 } : spec.t === 'box' ? spec : polyBounds(spec.pts);
+        const k = Math.min(bb.w, bb.h) * 0.3;
+        ctx.save();
+        this.shapePath(spec);
+        ctx.clip();
+        ctx.strokeStyle = '#ffffff';
+        ctx.globalAlpha = 0.7;
+        ctx.lineWidth = Math.max(2 * px, k * 0.18);
+        ctx.beginPath();
+        ctx.moveTo(-bb.w * 0.35, bb.h * 0.5); ctx.lineTo(-bb.w * 0.35 + k, -bb.h * 0.5);
+        ctx.moveTo(-bb.w * 0.2, bb.h * 0.5); ctx.lineTo(-bb.w * 0.2 + k * 0.6, -bb.h * 0.5);
+        ctx.stroke();
+        ctx.restore();
+      }
       if (spec.t === 'circle') {
         // a mark so rotation is visible
         ctx.beginPath();
@@ -274,6 +303,56 @@ export class Renderer {
       ctx.fillStyle = ctx.strokeStyle;
       ctx.fill();
     }
+  }
+
+  // Jelly: a smooth skin through the outline particles, pushed out by their radius.
+  drawSoft(sb, alpha, selected) {
+    const pts = sb.outlinePoints(sb.particles[0].awake ? alpha : 1);
+    const n = pts.length;
+    if (n < 3) return;
+    const ctx = this.ctx, cam = this.camera, r = sb.particles[0].fixtures[0].shape.r;
+    this.screenTransform();
+    const sk = [];
+    let cx = 0, cy = 0;
+    for (let i = 0; i < n; i++) {
+      const a = pts[(i + n - 1) % n], b = pts[(i + 1) % n], p = pts[i];
+      let nx = b.y - a.y, ny = -(b.x - a.x);
+      const l = Math.hypot(nx, ny) || 1;
+      nx /= l; ny /= l;
+      sk.push(cam.toScreen(p.x + nx * r, p.y + ny * r));
+      cx += p.x; cy += p.y;
+    }
+    const mid = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+    ctx.beginPath();
+    let m = mid(sk[n - 1], sk[0]);
+    ctx.moveTo(m.x, m.y);
+    for (let i = 0; i < n; i++) {
+      m = mid(sk[i], sk[(i + 1) % n]);
+      ctx.quadraticCurveTo(sk[i].x, sk[i].y, m.x, m.y);
+    }
+    ctx.closePath();
+    const b0 = sb.particles[0];
+    const mat = material(b0.mat);
+    ctx.fillStyle = b0.color || mat.color;
+    ctx.globalAlpha = 0.82;
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = selected ? this.theme.accent : this.edgeColor(b0);
+    ctx.lineWidth = selected ? 3 : 1.6;
+    ctx.stroke();
+    // a glossy highlight up and to the left of the middle
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (const p of sk) { minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x); minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y); }
+    const w = maxX - minX, h = maxY - minY;
+    ctx.save();
+    ctx.clip();
+    ctx.fillStyle = '#ffffff';
+    ctx.globalAlpha = 0.35;
+    ctx.beginPath();
+    ctx.ellipse(minX + w * 0.3, minY + h * 0.25, Math.max(3, w * 0.16), Math.max(2, h * 0.08), -0.5, 0, TAU);
+    ctx.fill();
+    ctx.restore();
+    void cx; void cy;
   }
 
   // Water: every drop as a disc, all in one path, filled once so overlaps merge into one body of water.
@@ -475,6 +554,21 @@ export class Renderer {
           ctx.arc(c.x + Math.cos(a) * d, c.y - Math.sin(a) * d, 2 * (1 - t) + 0.5, 0, TAU);
           ctx.fill();
         }
+      } else if (e.kind === 'shatter') {
+        // glints flying out, and a quick flash
+        ctx.globalAlpha = 0.5 * (1 - t) * (1 - t);
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath(); ctx.arc(c.x, c.y, (0.3 + e.size * t) * cam.scale, 0, TAU); ctx.fill();
+        ctx.globalAlpha = 1 - t;
+        ctx.fillStyle = '#d9f1fa';
+        for (let i = 0; i < 14; i++) {
+          const a = i * 2.39996 + e.seed, d = (0.2 + e.size * 1.6 * t * (0.5 + (i % 3) * 0.25)) * cam.scale;
+          ctx.save();
+          ctx.translate(c.x + Math.cos(a) * d, c.y - Math.sin(a) * d + 120 * t * t);
+          ctx.rotate(a + t * 6);
+          ctx.fillRect(-3, -1, 6, 2);
+          ctx.restore();
+        }
       } else if (e.kind === 'win') {
         for (let i = 0; i < 24; i++) {
           const a = i / 24 * TAU, d = 20 + 160 * t;
@@ -546,7 +640,9 @@ export class Renderer {
     if (level) this.drawLevel(level, time);
     const view = this.camera.bounds();
     const pad = 2;
+    for (const sb of world.softBodies) this.drawSoft(sb, alpha, selection && selection.body && selection.body.soft === sb);
     for (const b of world.bodies) {
+      if (b.tag === 'jelly' && b.soft) continue; // drawn with its soft body
       if (b.fixtures.length) {
         const bb = b.bounds();
         if (bb.maxX < view.minX - pad || bb.minX > view.maxX + pad || bb.maxY < view.minY - pad || bb.minY > view.maxY + pad) continue;

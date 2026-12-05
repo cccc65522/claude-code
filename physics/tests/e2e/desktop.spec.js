@@ -364,3 +364,66 @@ test('water: pour into a cup while paused, it settles when played; erase and und
   expect(await page.evaluate(() => window.__zw.app.world.fluid.n)).toBe(n);
   expectNoProblems(problems);
 });
+
+test('glass: the cannonball smashes the window, shards fly, nothing errors', async ({ page }) => {
+  const problems = trackErrors(page);
+  await open(page, 'fresh&demo=glass');
+  const before = await page.evaluate(() => window.__zw.app.world.bodies.filter(b => b.mat === 'glass').length);
+  const broke = await page.evaluate(() => {
+    const { app } = window.__zw;
+    app.play();
+    app.running = false;
+    let n = 0;
+    for (let i = 0; i < 90; i++) { app.stepOnce(); n += app.world.shatters.length; }
+    app.invalidate();
+    return n;
+  });
+  expect(broke).toBeGreaterThan(3);
+  const after = await page.evaluate(() => window.__zw.app.world.bodies.filter(b => b.mat === 'glass').length);
+  expect(after).toBeGreaterThan(before + 20);
+  // glass is in the material picker
+  await expect(page.locator('#matbar [data-mat="glass"]')).toBeVisible();
+  expectNoProblems(problems);
+});
+
+test('jelly: draw a soft box, it squashes and stands back up; select and erase it as one piece', async ({ page }) => {
+  const problems = trackErrors(page);
+  await open(page);
+  await setView(page, VIEW);
+  await tool(page, 'box');
+  await page.locator('#matbar [data-mat="jelly"]').click();
+  await drag(page, [[-1, 4], [1, 2.6]]);
+  const info = await page.evaluate(() => {
+    const w = window.__zw.app.world;
+    return { soft: w.softBodies.length, particles: w.bodies.filter(b => b.tag === 'jelly').length };
+  });
+  expect(info.soft).toBe(1);
+  expect(info.particles).toBeGreaterThan(20);
+  await fastForward(page, 180);
+  // pause, then find a spot inside the jelly that is between its particles
+  const h = await page.evaluate(() => {
+    const { app } = window.__zw;
+    app.pause();
+    const sb = app.world.softBodies[0];
+    const ys = sb.particles.map(p => p.y), xs = sb.particles.map(p => p.x);
+    const box = { low: Math.min(...ys), high: Math.max(...ys), left: Math.min(...xs), right: Math.max(...xs) };
+    for (let y = box.low + 0.3; y < box.high - 0.3; y += 0.02) {
+      for (let x = box.left + 0.3; x < box.right - 0.3; x += 0.02) {
+        if (!app.world.bodiesAt(x, y).length) return { ...box, gap: [x, y] };
+      }
+    }
+    return box;
+  });
+  expect(h.low).toBeGreaterThan(0.05);
+  expect(h.high - h.low).toBeGreaterThan(1.1);
+  expect(h.gap, 'there is a gap between the particles').toBeTruthy();
+  await tool(page, 'hand');
+  await click(page, ...h.gap);
+  await expect(page.locator('#inspector h3')).toContainText('果冻');
+  await tool(page, 'eraser');
+  await click(page, ...h.gap);
+  expect(await page.evaluate(() => [window.__zw.app.world.softBodies.length, window.__zw.app.world.bodies.length])).toEqual([0, 1]);
+  await page.keyboard.press('Control+z');
+  expect(await page.evaluate(() => window.__zw.app.world.softBodies.length)).toBe(1);
+  expectNoProblems(problems);
+});

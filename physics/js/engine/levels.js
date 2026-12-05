@@ -331,6 +331,33 @@ LEVELS.push({
   }
 });
 
+LEVELS.push({
+  id: 'window',
+  name: '破窗',
+  hint: '小球被一块玻璃托着。在左边画个重东西砸下去，把玻璃砸碎。',
+  tools: ['box', 'circle', 'draw'],
+  limits: { shapes: 1 },
+  time: 15,
+  view: { x: 0, y: 3.5, w: 14, h: 9 },
+  goal: { x: 1.15, y: 0.7, w: 2.6, h: 1.4 },
+  noDraw: [{ x: 2.2, y: 5.6, w: 5.6, h: 5.6 }, { x: 1.15, y: 1, w: 3.6, h: 2 }],
+  build() {
+    const b = new SceneBuilder();
+    b.box(0, -0.5, 30, 1, S);
+    b.box(-2.3, 1.5, 0.3, 3, S);
+    b.box(3.3, 1.5, 0.3, 3, S);
+    b.line([[-0.25, 1.5], [-0.25, 0.1], [2.55, 0.1], [2.55, 1.5]], 0.16, S);
+    b.box(0.5, 3.1, 5.3, 0.2, { ...S, m: 'glass' });
+    b.ball(1.3, 3.55, 0.35, BALL);
+    return b.scene();
+  },
+  solution() {
+    const u = user();
+    u.box(-1.2, 6, 0.9, 0.9, { m: 'stone' });
+    return { bodies: u.bodies, joints: [] };
+  }
+});
+
 function prepare(l) {
   if (!l.scene) {
     l.scene = l.build();
