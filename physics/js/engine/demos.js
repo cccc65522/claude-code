@@ -309,4 +309,24 @@ DEMOS.push(
   }
 );
 
+DEMOS.push({
+  id: 'glass',
+  name: '玻璃房',
+  desc: '一颗铁球飞过来，撞穿玻璃窗，再砸进玻璃塔。玻璃按撞击点裂成碎片，碎片落地还会再碎。',
+  view: { x: 0, y: 3.6, w: 24, h: 9 },
+  build() {
+    const b = new SceneBuilder();
+    b.box(0, -0.5, 60, 1, { m: 'stone', fixed: true });
+    b.box(-2, 2.2, 0.1, 4.4, { m: 'glass', fixed: true });
+    b.box(-2, 4.5, 0.8, 0.2, { m: 'stone', fixed: true });
+    for (let r = 0; r < 5; r++) for (let c = 0; c < 3 - (r > 2 ? 1 : 0); c++) {
+      b.box(3.6 + c * 0.92 + (r > 2 ? 0.46 : 0), 0.45 + r * 0.9, 0.9, 0.88, { m: 'glass', sleep: true });
+    }
+    b.box(8.2, 0.9, 1.2, 1.8, { m: 'stone', fixed: true });
+    b.box(8.2, 2.0, 0.9, 0.4, { m: 'glass', sleep: true });
+    b.ball(-10, 2.2, 0.5, { m: 'metal', v: [22, 3] });
+    return b.scene();
+  }
+});
+
 export const demo = id => DEMOS.find(d => d.id === id);

@@ -364,3 +364,24 @@ test('water: pour into a cup while paused, it settles when played; erase and und
   expect(await page.evaluate(() => window.__zw.app.world.fluid.n)).toBe(n);
   expectNoProblems(problems);
 });
+
+test('glass: the cannonball smashes the window, shards fly, nothing errors', async ({ page }) => {
+  const problems = trackErrors(page);
+  await open(page, 'fresh&demo=glass');
+  const before = await page.evaluate(() => window.__zw.app.world.bodies.filter(b => b.mat === 'glass').length);
+  const broke = await page.evaluate(() => {
+    const { app } = window.__zw;
+    app.play();
+    app.running = false;
+    let n = 0;
+    for (let i = 0; i < 90; i++) { app.stepOnce(); n += app.world.shatters.length; }
+    app.invalidate();
+    return n;
+  });
+  expect(broke).toBeGreaterThan(3);
+  const after = await page.evaluate(() => window.__zw.app.world.bodies.filter(b => b.mat === 'glass').length);
+  expect(after).toBeGreaterThan(before + 20);
+  // glass is in the material picker
+  await expect(page.locator('#matbar [data-mat="glass"]')).toBeVisible();
+  expectNoProblems(problems);
+});

@@ -23,6 +23,15 @@ function shade(hex, k) {
   return `rgb(${r},${g},${b})`;
 }
 
+function polyBounds(pts) {
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (let i = 0; i < pts.length; i += 2) {
+    minX = Math.min(minX, pts[i]); maxX = Math.max(maxX, pts[i]);
+    minY = Math.min(minY, pts[i + 1]); maxY = Math.max(maxY, pts[i + 1]);
+  }
+  return { w: maxX - minX, h: maxY - minY };
+}
+
 export class Renderer {
   constructor(canvas, camera) {
     this.canvas = canvas;
@@ -88,8 +97,10 @@ export class Renderer {
     const px = 1 / this.camera.scale; // one screen pixel in local units
     this.bodyTransform(b, alpha);
     const mat = material(b.mat);
-    const fill = b.isStatic ? th.static : b.color || mat.color;
-    const edge = b.isStatic ? th.staticEdge : this.edgeColor(b);
+    const glass = mat.breakable === true;
+    // fixed things are drawn in the ground colour, except glass, which should always look like glass
+    const fill = b.isStatic && !glass ? th.static : b.color || mat.color;
+    const edge = b.isStatic && !glass ? th.staticEdge : this.edgeColor(b);
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
     if (b.tag === 'link' && spec.t === 'box' && spec.h <= 0.15) {
@@ -117,10 +128,28 @@ export class Renderer {
     } else {
       this.shapePath(spec);
       ctx.fillStyle = fill;
+      if (glass) ctx.globalAlpha = 0.55;
       ctx.fill();
+      ctx.globalAlpha = 1;
       ctx.strokeStyle = edge;
       ctx.lineWidth = Math.min(1.6 * px, 0.08);
       ctx.stroke();
+      if (glass && b.tag !== 'shard') {
+        // a couple of reflections
+        const bb = spec.t === 'circle' ? { w: spec.r * 2, h: spec.r * 2 } : spec.t === 'box' ? spec : polyBounds(spec.pts);
+        const k = Math.min(bb.w, bb.h) * 0.3;
+        ctx.save();
+        this.shapePath(spec);
+        ctx.clip();
+        ctx.strokeStyle = '#ffffff';
+        ctx.globalAlpha = 0.7;
+        ctx.lineWidth = Math.max(2 * px, k * 0.18);
+        ctx.beginPath();
+        ctx.moveTo(-bb.w * 0.35, bb.h * 0.5); ctx.lineTo(-bb.w * 0.35 + k, -bb.h * 0.5);
+        ctx.moveTo(-bb.w * 0.2, bb.h * 0.5); ctx.lineTo(-bb.w * 0.2 + k * 0.6, -bb.h * 0.5);
+        ctx.stroke();
+        ctx.restore();
+      }
       if (spec.t === 'circle') {
         // a mark so rotation is visible
         ctx.beginPath();
@@ -474,6 +503,21 @@ export class Renderer {
           ctx.beginPath();
           ctx.arc(c.x + Math.cos(a) * d, c.y - Math.sin(a) * d, 2 * (1 - t) + 0.5, 0, TAU);
           ctx.fill();
+        }
+      } else if (e.kind === 'shatter') {
+        // glints flying out, and a quick flash
+        ctx.globalAlpha = 0.5 * (1 - t) * (1 - t);
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath(); ctx.arc(c.x, c.y, (0.3 + e.size * t) * cam.scale, 0, TAU); ctx.fill();
+        ctx.globalAlpha = 1 - t;
+        ctx.fillStyle = '#d9f1fa';
+        for (let i = 0; i < 14; i++) {
+          const a = i * 2.39996 + e.seed, d = (0.2 + e.size * 1.6 * t * (0.5 + (i % 3) * 0.25)) * cam.scale;
+          ctx.save();
+          ctx.translate(c.x + Math.cos(a) * d, c.y - Math.sin(a) * d + 120 * t * t);
+          ctx.rotate(a + t * 6);
+          ctx.fillRect(-3, -1, 6, 2);
+          ctx.restore();
         }
       } else if (e.kind === 'win') {
         for (let i = 0; i < 24; i++) {

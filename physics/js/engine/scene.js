@@ -14,6 +14,7 @@ import { World, STATIC } from './world.js';
 import { circle, box, polygon, convexHull } from './shapes.js';
 import { decompose } from './geometry.js';
 import { material } from './materials.js';
+import { breakGlass } from './fracture.js';
 
 export const SCENE_VERSION = 1;
 
@@ -84,6 +85,7 @@ export function addBody(world, spec) {
   b.color = spec.col || null;
   b.group = spec.grp ?? 0;
   b.ropeId = spec.rid || 0;
+  if (mat.breakable) world.fracture = breakGlass;
   for (const s of shapesFor(spec.shape)) {
     b.addFixture(s, { density: mat.density, friction: mat.friction, restitution: mat.restitution, group: spec.grp ?? (spec.tag === 'link' ? -1 : 0) });
   }
@@ -94,6 +96,7 @@ export function addBody(world, spec) {
 export function setMaterial(world, b, key) {
   const mat = material(key);
   b.mat = key;
+  if (mat.breakable) world.fracture = breakGlass;
   b.gravityScale = mat.gravityScale ?? 1;
   b.linearDamping = mat.gravityScale < 0 ? 1.2 : 0;
   for (const f of b.fixtures) {

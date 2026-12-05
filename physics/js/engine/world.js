@@ -267,6 +267,8 @@ export class World {
     this.time = 0;
     this.stepCount = 0;
     this.impacts = [];
+    this.shatters = []; // glass broken in the last step (filled by the fracture hook)
+    this.fracture = null; // set by scene.js when the world holds breakable bodies
     this.ground = new Body(this, { type: 'static' });
     this.ground.id = 0;
     this.stats = { contacts: 0, awake: 0, ms: 0 };
@@ -526,6 +528,7 @@ export class World {
     if (this.moveBuffer.length) this.updatePairs();
     this.updateContacts(dt);
     this.solve(dt);
+    if (this.fracture) this.fracture(this);
     this.fluid.step(dt);
     this.updatePairs();
     this.time += dt;
@@ -619,7 +622,7 @@ export class World {
       const nx = m.nx, ny = m.ny, tx = ny, ty = -nx;
       c.soft = mA === 0 || mB === 0 ? ctx.staticSoft : ctx.contactSoft;
       if (c.rolling > 0) c.rollMass = iA + iB > 0 ? 1 / (iA + iB) : 0;
-      let impact = 0, ix = 0, iy = 0;
+      let impact = 0, ix = 0, iy = 0, inm = 0;
       for (let i = 0; i < m.count; i++) {
         const p = m.p[i];
         const rax = p.x - A.cx, ray = p.y - A.cy, rbx = p.x - B.cx, rby = p.y - B.cy;
@@ -635,9 +638,14 @@ export class World {
         const dvy = B.vy + B.w * rbx - A.vy - A.w * rax;
         p.relVel = dvx * nx + dvy * ny;
         p.maxNi = 0;
-        if (-p.relVel > impact) { impact = -p.relVel; ix = p.x; iy = p.y; }
+        if (-p.relVel > impact) { impact = -p.relVel; ix = p.x; iy = p.y; inm = p.nm; }
       }
-      if (impact > IMPACT_SPEED) this.impacts.push({ x: ix, y: iy, speed: impact, a: c.fA, b: c.fB });
+      if (impact > IMPACT_SPEED) {
+        this.impacts.push({
+          x: ix, y: iy, speed: impact, nm: inm, a: c.fA, b: c.fB,
+          preA: { vx: A.vx, vy: A.vy, w: A.w }, preB: { vx: B.vx, vy: B.vy, w: B.w }
+        });
+      }
     }
   }
 

@@ -584,6 +584,10 @@ class App {
       this.sound.impact(loud, e.speed, mover.extent * 2);
       if (e.speed > 6 && i < 3) this.renderer.addEffect({ kind: 'spark', x: e.x, y: e.y, n: 4, dir: Math.random() * Math.PI * 2, size: Math.min(2, e.speed / 8), life: 320 });
     }
+    for (const s of this.world.shatters) {
+      this.sound.shatter(s.size);
+      this.renderer.addEffect({ kind: 'shatter', x: s.x, y: s.y, size: s.size, seed: Math.random() * 6, life: 600 });
+    }
   }
 
   frame(now) {
