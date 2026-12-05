@@ -13,7 +13,11 @@ export interface PinSpec {
   side: Side;
   /** Short text drawn next to the pin (flip-flop D/C/Q, chip pin labels …). */
   label?: string;
+  /** Bus pins carry several bits (default 1). Wires only join pins of equal width. */
+  width?: number;
 }
+
+export const pinWidth = (p: { width?: number }): number => p.width ?? 1;
 
 export interface PartSpec {
   w: number;
@@ -59,6 +63,10 @@ export const KIND_NAME: Record<PartKind, string> = {
   rom: 'ROM',
   ram: 'RAM',
   reg: '寄存器',
+  tunnel: '标签',
+  bin: '数值输入',
+  num: '数值显示',
+  split: '分线器',
   chip: '芯片',
   text: '文字'
 };
@@ -196,6 +204,15 @@ export function partSpec(part: Part, project?: Project): PartSpec {
       };
     case 'rom': {
       const { a, d } = memBits(part);
+      if (part.bus)
+        return {
+          w: 6,
+          h: 4,
+          pins: [
+            { name: 'a', dir: 'in', x: 0, y: 1, side: 'W', label: 'A', width: a },
+            { name: 'd', dir: 'out', x: 6, y: 1, side: 'E', label: 'D', width: d }
+          ]
+        };
       const h = Math.max(a, d) + 2;
       return {
         w: 6,
@@ -208,6 +225,18 @@ export function partSpec(part: Part, project?: Project): PartSpec {
     }
     case 'ram': {
       const { a, d } = memBits(part);
+      if (part.bus)
+        return {
+          w: 7,
+          h: 6,
+          pins: [
+            { name: 'a', dir: 'in', x: 0, y: 1, side: 'W', label: 'A', width: a },
+            { name: 'i', dir: 'in', x: 0, y: 3, side: 'W', label: 'I', width: d },
+            { name: 'we', dir: 'in', x: 2, y: 6, side: 'S', label: 'WE' },
+            { name: 'c', dir: 'in', x: 5, y: 6, side: 'S', label: '>' },
+            { name: 'o', dir: 'out', x: 7, y: 1, side: 'E', label: 'O', width: d }
+          ]
+        };
       const h = a + d + 4;
       return {
         w: 7,
@@ -223,6 +252,18 @@ export function partSpec(part: Part, project?: Project): PartSpec {
     }
     case 'reg': {
       const { d } = memBits(part);
+      if (part.bus)
+        return {
+          w: 6,
+          h: 5,
+          pins: [
+            { name: 'd', dir: 'in', x: 0, y: 1, side: 'W', label: 'D', width: d },
+            { name: 'c', dir: 'in', x: 0, y: 3, side: 'W', label: '>' },
+            { name: 'en', dir: 'in', x: 2, y: 5, side: 'S', label: 'EN' },
+            { name: 'clr', dir: 'in', x: 4, y: 5, side: 'S', label: 'R' },
+            { name: 'q', dir: 'out', x: 6, y: 1, side: 'E', label: 'Q', width: d }
+          ]
+        };
       const h = d + 4;
       return {
         w: 6,
@@ -256,6 +297,27 @@ export function partSpec(part: Part, project?: Project): PartSpec {
     case 'text': {
       const { w, h } = textSize(part.text ?? '');
       return { w, h, pins: [] };
+    }
+    case 'bin':
+      return { w: 4, h: 2, pins: [{ name: 'o', dir: 'out', x: 4, y: 1, side: 'E', width: memBits(part).d }] };
+    case 'num':
+      return { w: 6, h: 2, pins: [{ name: 'i', dir: 'in', x: 0, y: 1, side: 'W', width: memBits(part).d }] };
+    case 'split': {
+      const { d } = memBits(part);
+      return {
+        w: 2,
+        h: d + 1,
+        pins: [
+          { name: 'bus', dir: 'in', x: 0, y: 1, side: 'W', width: d },
+          ...Array.from({ length: d }, (_, i) => ({ name: `b${i}`, dir: 'out' as const, x: 2, y: 1 + i, side: 'E' as const, label: String(i) }))
+        ]
+      };
+    }
+    case 'tunnel': {
+      const len = [...(part.label ?? '')].reduce((s, ch) => s + (ch.charCodeAt(0) > 0x2e80 ? 1.6 : 0.9), 0);
+      // A tunnel carries a bus when given a width (dbits); plain tunnels are one bit.
+      const width = part.dbits ? memBits(part).d : 1;
+      return { w: Math.max(3, Math.ceil(len * 0.6) + 2), h: 2, pins: [{ name: 'p', dir: 'in', x: 0, y: 1, side: 'W', ...(width > 1 ? { width } : {}) }] };
     }
   }
 }
