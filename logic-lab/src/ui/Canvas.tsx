@@ -2,6 +2,7 @@
 // selection, and interacting with switches and buttons while the simulation runs.
 import { useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent, type PointerEvent as RPointerEvent, type ReactElement } from 'react';
 import { findCircuit } from '../engine/compile.ts';
+import { criticalPath } from '../engine/analyze.ts';
 import { bendAxis, pathD, route, type Pt } from '../engine/geometry.ts';
 import { memBits, partBounds, partSpec, pinWidth, placedPins, type PartSpec, type PlacedPin } from '../engine/parts.ts';
 import type { Part, PartKind, PinRef, Project } from '../engine/types.ts';
@@ -57,6 +58,19 @@ export function Canvas() {
   const pendingPin = useEditor((s) => s.pendingPin);
   /** Netlist path prefix when looking inside a chip instance of the running circuit. */
   const prefix = useEditor(livePrefix);
+  const showCritical = useEditor((s) => s.showCritical);
+  const nl = simctl.nl;
+  // Nets and on-screen parts of the longest combinational path (parts inside a chip mark the chip).
+  const critical = useMemo(() => {
+    if (!showCritical) return null;
+    const cp = criticalPath(nl);
+    const parts = new Set<string>();
+    for (const i of cp.comps) {
+      const path = nl.comps[i].path;
+      if (path.startsWith(prefix)) parts.add(path.slice(prefix.length).split('/')[0]);
+    }
+    return { nets: new Set(cp.nets), parts };
+  }, [showCritical, nl, prefix]);
   const views = useEditor((s) => s.views);
   useSimVersion();
   const circuit = findCircuit(project, editing) ?? project.main;
@@ -437,11 +451,12 @@ export function Canvas() {
     const val = width > 1 ? busSummary(bits) : bits[0];
     const net = sim.nl.pinNet.get(`${prefix}${wire.a.part}:${wire.a.pin}${width > 1 ? '#0' : ''}`);
     const osc = net !== undefined && unstable.has(net);
+    const crit = !!critical && net !== undefined && critical.nets.has(net);
     const sel = selWireSet.has(wire.id);
     const d = pathD(pts);
     const word = width > 1 ? busNumber(bits) : null;
     return (
-      <g key={wire.id} className={`wire ${valClass(val)}${width > 1 ? ' bus' : ''}${sel ? ' selected' : ''}${osc ? ' osc' : ''}`} data-wire-id={wire.id}>
+      <g key={wire.id} className={`wire ${valClass(val)}${width > 1 ? ' bus' : ''}${sel ? ' selected' : ''}${osc ? ' osc' : ''}${crit ? ' critical' : ''}`} data-wire-id={wire.id}>
         <path className="wire-hit" d={d} data-wire={wire.id} />
         {sel && <path className="wire-halo" d={d} />}
         <path className="wire-line" d={d} />
@@ -479,6 +494,7 @@ export function Canvas() {
         chipName={def?.name}
         missing={part.kind === 'chip' && !def}
         word={word}
+        critical={!!critical?.parts.has(part.id)}
         dx={moving ? drag!.dx : 0}
         dy={moving ? drag!.dy : 0}
         dragging={moving}

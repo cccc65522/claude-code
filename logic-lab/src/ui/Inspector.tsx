@@ -95,6 +95,10 @@ function MemoryProps({ part }: { part: Part }) {
         <span>{k === 'reg' ? '位数' : '数据位数'}</span>
         <Stepper value={d} min={MEM_LIMITS.dbits[0]} max={MEM_LIMITS.dbits[1]} label="数据位数" onChange={(v) => updatePart(part.id, { dbits: v })} />
       </label>
+      <label className="check-field">
+        <input type="checkbox" checked={!!part.bus} onChange={(e) => updatePart(part.id, { bus: e.target.checked || undefined })} data-testid="bus-pins" />
+        <span>总线引脚：{k === 'reg' ? '数据进、出' : k === 'rom' ? '地址、数据' : '地址、写入数据、读出数据'}各用一根总线（可以直接接数值输入/显示）</span>
+      </label>
       {k === 'rom' && (
         <label className="field">
           <span>内容（十六进制，从地址 0 开始，空格或换行分隔）</span>
@@ -297,6 +301,12 @@ function PartProps({ part }: { part: Part }) {
       {(k === 'dff' || k === 'jkff' || k === 'tff') && <p className="tip">在时钟输入的上升沿（0→1）动作。底部的 R 是异步清零端，接 1 时 Q 立即变 0，可以不接。</p>}
       {(k === 'rom' || k === 'ram' || k === 'reg') && <MemoryProps part={part} />}
       {(k === 'bin' || k === 'num' || k === 'split') && <BusProps part={part} />}
+      {k === 'tunnel' && (
+        <label className="field">
+          <span>位宽（1 是普通导线，2–8 是总线；同名标签位宽要一致）</span>
+          <Stepper value={part.dbits ?? 1} min={1} max={MEM_LIMITS.dbits[1]} label="位宽" onChange={(v) => updatePart(part.id, { dbits: v > 1 ? v : undefined })} />
+        </label>
+      )}
       {k === 'tri' && <p className="tip">EN=1 时输出等于输入；EN=0 时输出高阻（Z），不影响导线上的其他信号。</p>}
       {k === 'mux' && <p className="tip">S=0 选输入 0，S=1 选输入 1。</p>}
       {k === 'chip' && def && (
@@ -379,6 +389,7 @@ function CircuitInfo() {
   // The running netlist belongs to the simulated circuit, which differs while looking inside an instance.
   const live = useEditor((s) => s.live);
   const stats = circuitStats(project, editing, live ? undefined : simctl.nl);
+  const showCritical = useEditor((s) => s.showCritical);
   return (
     <div className="props">
       <h2>{editing === MAIN_ID ? (workspace.mode === 'level' ? '闯关电路' : '主电路') : '芯片'}</h2>
@@ -404,6 +415,16 @@ function CircuitInfo() {
         <dt>最长门级路径</dt>
         <dd>{stats.depth} 级</dd>
       </dl>
+      {stats.depth > 0 && (
+        <button
+          className={`btn wide${showCritical ? ' on' : ''}`}
+          onClick={() => store.set({ showCritical: !showCritical })}
+          data-testid="critical"
+          title="信号要穿过最多门的那条路径，决定了电路最快能跑多快"
+        >
+          {showCritical ? '隐藏关键路径' : '在图上标出关键路径'}
+        </button>
+      )}
       {editing === MAIN_ID && workspace.mode === 'free' && c.parts.some((p) => p.kind === 'in' || p.kind === 'out') && (
         <button className="btn wide" onClick={() => createChip(currentCircuit(), c.name === '主电路' ? '新芯片' : c.name)}>
           把当前电路复制为芯片

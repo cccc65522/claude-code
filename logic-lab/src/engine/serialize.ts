@@ -44,6 +44,7 @@ function cleanPart(raw: unknown): Part | null {
   const text = str(r.text, 2000);
   if (text !== undefined) part.text = text;
   if (r.locked === true) part.locked = true;
+  if (r.bus === true) part.bus = true;
   if (typeof r.key === 'string' && isBindableKey(r.key)) part.key = r.key;
   const num = int(r.num, 0, 255);
   if (num !== undefined) part.num = num;

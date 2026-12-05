@@ -63,6 +63,8 @@ export interface Part {
   data?: number[];
   /** Number input: current value. */
   num?: number;
+  /** Registers and memories: one bus pin per group (address, data) instead of one pin per bit. */
+  bus?: boolean;
 }
 
 export interface PinRef {

@@ -1,7 +1,7 @@
 // SVG drawing of every kind of part, in grid units. The body is drawn in the part's
 // local (unrotated) frame and rotated; labels and readouts are drawn upright on top.
 import { memo, type ReactNode } from 'react';
-import { KIND_NAME, memBits, type PartSpec } from '../engine/parts.ts';
+import { KIND_NAME, memBits, pinWidth, type PartSpec } from '../engine/parts.ts';
 import type { Part } from '../engine/types.ts';
 import { VAL_NAME, type Val } from '../engine/values.ts';
 
@@ -81,6 +81,8 @@ export interface PartViewProps {
   dy?: number;
   /** Number shown by a number input / display ("hex|dec" for displays). */
   word?: string;
+  /** On the highlighted critical path. */
+  critical?: boolean;
 }
 
 function hexDigit(vals: Val[]): string {
@@ -88,7 +90,7 @@ function hexDigit(vals: Val[]): string {
   return (vals[0] + 2 * vals[1] + 4 * vals[2] + 8 * vals[3]).toString(16).toUpperCase();
 }
 
-function PartViewImpl({ part, spec, selected, vals, pressed, chipName, missing, dx = 0, dy = 0, dragging, word }: PartViewProps) {
+function PartViewImpl({ part, spec, selected, vals, pressed, chipName, missing, dx = 0, dy = 0, dragging, word, critical }: PartViewProps) {
   const { w, h } = spec;
   const W = part.rot % 2 ? h : w;
   const H = part.rot % 2 ? w : h;
@@ -239,9 +241,9 @@ function PartViewImpl({ part, spec, selected, vals, pressed, chipName, missing, 
         <>
           {spec.pins.map((p) =>
             p.side === 'W' ? (
-              <line key={p.name} className="stub" x1={0} y1={p.y} x2={0.5} y2={p.y} />
+              <line key={p.name} className={pinWidth(p) > 1 ? 'stub bus-stub' : 'stub'} x1={0} y1={p.y} x2={0.5} y2={p.y} />
             ) : p.side === 'E' ? (
-              <line key={p.name} className="stub" x1={w - 0.5} y1={p.y} x2={w} y2={p.y} />
+              <line key={p.name} className={pinWidth(p) > 1 ? 'stub bus-stub' : 'stub'} x1={w - 0.5} y1={p.y} x2={w} y2={p.y} />
             ) : (
               <line key={p.name} className="stub" x1={p.x} y1={h - 0.3} x2={p.x} y2={h} />
             )
@@ -335,7 +337,7 @@ function PartViewImpl({ part, spec, selected, vals, pressed, chipName, missing, 
       );
       break;
     case 'tunnel':
-      body = <path className="body tunnel" d={`M0.2 1 L1.1 0.2 H${w - 0.2} V1.8 H1.1 Z`} />;
+      body = <path className={`body tunnel${part.dbits && part.dbits > 1 ? ' bus' : ''}`} d={`M0.2 1 L1.1 0.2 H${w - 0.2} V1.8 H1.1 Z`} />;
       upright = (
         <text className="tunnel-text" x={part.rot === 2 ? W / 2 - 0.4 : part.rot % 2 ? W / 2 : W / 2 + 0.45} y={H / 2 + 0.33}>
           {part.label}
@@ -359,7 +361,7 @@ function PartViewImpl({ part, spec, selected, vals, pressed, chipName, missing, 
   const transform = rotationTransform(part.rot, w, h);
   return (
     <g
-      className={`part kind-${k}${selected ? ' selected' : ''}${dragging ? ' dragging' : ''}`}
+      className={`part kind-${k}${selected ? ' selected' : ''}${dragging ? ' dragging' : ''}${critical ? ' critical' : ''}`}
       transform={`translate(${part.x + dx} ${part.y + dy})`}
       data-part={part.id}
     >
@@ -391,7 +393,7 @@ function PartViewImpl({ part, spec, selected, vals, pressed, chipName, missing, 
 
 export const PartView = memo(PartViewImpl, (a, b) => {
   if (a.part !== b.part || a.spec !== b.spec || a.selected !== b.selected || a.pressed !== b.pressed) return false;
-  if (a.chipName !== b.chipName || a.missing !== b.missing || a.dx !== b.dx || a.dy !== b.dy || a.dragging !== b.dragging || a.word !== b.word) return false;
+  if (a.chipName !== b.chipName || a.missing !== b.missing || a.dx !== b.dx || a.dy !== b.dy || a.dragging !== b.dragging || a.word !== b.word || a.critical !== b.critical) return false;
   if (a.vals.length !== b.vals.length) return false;
   for (let i = 0; i < a.vals.length; i++) if (a.vals[i] !== b.vals[i]) return false;
   return true;

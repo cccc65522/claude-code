@@ -174,9 +174,26 @@ export interface CircuitStats {
 }
 
 /** Longest combinational path (in gates) from any source to any sink; loops are skipped. */
-export function logicDepth(nl: Netlist): number {
+export interface CriticalPath {
+  /** Gate delays along the longest combinational path. */
+  depth: number;
+  /** Components on the path, from where the signal starts to the last gate. */
+  comps: number[];
+  /** Nets the path runs along. */
+  nets: number[];
+}
+
+const delayOf = (kind: string) => (isGate(kind as never) || kind === 'tri' || kind === 'mux' || kind === 'rom' ? 1 : 0);
+
+/**
+ * Longest combinational path (in gate delays) from any source — an input, constant or
+ * the output of a flip-flop or memory — to any gate. Feedback loops are cut where found.
+ */
+export function criticalPath(nl: Netlist): CriticalPath {
   const n = nl.comps.length;
   const memo = new Int32Array(n).fill(-1);
+  const pred = new Int32Array(n).fill(-1);
+  const predNet = new Int32Array(n).fill(-1);
   const visiting = new Uint8Array(n);
   const depthOf = (i: number): number => {
     if (memo[i] >= 0) return memo[i];
@@ -184,19 +201,48 @@ export function logicDepth(nl: Netlist): number {
     visiting[i] = 1;
     const c = nl.comps[i];
     let best = 0;
-    if (!STATEFUL_KINDS.has(c.kind) && c.kind !== 'in' && c.kind !== 'const') {
-      for (const net of c.ins) for (const slot of nl.drivers[net]) {
-        const d = slotOwner(nl, slot);
-        if (d >= 0) best = Math.max(best, depthOf(d));
-      }
+    if (!STATEFUL_KINDS.has(c.kind) && c.kind !== 'in' && c.kind !== 'const' && c.kind !== 'bin') {
+      for (const net of c.ins)
+        for (const slot of nl.drivers[net]) {
+          const d = slotOwner(nl, slot);
+          if (d < 0) continue;
+          const dd = depthOf(d);
+          // Keep the deepest driver (the first one on ties).
+          if (pred[i] < 0 || dd > best) {
+            best = dd;
+            pred[i] = d;
+            predNet[i] = net;
+          }
+        }
     }
     visiting[i] = 0;
-    memo[i] = best + (isGate(c.kind) || c.kind === 'tri' || c.kind === 'mux' ? 1 : 0);
+    memo[i] = best + delayOf(c.kind);
     return memo[i];
   };
+  let end = -1;
   let max = 0;
-  for (let i = 0; i < n; i++) max = Math.max(max, depthOf(i));
-  return max;
+  for (let i = 0; i < n; i++) {
+    const d = depthOf(i);
+    if (d > max) {
+      max = d;
+      end = i;
+    }
+  }
+  const comps: number[] = [];
+  const nets: number[] = [];
+  const seen = new Set<number>();
+  for (let i = end; i >= 0 && !seen.has(i); i = pred[i]) {
+    seen.add(i);
+    comps.unshift(i);
+    if (predNet[i] >= 0) nets.unshift(predNet[i]);
+  }
+  if (end >= 0) nets.push(...nl.comps[end].outs);
+  return { depth: max, comps, nets };
+}
+
+/** Longest combinational path from any source to any sink, in gates; loops are skipped. */
+export function logicDepth(nl: Netlist): number {
+  return criticalPath(nl).depth;
 }
 
 function slotOwner(nl: Netlist, slot: number): number {

@@ -626,3 +626,57 @@ test('buses: a 4-bit adder fed by number inputs through splitters', async () => 
     assert.equal(sum, a + b, `${a}+${b}`);
   }
 });
+
+test('bus pins on memories behave exactly like the per-bit pins', () => {
+  const data = [3, 14, 7, 0, 9, 9, 1, 15];
+  const p = projectWith((b) => {
+    b.add('bin', 0, 0, { id: 'addr', dbits: 3 });
+    b.add('rom', 6, 0, { id: 'rom', abits: 3, dbits: 4, data, bus: true });
+    b.add('num', 16, 0, { id: 'out', dbits: 4 });
+    b.add('in', 0, 8, { id: 'clk' });
+    b.add('reg', 6, 8, { id: 'r', dbits: 4, bus: true });
+    b.add('num', 16, 8, { id: 'held', dbits: 4 });
+    b.wire('addr.o', 'rom.a').wire('rom.d', 'out.i').wire('rom.d', 'r.d').wire('clk', 'r.c').wire('r.q', 'held.i');
+  });
+  const nl = compile(p);
+  assert.deepEqual(nl.errors, []);
+  const sim = new Simulator(nl);
+  sim.settle();
+  const read = (id: string) => sim.busValue(id, 'i', 4).reduce<number>((s, v, i) => s + (v << i), 0);
+  for (let a = 0; a < 8; a++) {
+    sim.setInput('addr', a);
+    sim.settle();
+    assert.equal(read('out'), data[a], `ROM[${a}]`);
+  }
+  // Let the new address reach the register before the clock edge (setup time)…
+  sim.setInput('addr', 1);
+  sim.settle();
+  sim.setInput('clk', 1);
+  sim.settle();
+  assert.equal(read('held'), 14, 'register loaded the ROM word on the clock edge');
+  // …whereas changing data and clock together captures the old word, as in real hardware.
+  sim.setInput('clk', 0);
+  sim.settle();
+  sim.setInput('addr', 2);
+  sim.setInput('clk', 1);
+  sim.settle();
+  assert.equal(read('held'), 14);
+});
+
+test('bus tunnels connect bit by bit; mismatched widths are reported', () => {
+  const p = projectWith((b) => {
+    b.add('bin', 0, 0, { id: 'n', dbits: 3, num: 5 });
+    b.add('tunnel', 6, 0, { id: 't1', label: 'D', dbits: 3 });
+    b.add('tunnel', 6, 6, { id: 't2', label: 'D', dbits: 3 });
+    b.add('num', 12, 6, { id: 'show', dbits: 3 });
+    b.add('tunnel', 6, 12, { id: 't3', label: 'D' }); // one bit: refused
+    b.add('led', 12, 12, { id: 'l' });
+    b.wire('n.o', 't1.p').wire('t2.p', 'show.i').wire('t3.p', 'l.i');
+  });
+  const nl = compile(p);
+  assert.equal(nl.errors.filter((e) => e.kind === 'width-mismatch').length, 1);
+  const sim = new Simulator(nl);
+  sim.settle();
+  assert.equal(sim.busValue('show', 'i', 3).reduce<number>((s, v, i) => s + (v << i), 0), 5);
+  assert.equal(sim.pinValue('l', 'i'), VZ);
+});

@@ -1704,3 +1704,49 @@ pre.code.preview {
   fill: #94a3b8;
   pointer-events: none;
 }
+
+.check-field {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  margin: 10px 0;
+  font-size: 13px;
+  cursor: pointer;
+}
+.check-field input {
+  margin-top: 3px;
+}
+
+.wave-bus polygon {
+  fill: color-mix(in srgb, var(--bus) 14%, transparent);
+  stroke: var(--bus);
+  stroke-width: 1.4;
+}
+.wave-bus.unknown polygon {
+  fill: color-mix(in srgb, var(--wx) 20%, transparent);
+  stroke: var(--wx);
+}
+.wave-bus text {
+  font: 600 11px ui-monospace, Menlo, monospace;
+  text-anchor: middle;
+  fill: var(--bus);
+}
+.wave-val.bus {
+  fill: var(--bus);
+}
+
+/* critical path */
+.wire.critical .wire-line {
+  stroke: #f97316 !important;
+  stroke-width: 0.3;
+}
+.part.critical .body,
+.part.critical .body-line {
+  stroke: #f97316;
+  stroke-width: 0.2;
+}
+
+.body.tunnel.bus {
+  stroke: var(--bus);
+  stroke-width: 0.24;
+}

@@ -637,3 +637,52 @@ test('buses: number inputs, splitters and a number display', async ({ page }) =>
   await expect(page.getByTestId('toast')).toContainText('位宽不同');
   expect(await wireCount(page)).toBe(0);
 });
+
+test('memories with bus pins, bus rows in the waveform, bus-width tunnels', async ({ page }) => {
+  await fresh(page);
+  await newBlank(page);
+  await page.locator('.palette-item[data-kind="rom"]').click();
+  const [rom] = await partIds(page, 'rom');
+  await expect(page.locator(`[data-pin="${rom}:a0"]`)).toHaveCount(1);
+  await page.getByTestId('bus-pins').check();
+  await expect(page.locator(`[data-pin="${rom}:a0"]`)).toHaveCount(0);
+  await expect(page.locator(`[data-pin="${rom}:a"]`)).toHaveCount(1);
+  await page.locator('.palette-item[data-kind="bin"]').click();
+  await page.locator('.palette-item[data-kind="num"]').click();
+  const [n] = await partIds(page, 'bin');
+  const [show] = await partIds(page, 'num');
+  await dragWire(page, [n, 'o'], [rom, 'a']);
+  await dragWire(page, [rom, 'd'], [show, 'i']);
+  // The default ROM holds 0, 1, 2 … so it echoes the address.
+  await clickPart(page, n);
+  await clickPart(page, n);
+  await clickPart(page, n);
+  await expect(page.locator(`.canvas [data-part="${show}"] .num-hex`)).toHaveText('3');
+  await page.getByTestId('wave-toggle').click();
+  const busRows = page.getByTestId('waveform').locator('.wave-row.bus');
+  await expect(busRows).toHaveCount(2);
+  await expect(busRows.first().locator('.wave-bus').last()).toContainText('3');
+
+  // A 4-bit tunnel pair carries the bus across.
+  await page.locator('.palette-item[data-kind="tunnel"]').click();
+  await page.getByRole('button', { name: '增加位宽' }).click();
+  await page.getByRole('button', { name: '增加位宽' }).click();
+  await page.getByRole('button', { name: '增加位宽' }).click();
+  const [t] = await partIds(page, 'tunnel');
+  await expect(page.locator(`.canvas [data-part="${t}"] .tunnel.bus`)).toHaveCount(1);
+  await dragWire(page, [rom, 'd'], [t, 'p']);
+  expect(await wireCount(page)).toBe(3);
+});
+
+test('the critical path of the 4-bit adder runs through the carry chain', async ({ page }) => {
+  await fresh(page);
+  await openExample(page, 'adder4');
+  await page.locator('.canvas').click({ position: { x: 5, y: 5 } });
+  await expect(page.locator('.stats')).toContainText('9 级');
+  await page.getByTestId('critical').click();
+  // All four full adders are on it (the carry ripples through every one).
+  await expect(page.locator('.canvas .part.kind-chip.critical')).toHaveCount(4);
+  expect(await page.locator('.canvas .wire.critical').count()).toBeGreaterThanOrEqual(4);
+  await page.getByTestId('critical').click();
+  await expect(page.locator('.canvas .critical')).toHaveCount(0);
+});

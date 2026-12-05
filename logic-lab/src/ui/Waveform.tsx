@@ -43,6 +43,37 @@ function traceFor(vals: (Val | undefined)[], x0: number, step: number, y: number
   );
 }
 
+/** A bus row: one band per run of equal values, with the value written inside when it fits. */
+function busTrace(nums: (number | undefined)[], x0: number, step: number, y: number) {
+  const out: ReactElement[] = [];
+  let i = 0;
+  while (i < nums.length) {
+    const v = nums[i];
+    let j = i + 1;
+    while (j < nums.length && nums[j] === v) j++;
+    if (v !== undefined) {
+      const xa = x0 + i * step;
+      const xb = x0 + j * step;
+      const k = Math.min(3, (xb - xa) / 3);
+      const top = y + HIGH;
+      const bot = y + LOW;
+      const mid = y + ROW / 2;
+      out.push(
+        <g key={i} className={`wave-bus${v < 0 ? ' unknown' : ''}`}>
+          <polygon points={`${xa},${mid} ${xa + k},${top} ${xb - k},${top} ${xb},${mid} ${xb - k},${bot} ${xa + k},${bot}`} />
+          {xb - xa >= 16 && (
+            <text x={(xa + xb) / 2} y={mid + 4}>
+              {v < 0 ? 'X' : v.toString(16).toUpperCase()}
+            </text>
+          )}
+        </g>
+      );
+    }
+    i = j;
+  }
+  return out;
+}
+
 export function Waveform() {
   useSimVersion();
   const ref = useRef<HTMLDivElement>(null);
@@ -103,6 +134,22 @@ export function Waveform() {
         >
           {signals.map((s, row) => {
             const y = row * ROW;
+            if (s.width) {
+              const nums = samples.map((smp) => smp.n?.[s.id]);
+              const curN = hoverSample?.n?.[s.id];
+              return (
+                <g key={s.id} className={`wave-row kind-${s.kind} bus`}>
+                  <text className="wave-label" x={6} y={y + ROW / 2 + 4}>
+                    {s.label}
+                  </text>
+                  <text className="wave-val bus" x={LABEL_W - 8} y={y + ROW / 2 + 4} textAnchor="end">
+                    {curN === undefined ? '' : curN < 0 ? 'X' : curN.toString(16).toUpperCase()}
+                  </text>
+                  <line className="wave-grid" x1={LABEL_W} x2={LABEL_W + samples.length * step} y1={y + ROW} y2={y + ROW} />
+                  {busTrace(nums, LABEL_W, step, y)}
+                </g>
+              );
+            }
             const vals = samples.map((smp) => smp.v[s.id]);
             const cur = hoverSample?.v[s.id];
             return (

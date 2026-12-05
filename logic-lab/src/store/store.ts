@@ -57,6 +57,8 @@ export interface EditorState {
    * shown. `editing` is then that instance's chip definition. Null when not live.
    */
   live: { root: string; path: string[] } | null;
+  /** Highlight the longest combinational path on the canvas. */
+  showCritical: boolean;
 }
 
 export const DEFAULT_ZOOM = 18;
@@ -161,7 +163,8 @@ function initialState(): EditorState {
     dialog: null,
     pendingPin: null,
     doc: 0,
-    live: null
+    live: null,
+    showCritical: false
   };
 }
 
@@ -430,7 +433,7 @@ export function updatePart(id: string, patch: Partial<Part>): void {
     if (patch.n !== undefined) next.n = clampInputs(patch.n);
     let wires = c.wires;
     // Shrinking a gate drops wires on pins that no longer exist.
-    if (patch.n !== undefined || patch.chip !== undefined || patch.abits !== undefined || patch.dbits !== undefined) {
+    if (patch.n !== undefined || patch.chip !== undefined || patch.abits !== undefined || patch.dbits !== undefined || patch.bus !== undefined) {
       // Drop wires on pins that no longer exist, or whose width no longer matches the other end.
       const after = { ...c, parts: c.parts.map((p) => (p.id === id ? next : p)) };
       const pins = new Set(partSpec(next, store.get().project).pins.map((p) => p.name));
