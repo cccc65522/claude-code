@@ -400,18 +400,28 @@ test('jelly: draw a soft box, it squashes and stands back up; select and erase i
   expect(info.soft).toBe(1);
   expect(info.particles).toBeGreaterThan(20);
   await fastForward(page, 180);
+  // pause, then find a spot inside the jelly that is between its particles
   const h = await page.evaluate(() => {
-    const ys = window.__zw.app.world.softBodies[0].particles.map(p => p.y);
-    return { low: Math.min(...ys), high: Math.max(...ys) };
+    const { app } = window.__zw;
+    app.pause();
+    const sb = app.world.softBodies[0];
+    const ys = sb.particles.map(p => p.y), xs = sb.particles.map(p => p.x);
+    const box = { low: Math.min(...ys), high: Math.max(...ys), left: Math.min(...xs), right: Math.max(...xs) };
+    for (let y = box.low + 0.3; y < box.high - 0.3; y += 0.02) {
+      for (let x = box.left + 0.3; x < box.right - 0.3; x += 0.02) {
+        if (!app.world.bodiesAt(x, y).length) return { ...box, gap: [x, y] };
+      }
+    }
+    return box;
   });
   expect(h.low).toBeGreaterThan(0.05);
   expect(h.high - h.low).toBeGreaterThan(1.1);
-  await page.locator('#play').click();
+  expect(h.gap, 'there is a gap between the particles').toBeTruthy();
   await tool(page, 'hand');
-  await click(page, 0, (h.low + h.high) / 2);
+  await click(page, ...h.gap);
   await expect(page.locator('#inspector h3')).toContainText('果冻');
   await tool(page, 'eraser');
-  await click(page, 0, (h.low + h.high) / 2);
+  await click(page, ...h.gap);
   expect(await page.evaluate(() => [window.__zw.app.world.softBodies.length, window.__zw.app.world.bodies.length])).toEqual([0, 1]);
   await page.keyboard.press('Control+z');
   expect(await page.evaluate(() => window.__zw.app.world.softBodies.length)).toBe(1);

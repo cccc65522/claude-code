@@ -394,13 +394,39 @@ class App {
 
   // Topmost body under a world point (not the background).
   pickBody(x, y, forErase = false) {
-    const list = this.world.bodiesAt(x, y, b => (this.levelMode ? !b.locked : true));
     if (forErase && this.levelMode && this.levelPhase !== 'edit') return null;
-    return list[0] || null;
+    const list = this.world.bodiesAt(x, y, b => (this.levelMode ? !b.locked : true));
+    return list[0] || this.softAt(x, y);
   }
 
   bodiesAt(x, y) {
-    return this.world.bodiesAt(x, y);
+    const list = this.world.bodiesAt(x, y);
+    if (list.length) return list;
+    const s = this.softAt(x, y);
+    return s ? [s] : [];
+  }
+
+  // A point inside a jelly's skin but between its particles still means that jelly: returns its particle
+  // nearest to the point.
+  softAt(x, y) {
+    const softs = this.world.softBodies;
+    for (let k = softs.length - 1; k >= 0; k--) {
+      const sb = softs[k];
+      if (!sb.particles.length || (this.levelMode && sb.particles[0].locked)) continue;
+      const o = sb.outlinePoints();
+      let inside = false;
+      for (let i = 0, j = o.length - 1; i < o.length; j = i++) {
+        if ((o[i].y > y) !== (o[j].y > y) && x < (o[j].x - o[i].x) * (y - o[i].y) / (o[j].y - o[i].y) + o[i].x) inside = !inside;
+      }
+      if (!inside) continue;
+      let best = null, bestD = Infinity;
+      for (const p of sb.particles) {
+        const d = (p.x - x) * (p.x - x) + (p.y - y) * (p.y - y);
+        if (d < bestD) { bestD = d; best = p; }
+      }
+      return best;
+    }
+    return null;
   }
 
   // The joint drawn nearest to a screen point (within a finger's reach).
