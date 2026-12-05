@@ -269,6 +269,8 @@ export class World {
     this.impacts = [];
     this.shatters = []; // glass broken in the last step (filled by the fracture hook)
     this.fracture = null; // set by scene.js when the world holds breakable bodies
+    this.softBodies = []; // jelly (see soft.js)
+    this.softSeq = 0;
     this.ground = new Body(this, { type: 'static' });
     this.ground.id = 0;
     this.stats = { contacts: 0, awake: 0, ms: 0 };
@@ -292,6 +294,7 @@ export class World {
     for (const c of b.contacts.slice()) this.destroyContact(c);
     for (const f of b.fixtures) this.removeProxy(f);
     this.bodies.splice(i, 1);
+    if (b.soft) b.soft.remove(b);
     b.world = null;
   }
 
@@ -397,6 +400,7 @@ export class World {
       x.sleepTime = 0;
       for (const c of x.contacts) if (c.touching) stack.push(c.bA === x ? c.bB : c.bA);
       for (const j of x.joints) stack.push(j.bodyA === x ? j.bodyB : j.bodyA);
+      if (x.soft) for (const p of x.soft.particles) stack.push(p);
     }
   }
 
@@ -527,6 +531,7 @@ export class World {
     this.impacts.length = 0;
     if (this.moveBuffer.length) this.updatePairs();
     this.updateContacts(dt);
+    for (const sb of this.softBodies) sb.apply(dt);
     this.solve(dt);
     if (this.fracture) this.fracture(this);
     this.fluid.step(dt);
@@ -777,6 +782,8 @@ export class World {
     };
     for (const c of contacts) link(c.bA, c.bB);
     for (const j of joints) link(j.bodyA, j.bodyB);
+    // a soft body's particles sleep and wake together
+    for (const sb of this.softBodies) for (let i = 1; i < sb.particles.length; i++) link(sb.particles[0], sb.particles[i]);
     const minSleep = new Float64Array(n).fill(Infinity);
     for (let i = 0; i < n; i++) {
       const r = find(i);

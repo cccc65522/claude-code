@@ -15,6 +15,7 @@ import { circle, box, polygon, convexHull } from './shapes.js';
 import { decompose } from './geometry.js';
 import { material } from './materials.js';
 import { breakGlass } from './fracture.js';
+import { createSoft, loadSoft, saveSoft, SOFT } from './soft.js';
 
 export const SCENE_VERSION = 1;
 
@@ -70,12 +71,14 @@ export function shapesFor(spec) {
 
 export function addBody(world, spec) {
   const mat = material(spec.m);
+  // a jelly shape becomes a soft body made of particles (the particles themselves are tagged 'jelly')
+  if (mat.soft && spec.tag !== 'jelly') return createSoft(world, spec);
   const b = world.createBody({
     type: spec.fixed ? 'static' : 'dynamic',
     x: spec.x, y: spec.y, angle: spec.a || 0,
     vx: spec.v ? spec.v[0] : 0, vy: spec.v ? spec.v[1] : 0, w: spec.w || 0,
     gravityScale: mat.gravityScale ?? 1,
-    linearDamping: mat.gravityScale < 0 ? 1.2 : 0,
+    linearDamping: mat.gravityScale < 0 ? 1.2 : mat.soft ? SOFT.drag : 0,
     awake: spec.sleep ? false : undefined
   });
   b.shapeSpec = spec.shape;
@@ -156,6 +159,7 @@ export function loadScene(world, scene) {
   const bodies = scene.bodies.map(s => addBody(world, s));
   const joints = (scene.joints || []).map(s => addJoint(world, s, bodies)).filter(Boolean);
   if (Array.isArray(scene.water)) world.fluid.load(scene.water);
+  loadSoft(world, scene.soft, bodies);
   return { bodies, joints };
 }
 
@@ -221,5 +225,6 @@ export function saveScene(world, extra = {}) {
   }
   const scene = { v: SCENE_VERSION, g: [world.gravity.x, world.gravity.y], bodies: world.bodies.map(bodySpec), joints, ...extra };
   if (world.fluid && world.fluid.n) scene.water = world.fluid.serialize();
+  if (world.softBodies && world.softBodies.length) scene.soft = saveSoft(world, index);
   return scene;
 }

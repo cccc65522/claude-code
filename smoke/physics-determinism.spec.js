@@ -1,6 +1,6 @@
 // 造物 promises that a scene simulates bit-for-bit the same in every browser (its engine only uses operations
 // whose results the JavaScript spec pins down exactly, and computes its own sines and cosines). Its own tests
-// compare Chromium with Node; this runs the same scenes — rigid bodies, water, breaking glass, and every
+// compare Chromium with Node; this runs the same scenes — rigid bodies, water, breaking glass, jelly, and every
 // level's reference answer — in WebKit (Safari's JavaScriptCore) and compares the state fingerprints with Node.
 import { test, expect } from '@playwright/test';
 import { buildWorld } from '../physics/js/engine/scene.js';
@@ -9,7 +9,7 @@ import { allLevels } from '../physics/js/engine/levels.js';
 import { LevelRun, levelScene, canonical } from '../physics/js/engine/level-run.js';
 
 // demo id, steps
-const SCENES = [['mixer', 240], ['ragdolls', 180], ['dam', 120], ['glass', 90]];
+const SCENES = [['mixer', 240], ['ragdolls', 180], ['dam', 120], ['glass', 90], ['jelly', 150]];
 
 function inNode() {
   const scenes = SCENES.map(([id, n]) => {

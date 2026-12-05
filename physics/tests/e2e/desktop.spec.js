@@ -385,3 +385,35 @@ test('glass: the cannonball smashes the window, shards fly, nothing errors', asy
   await expect(page.locator('#matbar [data-mat="glass"]')).toBeVisible();
   expectNoProblems(problems);
 });
+
+test('jelly: draw a soft box, it squashes and stands back up; select and erase it as one piece', async ({ page }) => {
+  const problems = trackErrors(page);
+  await open(page);
+  await setView(page, VIEW);
+  await tool(page, 'box');
+  await page.locator('#matbar [data-mat="jelly"]').click();
+  await drag(page, [[-1, 4], [1, 2.6]]);
+  const info = await page.evaluate(() => {
+    const w = window.__zw.app.world;
+    return { soft: w.softBodies.length, particles: w.bodies.filter(b => b.tag === 'jelly').length };
+  });
+  expect(info.soft).toBe(1);
+  expect(info.particles).toBeGreaterThan(20);
+  await fastForward(page, 180);
+  const h = await page.evaluate(() => {
+    const ys = window.__zw.app.world.softBodies[0].particles.map(p => p.y);
+    return { low: Math.min(...ys), high: Math.max(...ys) };
+  });
+  expect(h.low).toBeGreaterThan(0.05);
+  expect(h.high - h.low).toBeGreaterThan(1.1);
+  await page.locator('#play').click();
+  await tool(page, 'hand');
+  await click(page, 0, (h.low + h.high) / 2);
+  await expect(page.locator('#inspector h3')).toContainText('果冻');
+  await tool(page, 'eraser');
+  await click(page, 0, (h.low + h.high) / 2);
+  expect(await page.evaluate(() => [window.__zw.app.world.softBodies.length, window.__zw.app.world.bodies.length])).toEqual([0, 1]);
+  await page.keyboard.press('Control+z');
+  expect(await page.evaluate(() => window.__zw.app.world.softBodies.length)).toBe(1);
+  expectNoProblems(problems);
+});
