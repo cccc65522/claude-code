@@ -2096,3 +2096,60 @@ test('小船：下船找岸上能站的地方；存档读档', () => {
   assert.ok(customOk(BOAT_ID));
   assert.ok(ALL_RECIPES.some((r) => r.output[0] === BOAT_ID));
 });
+
+// ---------- 野花和彩色玻璃 ----------
+import { FLOWERS as ALL_FLOWERS, FLOWER_RED as F_RED, STAINED_RED as S_RED, isFlower as flowerQ, isPlant as plantQ, BLOCKS as BLOCKS_ALL, SAND as SAND_F } from '../src/game/blocks.js';
+import { Sim as SimF } from '../src/game/sim.js';
+import { canFlowInto as flowsInto } from '../src/game/fluid.js';
+import { digInfo as digInfoF } from '../src/game/tools.js';
+import { dropFor as dropForF } from '../src/game/items.js';
+import { creativePalette as paletteF } from '../src/game/home.js';
+
+test('野花：平原和森林的草地上一丛一丛地长，沙漠和雪原没有', () => {
+  const w = new World({ seed: 1 });
+  const count = { plains: 0, forest: 0, desert: 0, snow: 0 };
+  const colors = new Set();
+  for (let z = 0; z < w.sizeZ; z++) for (let x = 0; x < w.sizeX; x++) {
+    const y = w.topY(x, z);
+    const id = w.get(x, y + 1, z);
+    if (!flowerQ(id)) continue;
+    count[w.biomeAt(x, z)]++;
+    colors.add(id);
+    assert.equal(w.get(x, y, z), GRASS, '花长在草地上');
+  }
+  assert.ok(count.plains > 100, `平原有花：${count.plains}`);
+  assert.ok(count.forest > 10, `森林有花：${count.forest}`);
+  assert.equal(count.desert + count.snow, 0);
+  assert.equal(colors.size, 3, '三种颜色都有');
+});
+
+test('野花：topY 不算花；一碰就掉、掉自己；底下的草挖掉花也掉；水能冲走', () => {
+  const w = empty();
+  w.set(3, 4, 3, GRASS);
+  w.set(3, 5, 3, F_RED);
+  assert.equal(w.topY(3, 3), 4);
+  assert.ok(plantQ(F_RED) && flowerQ(F_RED) && !flowerQ(GRASS));
+  assert.equal(digInfoF(F_RED, {}).time, 0);
+  assert.equal(dropForF(F_RED), F_RED);
+  assert.ok(flowsInto(F_RED));
+  const sim = new SimF(w);
+  sim.edit(3, 4, 3, AIR);
+  assert.equal(w.get(3, 5, 3), AIR);
+  assert.deepEqual(sim.lastRemoved, [F_RED]);
+  // 沙子上的花也会掉
+  w.set(5, 4, 5, GRASS);
+  w.set(5, 5, 5, ALL_FLOWERS[2]);
+  sim.edit(5, 4, 5, SAND_F);
+  assert.equal(w.get(5, 5, 5), AIR);
+});
+
+test('彩色玻璃：玻璃 ×4 + 一朵花，透光；花和彩色玻璃都能放到快捷栏', () => {
+  const recipe = ALL_RECIPES.find((r) => r.output[0] === S_RED);
+  const inv = { [GLASS]: 4, [F_RED]: 1 };
+  assert.equal(craftRecipe(inv, recipe), 1);
+  assert.equal(inv[S_RED], 4);
+  assert.ok(BLOCKS_ALL[S_RED].transparent);
+  for (const id of [...ALL_FLOWERS, S_RED]) assert.ok(customOk(id), BLOCKS_ALL[id].name);
+  assert.ok(ALL_FLOWERS.every((id) => paletteF().includes(id)));
+  assert.equal(ALL_RECIPES.filter((r) => r.inputs.some(([id]) => flowerQ(id))).length, 3);
+});

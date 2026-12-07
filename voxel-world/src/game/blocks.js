@@ -26,6 +26,15 @@ export const LADDER_BASE = 48;
 export const CACTUS = 52;
 export const ICE = 53;
 export const SANDSTONE = 54;
+// 野花：55–57（红铃花、蓝星花、黄绒菊），长在草地上，一碰就掉
+export const FLOWER_RED = 55;
+export const FLOWER_BLUE = 56;
+export const FLOWER_YELLOW = 57;
+export const FLOWERS = [FLOWER_RED, FLOWER_BLUE, FLOWER_YELLOW];
+// 彩色玻璃：58–60（红、蓝、黄），玻璃 ×4 + 一朵花
+export const STAINED_RED = 58;
+export const STAINED_BLUE = 59;
+export const STAINED_YELLOW = 60;
 // 朝向：0 = 北（-z），1 = 东（+x），2 = 南（+z），3 = 西（-x）
 export const SIDES = [[0, -1], [1, 0], [0, 1], [-1, 0]];
 // 小麦：27–30，四个生长阶段（30 成熟）
@@ -101,6 +110,12 @@ export const TILE = {
   goldfin: 61,
   cookedFish: 62,
   boat: 63,
+  flowerRed: 64,
+  flowerBlue: 65,
+  flowerYellow: 66,
+  stainedRed: 67,
+  stainedBlue: 68,
+  stainedYellow: 69,
 };
 
 const all = (t) => ({ top: t, side: t, bottom: t });
@@ -128,6 +143,14 @@ export const BLOCKS = {
   // 冰：雪原里的湖面结的冰，上面很滑；挖开会变回水
   [ICE]: { name: '冰', tiles: all(TILE.ice), slippery: true },
   [SANDSTONE]: { name: '砂岩', tiles: { top: TILE.sandstoneTop, side: TILE.sandstoneSide, bottom: TILE.sandstoneTop } },
+  // 野花：交叉的两片贴图，能穿过，要长在草地、泥土或耕地上
+  [FLOWER_RED]: { name: '红铃花', tiles: all(TILE.flowerRed), transparent: true, passable: true, shape: 'crop', flower: true },
+  [FLOWER_BLUE]: { name: '蓝星花', tiles: all(TILE.flowerBlue), transparent: true, passable: true, shape: 'crop', flower: true },
+  [FLOWER_YELLOW]: { name: '黄绒菊', tiles: all(TILE.flowerYellow), transparent: true, passable: true, shape: 'crop', flower: true },
+  // 彩色玻璃：和玻璃一样透光，只是带颜色
+  [STAINED_RED]: { name: '红玻璃', tiles: all(TILE.stainedRed), transparent: true },
+  [STAINED_BLUE]: { name: '蓝玻璃', tiles: all(TILE.stainedBlue), transparent: true },
+  [STAINED_YELLOW]: { name: '黄玻璃', tiles: all(TILE.stainedYellow), transparent: true },
   [EGG]: { name: '鸭蛋', tiles: all(TILE.eggBlock), transparent: true, passable: true, shape: 'egg' },
   [FARMLAND]: { name: '耕地', tiles: { top: TILE.farmland, side: TILE.dirt, bottom: TILE.dirt } },
   // 水源：半透明、能穿过、能游泳；会往低处和四周流
@@ -217,6 +240,20 @@ export function isDoor(id) {
 
 export function isLadder(id) {
   return id >= LADDER_BASE && id < LADDER_BASE + 4;
+}
+
+export function isFlower(id) {
+  return BLOCKS[id]?.flower === true;
+}
+
+// 花能长在什么上面
+export function flowerSoil(below) {
+  return below === GRASS || below === DIRT || below === FARMLAND;
+}
+
+// 小麦和野花这种一碰就掉、会被水冲走的植物
+export function isPlant(id) {
+  return isCrop(id) || isFlower(id);
 }
 
 export function isCrop(id) {

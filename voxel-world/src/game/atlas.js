@@ -651,6 +651,45 @@ painters[TILE.boat] = (put, rand) => {
   for (let y = 4; y < 7; y++) { put(4, y, 110, 76, 40); put(11, y, 110, 76, 40); } // 船桨
 };
 
+// 野花：细茎、两片叶子，顶上一朵花（透明底，交叉贴图）
+function flower(petal, center, shape) {
+  return (put, rand) => {
+    transparent(put);
+    for (let y = 7; y < 16; y++) put(8, y, 70, 140, 60);
+    for (const [x, y] of [[6, 12], [7, 11], [9, 10], [10, 9]]) put(x, y, 86, 160, 70);
+    for (let y = 1; y < 9; y++) for (let x = 3; x < 14; x++) {
+      const dx = x - 8;
+      const dy = y - 4.5;
+      if (!shape(dx, dy)) continue;
+      const k = 1 + (rand() - 0.5) * 0.15;
+      const c = Math.hypot(dx, dy) < 1.3 ? center : petal;
+      put(x, y, c[0] * k, c[1] * k, c[2] * k);
+    }
+  };
+}
+// 红铃花：倒挂的铃铛
+painters[TILE.flowerRed] = flower([214, 52, 66], [250, 210, 120], (dx, dy) => dy > -3 && Math.abs(dx) <= 2 + (dy > 1 ? 1 : 0) && dy < 3);
+// 蓝星花：五角星一样的尖花瓣
+painters[TILE.flowerBlue] = flower([86, 116, 232], [246, 246, 250], (dx, dy) => Math.abs(dx) + Math.abs(dy) <= 3.2 || (Math.abs(dx) <= 0.5 && Math.abs(dy) <= 4));
+// 黄绒菊：圆圆的绒球
+painters[TILE.flowerYellow] = flower([246, 204, 52], [196, 120, 30], (dx, dy) => Math.hypot(dx, dy * 1.1) <= 3.4);
+
+// 彩色玻璃：带颜色的边框，中间大多透明，几道斜的色带
+function stained(rgb) {
+  return (put) => {
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+      const edge = x === 0 || y === 0 || x === 15 || y === 15;
+      const streak = (x + y) % 7 === 0 || (x - y + 16) % 11 === 0;
+      if (edge) put(x, y, rgb[0] * 0.75, rgb[1] * 0.75, rgb[2] * 0.75);
+      else if (streak) put(x, y, rgb[0], rgb[1], rgb[2]);
+      else put(x, y, 0, 0, 0, 0);
+    }
+  };
+}
+painters[TILE.stainedRed] = stained([226, 70, 80]);
+painters[TILE.stainedBlue] = stained([90, 130, 236]);
+painters[TILE.stainedYellow] = stained([246, 210, 70]);
+
 export function createAtlasCanvas(seed = 2024) {
   const canvas = document.createElement('canvas');
   canvas.width = ATLAS_COLS * TILE_PX;

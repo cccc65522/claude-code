@@ -1,6 +1,6 @@
 import {
   AIR, BED, BRICK, CHEST, COAL_ORE, DIRT, EGG, FARMLAND, GLASS, GRASS, IRON_ORE, LEAVES, LOG, PLANKS, SAND, SNOW,
-  STONE, TORCH, isCrop, isLiquid,
+  STONE, TORCH, FLOWER_RED, FLOWER_BLUE, FLOWER_YELLOW, STAINED_RED, STAINED_BLUE, STAINED_YELLOW, isCrop, isLiquid,
 } from './blocks.js';
 import { CHUNK } from './world.js';
 
@@ -11,6 +11,12 @@ export const EXPLORE_RADIUS = 40;
 const UNEXPLORED = [222, 214, 190]; // 像旧纸一样的底色
 
 const BASE = {
+  [FLOWER_RED]: [214, 70, 80],
+  [FLOWER_BLUE]: [96, 128, 226],
+  [FLOWER_YELLOW]: [236, 206, 70],
+  [STAINED_RED]: [200, 90, 96],
+  [STAINED_BLUE]: [110, 140, 220],
+  [STAINED_YELLOW]: [226, 206, 110],
   [GRASS]: [104, 168, 76],
   [DIRT]: [134, 98, 66],
   [FARMLAND]: [110, 76, 48],

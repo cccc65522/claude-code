@@ -35,7 +35,7 @@ export function canUseCustomSlot(id) {
   if (id === SEEDS || ITEMS[id]?.placeable || ITEMS[id]?.usable) return true; // 麦种、门、梯子、钓竿
   const def = BLOCKS[id];
   // 门和梯子的各个朝向不单独列出来（用物品 DOOR_ITEM / LADDER_ITEM）
-  return Boolean(def) && !def.liquid && !def.unbreakable && def.shape !== 'crop' && !def.door && def.ladder === undefined && id !== 0;
+  return Boolean(def) && !def.liquid && !def.unbreakable && (def.shape !== 'crop' || def.flower === true) && !def.door && def.ladder === undefined && id !== 0;
 }
 
 // 创造模式的方块选择器里列出的东西

@@ -1,5 +1,5 @@
 import {
-  BED, BRICK, CACTUS, CHEST, COAL_ORE, DIRT, EGG, FARMLAND, ICE, SANDSTONE, GLASS, GRASS, IRON_ORE, LEAVES, LOG, PLANKS, SAND, SNOW, STONE, TORCH, BLOCKS, isCrop,
+  BED, BRICK, CACTUS, CHEST, COAL_ORE, DIRT, EGG, FARMLAND, ICE, SANDSTONE, GLASS, GRASS, IRON_ORE, LEAVES, LOG, PLANKS, SAND, SNOW, STONE, TORCH, BLOCKS, isPlant,
 } from './blocks.js';
 import { IRON_PICKAXE, STONE_AXE, STONE_HOE, STONE_PICKAXE, STONE_SHOVEL, countOf } from './items.js';
 
@@ -57,7 +57,7 @@ export function bestTool(inv, kind) {
 export function digInfo(blockId, inv) {
   const def = BLOCKS[blockId];
   if (!def || def.unbreakable || def.liquid) return { time: Infinity, tool: null };
-  const base = isCrop(blockId) ? 0 : HARDNESS[blockId] ?? 1; // 庄稼一碰就掉
+  const base = isPlant(blockId) ? 0 : HARDNESS[blockId] ?? 1; // 庄稼、野花一碰就掉
   const kind = TOOL_KIND[blockId];
   const tool = kind ? bestTool(inv, kind) : null;
   if (NEEDS_TOOL[blockId] && !tool) return { time: Infinity, tool: null, needs: NEEDS_TOOL[blockId] };

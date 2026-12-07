@@ -1,6 +1,6 @@
 import {
   BED, BEDROCK, BRICK, CACTUS, CHEST, COAL_ORE, DIRT, EGG, FARMLAND, GLASS, GRASS, ICE, IRON_ORE, LEAVES, LOG, PLANKS, SAND,
-  SANDSTONE, SNOW, STONE, TORCH, isCrop, isDoor, isLadder, isLiquid,
+  SANDSTONE, SNOW, STONE, TORCH, STAINED_RED, STAINED_BLUE, STAINED_YELLOW, isCrop, isDoor, isFlower, isLadder, isLiquid,
 } from './blocks.js';
 
 // 音效：全部用 Web Audio 当场合成（噪声加滤波、振荡器加包络），没有音频文件。
@@ -16,8 +16,8 @@ export function soundMaterial(id) {
   if (id === CACTUS) return 'leaves';
   if (id === SAND) return 'sand';
   if (id === SNOW) return 'snow';
-  if (id === LEAVES || isCrop(id)) return 'leaves';
-  if (id === GLASS) return 'glass';
+  if (id === LEAVES || isCrop(id) || isFlower(id)) return 'leaves';
+  if (id === GLASS || id === STAINED_RED || id === STAINED_BLUE || id === STAINED_YELLOW) return 'glass';
   if (id === EGG) return 'egg';
   if (isLiquid(id)) return 'water';
   if (id === DIRT || id === GRASS || id === FARMLAND) return 'dirt';

@@ -1,4 +1,4 @@
-import { AIR, DIRT, FARMLAND, GRASS, WHEAT_BASE, WHEAT_STAGES, cropStage, isCrop, isLiquid } from './blocks.js';
+import { AIR, DIRT, FARMLAND, GRASS, WHEAT_BASE, WHEAT_STAGES, cropStage, flowerSoil, isCrop, isFlower, isLiquid } from './blocks.js';
 import { SEEDS, WHEAT } from './items.js';
 
 // 耕种：种子种在耕地上，一步步长大；附近有水长得快。
@@ -11,6 +11,7 @@ export const GROW_CHANCE_WET = 1 / 12;
 // 植物要靠什么托着
 export function supportedBy(plant, below) {
   if (isCrop(plant)) return below === FARMLAND;
+  if (isFlower(plant)) return flowerSoil(below);
   return true;
 }
 

@@ -1,5 +1,5 @@
 import {
-  AIR, GRASS, DIRT, STONE, SAND, LOG, LEAVES, SNOW, BEDROCK, WATER, COAL_ORE, IRON_ORE, CACTUS, ICE, SANDSTONE, isPassable,
+  AIR, GRASS, DIRT, STONE, SAND, LOG, LEAVES, SNOW, BEDROCK, WATER, COAL_ORE, IRON_ORE, CACTUS, ICE, SANDSTONE, FLOWERS, isFlower, isPassable,
 } from './blocks.js';
 import { fbm2, hash2, mulberry32 } from './noise.js';
 import { biomeAt } from './biomes.js';
@@ -108,10 +108,11 @@ export class World {
     return STONE;
   }
 
-  // 某一列最高的非空气方块的 y，没有就返回 -1
+  // 某一列最高的非空气方块的 y，没有就返回 -1（地上的野花不算，免得站在花上算“屋顶下”）
   topY(x, z) {
     for (let y = this.sizeY - 1; y >= 0; y--) {
-      if (this.get(x, y, z) !== AIR) return y;
+      const id = this.get(x, y, z);
+      if (id !== AIR && !isFlower(id)) return y;
     }
     return -1;
   }
@@ -151,6 +152,7 @@ export class World {
       }
     }
     this.plantTrees(heights);
+    this.plantFlowers(heights);
   }
 
   // 洞穴：一条条弯弯曲曲的“虫子”在地下钻过去，把经过的地方挖空。
@@ -218,6 +220,24 @@ export class World {
         } else if (ground === GRASS) {
           this.growTree(x, y + 1, z, rand);
         }
+      }
+    }
+  }
+
+  // 野花：平原和森林的草地上一丛一丛地长，一丛里大多是同一种颜色
+  plantFlowers(heights) {
+    for (let z = 0; z < this.sizeZ; z++) {
+      for (let x = 0; x < this.sizeX; x++) {
+        const biome = this.biomeAt(x, z);
+        if (biome !== 'plains' && biome !== 'forest') continue;
+        const patch = hash2(x >> 3, z >> 3, this.seed + 77); // 8x8 一片，决定这片有没有花、什么颜色
+        if (patch > (biome === 'plains' ? 0.3 : 0.15)) continue;
+        if (hash2(x, z, this.seed + 78) > 0.16) continue;
+        const y = heights[z * this.sizeX + x];
+        if (this.get(x, y, z) !== GRASS || this.get(x, y + 1, z) !== AIR) continue;
+        const mixed = hash2(x, z, this.seed + 79) < 0.2; // 偶尔混进别的颜色
+        const pick = mixed ? hash2(z, x, this.seed + 80) : patch / 0.3;
+        this.rawSet(x, y + 1, z, FLOWERS[Math.min(2, Math.floor(pick * 3))]);
       }
     }
   }

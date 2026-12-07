@@ -1,4 +1,4 @@
-import { BED, BRICK, CHEST, DIRT, GLASS, IRON_ORE, LEAVES, LOG, PLANKS, SAND, SANDSTONE, STONE, TORCH } from './blocks.js';
+import { BED, BRICK, CHEST, DIRT, FLOWER_BLUE, FLOWER_RED, FLOWER_YELLOW, STAINED_BLUE, STAINED_RED, STAINED_YELLOW, GLASS, IRON_ORE, LEAVES, LOG, PLANKS, SAND, SANDSTONE, STONE, TORCH } from './blocks.js';
 import {
   APPLE, BERRIES, BREAD, BUCKET, COAL, IRON_INGOT, IRON_PICKAXE, PIE, STICK, STONE_AXE, STONE_HOE, STONE_PICKAXE, STONE_SHOVEL, WHEAT,
   RAW_MEAT, COOKED_MEAT, DUCK_EGG, EGG_PANCAKE, DOOR_ITEM, LADDER_ITEM, SCALE, SCALE_ARMOR, IRON_ARMOR, FISHING_ROD, RAW_FISH, GOLDFIN, COOKED_FISH, BOAT, addItem, countOf, takeItem,
@@ -10,6 +10,9 @@ export const RECIPES = [
   { id: 'sticks', inputs: [[PLANKS, 2]], output: [STICK, 4] },
   { id: 'torch', inputs: [[STICK, 1], [COAL, 1]], output: [TORCH, 4], hint: '煤炭在地下的石头里找' },
   { id: 'glass', inputs: [[SAND, 2], [COAL, 1]], output: [GLASS, 2], hint: '用煤炭把沙子烧成玻璃' },
+  { id: 'stainedRed', inputs: [[GLASS, 4], [FLOWER_RED, 1]], output: [STAINED_RED, 4], hint: '红铃花长在平原和森林的草地上' },
+  { id: 'stainedBlue', inputs: [[GLASS, 4], [FLOWER_BLUE, 1]], output: [STAINED_BLUE, 4], hint: '蓝星花长在平原和森林的草地上' },
+  { id: 'stainedYellow', inputs: [[GLASS, 4], [FLOWER_YELLOW, 1]], output: [STAINED_YELLOW, 4], hint: '黄绒菊长在平原和森林的草地上' },
   { id: 'brick', inputs: [[DIRT, 2], [SAND, 1], [COAL, 1]], output: [BRICK, 2], hint: '泥和沙子烧成砖' },
   { id: 'sandstone', inputs: [[SAND, 4]], output: [SANDSTONE, 1], hint: '沙漠里沙子下面也挖得到砂岩' },
   { id: 'bed', inputs: [[PLANKS, 3], [LEAVES, 4]], output: [BED, 1], hint: '晚上睡一觉就天亮；睡过的床就是重生点' },
