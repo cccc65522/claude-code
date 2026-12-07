@@ -101,6 +101,29 @@ function adderBus(): Project {
   return p;
 }
 
+function busChip(): Project {
+  // The bus adder above becomes a chip: its number inputs A, B and its number display
+  // "A+B" turn into 4-bit input pins and a 5-bit output pin.
+  const inner = adderBus();
+  const add4: Circuit = { ...inner.main, id: 'add4', name: '4 位加法器', parts: inner.main.parts.filter((x) => x.kind !== 'text') };
+  const p = emptyProject();
+  p.chips = [...inner.chips, add4];
+  const b = new CircuitBuilder('main', '总线接口的芯片', { project: p });
+  b.add('text', 0, -7, { text: '芯片里的“数值输入”“数值显示”就是芯片的总线引脚：这个 4 位加法器芯片有两根 4 位输入总线、\n一根 5 位输出总线。同一个芯片用了两次，分别算 X+Y 和 X+Z。双击芯片可以实时查看内部。' });
+  // X, Y, Z sit level with the pins they feed; X's two branches share one trunk.
+  b.add('bin', 0, 0, { id: 'X', label: 'X', dbits: 4, num: 9 });
+  b.add('bin', 0, 6, { id: 'Y', label: 'Y', dbits: 4, num: 4 });
+  b.add('bin', 0, 16, { id: 'Z', label: 'Z', dbits: 4, num: 12 });
+  b.add('chip', 10, 0, { id: 'add1', chip: 'add4' });
+  b.add('chip', 10, 14, { id: 'add2', chip: 'add4' });
+  b.add('num', 24, 0, { id: 'XY', label: 'X+Y', dbits: 5 });
+  b.add('num', 24, 14, { id: 'XZ', label: 'X+Z', dbits: 5 });
+  b.wire('X.o', 'add1.A').wire('Y.o', 'add1.B', 8).wire('X.o', 'add2.A', 6).wire('Z.o', 'add2.B');
+  b.wire('add1.S', 'XY.i').wire('add2.S', 'XZ.i');
+  p.main = b.build();
+  return p;
+}
+
 function srLatch(): Project {
   const b = new CircuitBuilder('main', 'SR 锁存器');
   b.add('text', 0, -9, { text: '两个或非门交叉耦合：按一下 S 置 1，\n按一下 R 清 0，松开后状态保持。\n两个都按住再同时松开，理想电路会振荡\n（状态栏会提示）。' });
@@ -340,6 +363,7 @@ export const EXAMPLES: Example[] = [
   { id: 'half-adder', title: '半加器', desc: '异或门和与门：最简单的加法电路', build: halfAdder },
   { id: 'adder4', title: '4 位加法器', desc: '自定义芯片：四个全加器串成行波进位加法器', build: adder4 },
   { id: 'adder-bus', title: '4 位加法器（总线版）', desc: '数值输入、分线器、数值显示：用总线连线', build: adderBus },
+  { id: 'bus-chip', title: '总线接口的芯片', desc: '芯片的引脚也可以是总线：同一个加法器芯片用两次', build: busChip },
   { id: 'sr-latch', title: 'SR 锁存器', desc: '交叉耦合的或非门，电路有了记忆', build: srLatch },
   { id: 'counter4', title: '4 位计数器', desc: 'T 触发器 + 时钟 + 十六进制显示 + 波形图', build: counter4 },
   { id: 'decimal', title: '十进制计数器', desc: '异步清零 + 自动生成的 BCD 七段译码器', build: decimalCounter },

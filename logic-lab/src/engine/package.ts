@@ -2,7 +2,7 @@
 // interface pin per connection that crossed the group's boundary, and put an instance
 // of the chip where the group was, wired up the same way.
 import { findCircuit } from './compile.ts';
-import { partBounds, partSpec, placedPins } from './parts.ts';
+import { partBounds, partSpec, pinWidth, placedPins } from './parts.ts';
 import type { Circuit, Part, PartKind, PinRef, Project, Wire } from './types.ts';
 
 /** Switches, lamps and displays stay outside: they are how you use a chip, not part of it. */
@@ -33,7 +33,14 @@ export function packageParts(
   if (inside.length === 0) throw new PackageError('请先选中要封装的逻辑门、触发器或芯片（开关、指示灯、显示器会留在外面）');
   const inSet = new Set(inside.map((p) => p.id));
   const partById = new Map(circuit.parts.map((p) => [p.id, p]));
-  const pinDir = (r: PinRef) => partSpec(partById.get(r.part)!, project).pins.find((p) => p.name === r.pin)?.dir;
+  const pinSpecOf = (r: PinRef) => partSpec(partById.get(r.part)!, project).pins.find((p) => p.name === r.pin);
+  const pinDir = (r: PinRef) => pinSpecOf(r)?.dir;
+  /** Interface pin for a connection: one bit (in/out), or a bus (number input/display) of the same width. */
+  const iface = (r: PinRef, dir: 'in' | 'out'): Pick<Part, 'kind' | 'dbits'> => {
+    const s = pinSpecOf(r);
+    const w = s ? pinWidth(s) : 1;
+    return w > 1 ? { kind: dir === 'in' ? 'bin' : 'num', dbits: w } : { kind: dir };
+  };
 
   const internal: Wire[] = [];
   const keepOutside: Wire[] = [];
@@ -80,7 +87,7 @@ export function packageParts(
 
   const label = (r: PinRef, fallback: string): string => {
     const p = partById.get(r.part);
-    if (p && (p.kind === 'in' || p.kind === 'out' || p.kind === 'led' || p.kind === 'clock' || p.kind === 'button') && p.label) return p.label;
+    if (p && (p.kind === 'in' || p.kind === 'out' || p.kind === 'led' || p.kind === 'clock' || p.kind === 'button' || p.kind === 'bin' || p.kind === 'num') && p.label) return p.label;
     return fallback;
   };
   const used = new Set<string>();
@@ -109,7 +116,7 @@ export function packageParts(
   const inYs = spread(inList.map((x) => x.y + dy - 1));
   const inPins = inList.map(({ g }, i) => {
     const id = opts.newId('p');
-    chipParts.push({ id, kind: 'in', x: 0, y: inYs[i], rot: 0, label: unique(label(g.outer, `I${i + 1}`)) });
+    chipParts.push({ id, ...iface(g.inner[0], 'in'), x: 0, y: inYs[i], rot: 0, label: unique(label(g.outer, `I${i + 1}`)) });
     for (const r of g.inner) chipWires.push({ id: opts.newId('w'), a: { part: id, pin: 'o' }, b: r });
     return { id, g };
   });
@@ -117,7 +124,7 @@ export function packageParts(
   const outYs = spread(outList.map((x) => x.y + dy - 1));
   const outPins = outList.map(({ g }, i) => {
     const id = opts.newId('p');
-    chipParts.push({ id, kind: 'out', x: x1 + dx + 6, y: outYs[i], rot: 0, label: unique(label(g.outer[0], `O${i + 1}`)) });
+    chipParts.push({ id, ...iface(g.inner, 'out'), x: x1 + dx + 6, y: outYs[i], rot: 0, label: unique(label(g.outer[0], `O${i + 1}`)) });
     chipWires.push({ id: opts.newId('w'), a: g.inner, b: { part: id, pin: 'i' } });
     return { id, g };
   });

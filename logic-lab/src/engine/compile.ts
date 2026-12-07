@@ -2,7 +2,7 @@
 // primitive components connected by nets. Nets are found with union-find over pins:
 // every wire joins its two pins; a chip instance's pins are joined with the matching
 // interface pins inside the chip definition.
-import { chipInterface, partSpec, pinWidth } from './parts.ts';
+import { chipInterface, interfaceWidth, partSpec, pinWidth } from './parts.ts';
 
 /** Keys of the bits of a pin: the pin itself, or "pin#0" … "pin#(w-1)" for a bus. */
 export function bitKeys(base: string, width: number): string[] {
@@ -150,8 +150,14 @@ export function compile(project: Project, rootId: string = MAIN_ID): Netlist {
         const inner = `${prefix}${part.id}/`;
         flatten(def, inner, [...stack, def.id]);
         const { inputs, outputs } = chipInterface(def);
-        for (const p of inputs) uf.union(pin(key(p.id)), pin(`${inner}${p.id}:o`));
-        for (const p of outputs) uf.union(pin(key(p.id)), pin(`${inner}${p.id}:i`));
+        // The instance's pin and the interface part inside are the same net(s), bit by bit.
+        const join = (p: Part, innerPin: string) => {
+          const w = interfaceWidth(p);
+          const outer = bitKeys(key(p.id), w);
+          bitKeys(`${inner}${p.id}:${innerPin}`, w).forEach((k, i) => uf.union(pin(outer[i]), pin(k)));
+        };
+        for (const p of inputs) join(p, 'o');
+        for (const p of outputs) join(p, 'i');
         continue;
       }
       const spec = partSpec(part, project);
@@ -165,7 +171,7 @@ export function compile(project: Project, rootId: string = MAIN_ID): Netlist {
       const outs: number[] = [];
       for (const s of spec.pins) for (const k of bitKeys(key(s.name), pinWidth(s))) (s.dir === 'in' ? ins : outs).push(pin(k));
       // Interface pins of a chip are just connection points.
-      if (depth > 0 && (part.kind === 'in' || part.kind === 'out')) continue;
+      if (depth > 0 && (part.kind === 'in' || part.kind === 'out' || part.kind === 'bin' || part.kind === 'num')) continue;
       if (pending.length >= MAX_COMPONENTS) throw new TooLarge();
       pending.push({ path: `${prefix}${part.id}`, kind: part.kind, part, inPins: ins, outPins: outs, root: depth === 0 });
     }

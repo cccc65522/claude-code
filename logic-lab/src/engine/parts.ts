@@ -81,12 +81,21 @@ export function memBits(part: Part): { a: number; d: number } {
 }
 
 /** Interface of a chip definition: its `in` parts become input pins, `out` parts output pins, top to bottom. */
+/**
+ * Interface of a chip definition, top to bottom: input pins (`in`, or `bin` for a bus
+ * input) and output pins (`out`, or `num` for a bus output).
+ */
 export function chipInterface(def: Circuit): { inputs: Part[]; outputs: Part[] } {
   const byPos = (a: Part, b: Part) => a.y - b.y || a.x - b.x || (a.id < b.id ? -1 : 1);
   return {
-    inputs: def.parts.filter((p) => p.kind === 'in').sort(byPos),
-    outputs: def.parts.filter((p) => p.kind === 'out').sort(byPos)
+    inputs: def.parts.filter((p) => p.kind === 'in' || p.kind === 'bin').sort(byPos),
+    outputs: def.parts.filter((p) => p.kind === 'out' || p.kind === 'num').sort(byPos)
   };
+}
+
+/** Width of an interface part: 1 for `in`/`out`, its bit count for `bin`/`num`. */
+export function interfaceWidth(p: Part): number {
+  return p.kind === 'bin' || p.kind === 'num' ? memBits(p).d : 1;
 }
 
 export function pinLabel(p: Part, index: number, prefix: string): string {
@@ -290,8 +299,9 @@ export function partSpec(part: Part, project?: Project): PartSpec {
       const w = Math.max(6, Math.min(14, 2 + 2 * Math.ceil(longest * 0.55) + 2));
       const h = 2 * rows;
       const pins: PinSpec[] = [];
-      inputs.forEach((p, i) => pins.push({ name: p.id, dir: 'in', x: 0, y: 1 + 2 * i, side: 'W', label: pinLabel(p, i, 'I') }));
-      outputs.forEach((p, i) => pins.push({ name: p.id, dir: 'out', x: w, y: 1 + 2 * i, side: 'E', label: pinLabel(p, i, 'O') }));
+      const width = (p: Part) => (interfaceWidth(p) > 1 ? { width: interfaceWidth(p) } : {});
+      inputs.forEach((p, i) => pins.push({ name: p.id, dir: 'in', x: 0, y: 1 + 2 * i, side: 'W', label: pinLabel(p, i, 'I'), ...width(p) }));
+      outputs.forEach((p, i) => pins.push({ name: p.id, dir: 'out', x: w, y: 1 + 2 * i, side: 'E', label: pinLabel(p, i, 'O'), ...width(p) }));
       return { w, h: Math.max(h, 2), pins };
     }
     case 'text': {

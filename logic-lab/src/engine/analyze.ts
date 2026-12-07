@@ -1,9 +1,9 @@
 // Circuit analysis: truth tables, combinational feedback loops, statistics.
 import { compile, findCircuit, isFatal, type Netlist } from './compile.ts';
-import { chipInterface, isGate, pinLabel, STATEFUL_KINDS } from './parts.ts';
+import { chipInterface, interfaceWidth, isGate, pinLabel, STATEFUL_KINDS } from './parts.ts';
 import { minimize, minimizePOS, type Implicant } from './qm.ts';
 import { Simulator } from './sim.ts';
-import type { Project } from './types.ts';
+import type { Part, Project } from './types.ts';
 import { VAL_NAME, type Val } from './values.ts';
 
 export const MAX_TABLE_INPUTS = 10;
@@ -88,12 +88,57 @@ export function combinationalLoops(nl: Netlist): string[][] {
   return loops;
 }
 
+/** One column of a table: a one-bit pin, or one bit of a bus pin (number input/display). */
+interface BitColumn {
+  id: string;
+  label: string;
+  part: Part;
+  /** Bit of the bus, or -1 for a one-bit pin. */
+  bit: number;
+}
+
+/** Expand interface pins into one column per bit; a bus is listed most significant bit first. */
+function bitColumns(parts: readonly Part[], prefix: string): BitColumn[] {
+  const out: BitColumn[] = [];
+  parts.forEach((p, i) => {
+    const w = interfaceWidth(p);
+    const label = pinLabel(p, i, prefix);
+    if (w === 1) out.push({ id: p.id, label, part: p, bit: -1 });
+    else for (let b = w - 1; b >= 0; b--) out.push({ id: `${p.id}#${b}`, label: `${label}${b}`, part: p, bit: b });
+  });
+  return out;
+}
+
+/** Drive the input columns with the bits of `r` (first column = most significant bit). */
+function applyInputs(sim: Simulator, cols: readonly BitColumn[], r: number): void {
+  const words = new Map<string, number>();
+  cols.forEach((c, k) => {
+    const v = (r >> (cols.length - 1 - k)) & 1;
+    if (c.bit < 0) sim.setInput(c.part.id, v);
+    else words.set(c.part.id, (words.get(c.part.id) ?? 0) | (v << c.bit));
+  });
+  for (const [id, v] of words) sim.setInput(id, v);
+}
+
+/** Read the output columns: one-bit pins directly, bus pins bit by bit. */
+function readOutputs(sim: Simulator, cols: readonly BitColumn[]): Val[] {
+  const buses = new Map<string, Val[]>();
+  return cols.map((c) => {
+    if (c.bit < 0) return sim.pinValue(c.part.id, 'i');
+    let bits = buses.get(c.part.id);
+    if (!bits) buses.set(c.part.id, (bits = sim.busValue(c.part.id, 'i', interfaceWidth(c.part))));
+    return bits[c.bit];
+  });
+}
+
 export function truthTable(project: Project, circuitId: string, maxInputs = MAX_TABLE_INPUTS): TableResult {
   const circuit = findCircuit(project, circuitId);
   if (!circuit) return { ok: false, error: '找不到电路' };
-  const { inputs, outputs } = chipInterface(circuit);
-  if (outputs.length === 0) return { ok: false, error: '电路里没有“输出引脚”，无法生成真值表。' };
-  if (inputs.length > maxInputs) return { ok: false, error: `输入引脚有 ${inputs.length} 个，最多支持 ${maxInputs} 个。` };
+  const iface = chipInterface(circuit);
+  const inputs = bitColumns(iface.inputs, 'I');
+  const outputs = bitColumns(iface.outputs, 'O');
+  if (outputs.length === 0) return { ok: false, error: '电路里没有“输出引脚”或“数值显示”，无法生成真值表。' };
+  if (inputs.length > maxInputs) return { ok: false, error: `输入一共有 ${inputs.length} 位，最多支持 ${maxInputs} 位。` };
   const nl = compile(project, circuitId);
   if (nl.errors.some(isFatal)) return { ok: false, error: nl.errors.find(isFatal)!.message };
   const notes: string[] = [];
@@ -106,15 +151,14 @@ export function truthTable(project: Project, circuitId: string, maxInputs = MAX_
 
   const sim = new Simulator(nl);
   const rows: Val[][] = [];
-  const inPaths = inputs.map((p) => p.id);
   const n = inputs.length;
   let oscillated = false;
   for (let r = 0; r < 1 << n; r++) {
     sim.reset();
-    inPaths.forEach((path, k) => sim.setInput(path, ((r >> (n - 1 - k)) & 1) as 0 | 1));
+    applyInputs(sim, inputs, r);
     const res = sim.settle();
     if (!res.stable) oscillated = true;
-    rows.push(outputs.map((o) => sim.pinValue(o.id, 'i')));
+    rows.push(readOutputs(sim, outputs));
   }
   if (oscillated) notes.push('某些输入组合下电路振荡，无法稳定。');
 
@@ -140,8 +184,8 @@ export function truthTable(project: Project, circuitId: string, maxInputs = MAX_
   return {
     ok: true,
     table: {
-      inputs: inputs.map((p, i) => ({ id: p.id, label: pinLabel(p, i, 'I') })),
-      outputs: outputs.map((p, i) => ({ id: p.id, label: pinLabel(p, i, 'O') })),
+      inputs: inputs.map((c) => ({ id: c.id, label: c.label })),
+      outputs: outputs.map((c) => ({ id: c.id, label: c.label })),
       rows,
       sequential: stateful.length > 0 || loops.length > 0,
       notes,
@@ -318,9 +362,11 @@ export function stateTable(project: Project, circuitId: string): StateResult {
   const periods = new Set(clocks.map((c) => Math.max(1, Math.round(c.part.period ?? 1))));
   if (periods.size > 1) return { ok: false, error: '电路里有几个周期不同的时钟，无法确定“一个时钟周期”。' };
   const period = [...periods][0];
-  const { inputs, outputs } = chipInterface(circuit);
-  if (inputs.length > MAX_FSM_INPUTS) return { ok: false, error: `输入引脚有 ${inputs.length} 个，状态表最多支持 ${MAX_FSM_INPUTS} 个。` };
-  const outs = [...outputs, ...circuit.parts.filter((p) => p.kind === 'led')];
+  const iface = chipInterface(circuit);
+  const inputs = bitColumns(iface.inputs, 'I');
+  if (inputs.length > MAX_FSM_INPUTS) return { ok: false, error: `输入一共有 ${inputs.length} 位，状态表最多支持 ${MAX_FSM_INPUTS} 位。` };
+  const lamps = circuit.parts.filter((p) => p.kind === 'led');
+  const outs = bitColumns([...iface.outputs, ...lamps], 'O');
 
   const sim = new Simulator(nl);
   const nf = flops.length;
@@ -330,9 +376,9 @@ export function stateTable(project: Project, circuitId: string): StateResult {
     for (let input = 0; input < 1 << ni; input++) {
       sim.reset();
       flops.forEach(({ i }, k) => (sim.q[i] = (state >> (nf - 1 - k)) & 1));
-      inputs.forEach((p, k) => sim.setInput(p.id, ((input >> (ni - 1 - k)) & 1) as 0 | 1));
+      applyInputs(sim, inputs, input);
       sim.settle();
-      const out = outs.map((p) => sim.pinValue(p.id, 'i'));
+      const out = readOutputs(sim, outs);
       // One full clock cycle: the clock rises after `period` ticks and falls after another `period`.
       for (let t = 0; t < 2 * period; t++) sim.tick();
       let next = 0;
@@ -365,8 +411,8 @@ export function stateTable(project: Project, circuitId: string): StateResult {
     ok: true,
     table: {
       flops: flops.map(({ c }, k) => ({ id: c.path, label: flopLabel(c, k) })),
-      inputs: inputs.map((p, i) => ({ id: p.id, label: pinLabel(p, i, 'I') })),
-      outputs: outs.map((p, i) => ({ id: p.id, label: p.label?.trim() || (p.kind === 'led' ? `灯${i + 1}` : `O${i + 1}`) })),
+      inputs: inputs.map((c) => ({ id: c.id, label: c.label })),
+      outputs: outs.map((c) => (c.part.kind === 'led' && !c.part.label?.trim() ? { id: c.id, label: `灯${lamps.indexOf(c.part) + 1}` } : { id: c.id, label: c.label })),
       rows,
       reachable: [...reachable].sort((a, b) => a - b),
       moore,

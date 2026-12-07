@@ -686,3 +686,24 @@ test('the critical path of the 4-bit adder runs through the carry chain', async 
   await page.getByTestId('critical').click();
   await expect(page.locator('.canvas .critical')).toHaveCount(0);
 });
+
+test('a chip with bus pins, its live inside and its truth table', async ({ page }) => {
+  await fresh(page);
+  await openExample(page, 'bus-chip');
+  await expect(page.locator('.canvas [data-part="XY"] .num-hex')).toHaveText('D'); // 9 + 4
+  await expect(page.locator('.canvas [data-part="XZ"] .num-hex')).toHaveText('15'); // 9 + 12 = 0x15
+  // The chip's bus pins are drawn as buses.
+  // X, Y, Z, three pins on each chip, two displays.
+  await expect(page.locator('.canvas .pin.bus.connected')).toHaveCount(3 + 3 + 3 + 2);
+  await page.locator('.canvas [data-part="add2"]').dblclick();
+  await expect(page.getByTestId('breadcrumb')).toContainText('4 位加法器');
+  // Inside: the number inputs show what arrives from outside, and clicking them does nothing.
+  await expect(page.locator('.canvas [data-part="A"] .word-text')).toHaveText('9');
+  await expect(page.locator('.canvas [data-part="B"] .word-text')).toHaveText('C');
+  await page.locator('.canvas [data-part="A"]').click();
+  await expect(page.locator('.canvas [data-part="A"] .word-text')).toHaveText('9');
+  await expect(page.locator('.canvas [data-part="S"] .num-hex')).toHaveText('15');
+  await page.locator('.tabs').getByRole('tab', { name: '真值表' }).click();
+  await expect(page.getByTestId('truth-table').locator('thead th').first()).toHaveText('A3');
+  await expect(page.getByTestId('truth-table').locator('tbody tr')).toHaveCount(256);
+});
