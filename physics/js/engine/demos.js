@@ -352,4 +352,51 @@ DEMOS.push({
   }
 });
 
+const laserAt = (b, x, y, a, beam = 'red') => b.add({ shape: { t: 'box', w: 0.6, h: 0.26 }, x, y, a, m: 'metal', tag: 'laser', beam, fixed: true, col: '#3a3f4a' });
+
+DEMOS.push(
+  {
+    id: 'prism',
+    name: '棱镜',
+    desc: '白光穿过玻璃三棱镜，分成一道彩虹；下面的红光穿过玻璃球被聚焦。拖动棱镜或者激光器试试。',
+    view: { x: 0, y: 3.6, w: 17, h: 8 },
+    build() {
+      const b = new SceneBuilder();
+      b.box(0, -0.5, 40, 1, { m: 'stone', fixed: true });
+      laserAt(b, -7.2, 2.6, 0.26, 'white');
+      b.poly([[-1.2, 3.2], [1.2, 3.2], [0, 5.3]], { m: 'glass', fixed: true });
+      b.box(7.6, 3.6, 0.3, 7.2, { m: 'stone', fixed: true });
+      laserAt(b, -7.2, 1.4, 0, 'red');
+      laserAt(b, -7.2, 1.9, 0, 'red');
+      laserAt(b, -7.2, 0.9, 0, 'red');
+      b.ball(-2.5, 1.4, 0.9, { m: 'glass', fixed: true });
+      return b.scene();
+    }
+  },
+  {
+    id: 'lightshow',
+    name: '激光秀',
+    desc: '四壁都是镜子的房间里，马达转着一个金属十字，三束激光在墙上来回反射；玻璃球和果冻掉进光里，把光折得乱七八糟。',
+    view: { x: 0, y: 5, w: 20, h: 11 },
+    build() {
+      const b = new SceneBuilder();
+      const wall = { m: 'metal', fixed: true };
+      b.box(0, -0.2, 19, 0.4, wall);
+      b.box(0, 10.2, 19, 0.4, wall);
+      b.box(-9.3, 5, 0.4, 10.8, wall);
+      b.box(9.3, 5, 0.4, 10.8, wall);
+      const r = 1.7, t = 0.12;
+      const cross = b.poly([[-r, -t], [-t, -t], [-t, -r], [t, -r], [t, -t], [r, -t], [r, t], [t, t], [t, r], [-t, r], [-t, t], [-r, t]].map(([x, y]) => [x, y + 5]), { m: 'metal', col: '#c9d3e0' });
+      b.pin(-1, cross, 0, 5, { motor: { s: 0.5, t: 2000 } });
+      laserAt(b, -8.6, 1.2, 0.42, 'red');
+      laserAt(b, 8.6, 8.8, Math.PI + 0.3, 'white');
+      laserAt(b, -8.6, 9, -0.2, 'red');
+      b.ball(-4, 8, 0.55, { m: 'glass' });
+      b.ball(4.5, 7, 0.45, { m: 'glass' });
+      b.add({ shape: { t: 'circle', r: 0.6 }, x: 3, y: 9, a: 0, m: 'jelly', col: '#7fd6c8' });
+      return b.scene();
+    }
+  }
+);
+
 export const demo = id => DEMOS.find(d => d.id === id);

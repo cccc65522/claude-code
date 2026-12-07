@@ -12,7 +12,7 @@
 | 格算 | [打开](https://cccc65522.github.io/claude-code/sheet/) | 电子表格，公式引擎自己写的，能导入导出 Excel | 是 |
 | 弈 | [打开](https://cccc65522.github.io/claude-code/xiangqi/) | 和电脑下中国象棋，有残局练习 | 是 |
 | 方块小镇 | [打开](https://cccc65522.github.io/claude-code/voxel-world/) | 3D 方块世界，挖、放、合成、种地，有生存和创造模式 | 是 |
-| 造物 | [打开](https://cccc65522.github.io/claude-code/physics/) | 2D 物理沙盒，画东西、连机关、倒水、砸玻璃、捏果冻，还能闯关 | 是 |
+| 造物 | [打开](https://cccc65522.github.io/claude-code/physics/) | 2D 物理沙盒，画东西、连机关、倒水、砸玻璃、捏果冻、玩激光，还能闯关 | 是 |
 | 门道 | [打开](https://cccc65522.github.io/claude-code/logic-lab/) | 数字电路实验台：逻辑门、触发器、自定义芯片、真值表、波形 | 是 |
 
 “离线可用”指打开过一次以后，没有网络也能再打开。

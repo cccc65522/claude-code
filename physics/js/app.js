@@ -5,6 +5,7 @@ import { ropePieces } from './engine/build.js';
 import { MATERIALS, MATERIAL_KEYS, material } from './engine/materials.js';
 import { Recorder } from './engine/recorder.js';
 import { WATER } from './engine/fluid.js';
+import { traceLasers } from './engine/optics.js';
 import { DEMOS, demo } from './engine/demos.js';
 import { allLevels, level as getLevel } from './engine/levels.js';
 import { LevelRun, levelScene, usage, placementProblem } from './engine/level-run.js';
@@ -296,7 +297,7 @@ class App {
     const limit = this.limitReached('shape');
     if (limit) { toast(limit); this.invalidate(); return null; }
     spec.m = this.material;
-    if (this.fixedNew && !this.levelMode) spec.fixed = true;
+    if (this.fixedNew && (!this.levelMode || this.level.allowFixed)) spec.fixed = true;
     if (material(this.material).soft) {
       if (spec.shape.t === 'line') { toast('果冻要画成封闭的形状'); this.invalidate(); return null; }
       delete spec.fixed;
@@ -316,6 +317,17 @@ class App {
     }
     this.flash(b);
     this.committed();
+    return b;
+  }
+
+  // A laser emitter: fixed where it is put, pointing along `angle`.
+  addLaser(x, y, angle) {
+    if (this.levelMode) { toast('这一关不能放激光器'); return null; }
+    const r4 = v => Math.round(v * 1e4) / 1e4;
+    this.beginEdit();
+    const b = addBody(this.world, { shape: { t: 'box', w: 0.6, h: 0.26 }, x: r4(x), y: r4(y), a: r4(angle), m: 'metal', tag: 'laser', beam: 'red', fixed: true, col: '#3a3f4a' });
+    this.committed();
+    toast('激光器放好了：选中它可以换成白光、转方向，取消「固定」它就会掉下去', 3000);
     return b;
   }
 
@@ -655,8 +667,10 @@ class App {
     const animating = this.renderer.effects.length || this.levelMode || this.world.joints.some(j => j.enableMotor);
     if (!this.needsRender && !animating) return;
     this.needsRender = false;
+    const beams = this.world.bodies.some(b => b.tag === 'laser') ? traceLasers(this.world) : null;
     this.renderer.render({
       world: this.world,
+      beams,
       alpha: this.running ? Math.min(1, this.acc / STEP) : 1,
       selection: this.selection,
       preview: this.preview,
@@ -857,7 +871,7 @@ class App {
       return c;
     });
     const items = [...chips];
-    if (!this.levelMode) {
+    if (!this.levelMode || this.level.allowFixed) {
       const fixed = h('button', { class: 'chip fixed-toggle', role: 'checkbox', 'aria-checked': 'false', title: '新画的东西固定在原地，不会掉下去' }, h('span', { class: 'swatch' }), '固定');
       fixed.addEventListener('click', () => { this.fixedNew = !this.fixedNew; this.updateMatbar(); });
       items.push(h('span', { class: 'sep' }), fixed);
@@ -911,13 +925,21 @@ class App {
       if (this.editable(s.body)) parts.push(h('div', { class: 'row actions' }, h('button', { class: 'btn small danger', 'data-icon': 'trash', onclick: () => this.deleteSelection() }, h('span', {}, '删除'))));
     } else if (s.body) {
       const b = s.body, sp = b.shapeSpec;
-      const name = b.tag === 'link' ? '绳子的一节' : b.tag === 'ball' ? '小球' : SHAPE_NAMES[sp.t];
+      const name = b.tag === 'link' ? '绳子的一节' : b.tag === 'ball' ? '小球' : b.tag === 'laser' ? '激光器' : SHAPE_NAMES[sp.t];
       const size = sp.t === 'circle' ? `半径 ${sp.r.toFixed(2)} 米` : sp.t === 'box' ? `${sp.w.toFixed(2)} × ${sp.h.toFixed(2)} 米` : `${b.fixtures.length} 块凸多边形`;
       parts.push(h('h3', {}, name, close));
       parts.push(h('div', { class: 'sub' }, b.isStatic ? `固定 · ${size}` : `${material(b.mat).name} · ${b.mass.toFixed(2)} 千克 · ${size}`));
+      if (this.editable(b) && b.tag === 'laser') {
+        const beam = k => h('button', { class: 'chip', role: 'radio', 'aria-checked': String(b.beam === k), onclick: () => {
+          this.beginEdit();
+          b.beam = k;
+          this.committed();
+        } }, h('span', { class: 'swatch', style: `background:${k === 'white' ? 'linear-gradient(90deg,#9a5cff,#22c8ff,#2fdc6f,#f4e238,#ff3434)' : '#ff3b30'}` }), k === 'white' ? '白光（过棱镜变彩虹）' : '红光');
+        parts.push(h('div', { class: 'mats' }, beam('red'), beam('white')));
+      }
       if (this.editable(b)) {
         // a rigid body can't turn into jelly in place (jelly is made of particles)
-        const mats = h('div', { class: 'mats' }, ...MATERIAL_KEYS.filter(k => !MATERIALS[k].soft).map(k => {
+        const mats = b.tag === 'laser' ? null : h('div', { class: 'mats' }, ...MATERIAL_KEYS.filter(k => !MATERIALS[k].soft).map(k => {
           const c = h('button', { class: 'chip', role: 'radio', 'aria-checked': String(b.mat === k), onclick: () => {
             this.beginEdit();
             setMaterial(this.world, b, k);

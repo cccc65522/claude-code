@@ -49,7 +49,7 @@ for (const level of allLevels()) {
     for (const b of world.bodies) {
       if (b.locked || b.tag === 'link') continue;
       assert.equal(placementProblem(world, b, level), null, `shape at (${b.x}, ${b.y})`);
-      assert.ok(!b.isStatic, 'player shapes are never fixed in levels');
+      assert.ok(!b.isStatic || level.allowFixed, 'player shapes are only fixed where the level allows it');
     }
     // every rope or joint end on the player's shapes sits inside both bodies, as the tools require
     for (const j of world.joints) {
@@ -71,12 +71,13 @@ for (const level of allLevels()) {
   });
 }
 
-test('levels have unique ids, a ball and a goal', () => {
+test('levels have unique ids, a ball (or a laser) and a goal', () => {
   const ids = new Set();
   for (const l of allLevels()) {
     assert.ok(!ids.has(l.id));
     ids.add(l.id);
-    assert.equal(l.scene.bodies.filter(b => b.tag === 'ball').length, 1);
+    if (l.win === 'beam') assert.ok(l.scene.bodies.some(b => b.tag === 'laser'), 'a light level has a laser');
+    else assert.equal(l.scene.bodies.filter(b => b.tag === 'ball').length, 1);
     assert.ok(l.goal.w > 0 && l.goal.h > 0);
     assert.ok(l.scene.bodies.every(b => b.lock));
   }

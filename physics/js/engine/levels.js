@@ -358,6 +358,35 @@ LEVELS.push({
   }
 });
 
+LEVELS.push({
+  id: 'beam',
+  name: '光路',
+  win: 'beam',
+  allowFixed: true,
+  hint: '让激光照进右上方的感光器，照满 1 秒。墙挡住了直路：画两块金属当镜子，勾选「固定」让它们停在空中。',
+  tools: ['box', 'draw'],
+  limits: { shapes: 2 },
+  time: 10,
+  view: { x: -0.5, y: 3.6, w: 15, h: 8.6 },
+  goal: { x: 4.5, y: 6, w: 1, h: 1 },
+  noDraw: [{ x: -1, y: 2.3, w: 1.6, h: 4.6 }, { x: 4.5, y: 3, w: 4, h: 6 }],
+  build() {
+    const b = new SceneBuilder();
+    b.box(0, -0.5, 30, 1, S);
+    b.box(-1, 2.2, 0.4, 4.4, S);
+    b.add({ shape: { t: 'box', w: 0.6, h: 0.26 }, x: -6, y: 1.2, a: 0, m: 'metal', tag: 'laser', beam: 'red', fixed: true, col: '#3a3f4a', lock: true });
+    b.box(5.6, 6, 0.3, 1.6, S);
+    return b.scene();
+  },
+  solution() {
+    const u = user();
+    // two fixed mirrors at 45°: up, then right over the wall
+    u.box(-4, 1.2, 1.2, 0.1, { m: 'metal', fixed: true, a: 0.7854 });
+    u.box(-4, 6, 1.2, 0.1, { m: 'metal', fixed: true, a: 0.7854 });
+    return { bodies: u.bodies, joints: [] };
+  }
+});
+
 function prepare(l) {
   if (!l.scene) {
     l.scene = l.build();

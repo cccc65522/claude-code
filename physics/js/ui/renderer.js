@@ -169,6 +169,17 @@ export class Renderer {
         ctx.globalAlpha = 1;
       }
     }
+    if (b.tag === 'laser') {
+      // the lens at the front, in the colour of the beam
+      const w = spec.w / 2, r = spec.h * 0.42;
+      ctx.beginPath();
+      ctx.arc(w - r * 0.4, 0, r, 0, TAU);
+      ctx.fillStyle = b.beam === 'white' ? '#ffffff' : '#ff3b30';
+      ctx.fill();
+      ctx.lineWidth = Math.min(1.6 * px, 0.05);
+      ctx.strokeStyle = '#1b1d22';
+      ctx.stroke();
+    }
     if (b.tag === 'ball') {
       // the level's ball gets a face so it's easy to spot
       ctx.fillStyle = '#ffffff';
@@ -303,6 +314,58 @@ export class Renderer {
       ctx.fillStyle = ctx.strokeStyle;
       ctx.fill();
     }
+  }
+
+  // Laser light: a soft wide glow under a thin bright core, brighter where the beam is stronger.
+  drawBeams(tr) {
+    const ctx = this.ctx, cam = this.camera;
+    this.screenTransform();
+    ctx.lineCap = 'round';
+    // where all the colours of a white beam still run together, draw one white beam
+    const key = s => `${s.x0.toFixed(4)},${s.y0.toFixed(4)},${s.x1.toFixed(4)},${s.y1.toFixed(4)}`;
+    const count = new Map();
+    for (const s of tr.segments) count.set(key(s), (count.get(key(s)) || 0) + 1);
+    const segs = [], seen = new Set();
+    for (const s of tr.segments) {
+      const k = key(s), n = count.get(k);
+      if (n >= 5) {
+        if (seen.has(k)) continue;
+        seen.add(k);
+        segs.push({ ...s, color: this.theme.dark ? '#ffffff' : '#fff7e0', white: true });
+      } else segs.push(s);
+    }
+    for (const pass of [0, 1]) {
+      for (const s of segs) {
+        const a = cam.toScreen(s.x0, s.y0), b = cam.toScreen(s.x1, s.y1);
+        ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y);
+        if (s.white && !this.theme.dark) {
+          // white light on a light page: a warm glow and a dark-edged white core, so it still shows
+          if (!pass) { ctx.strokeStyle = '#f0b93e'; ctx.globalAlpha = 0.35 * s.i; ctx.lineWidth = 8; ctx.stroke(); continue; }
+          ctx.strokeStyle = '#8a6a26'; ctx.globalAlpha = 0.7; ctx.lineWidth = 3.4; ctx.stroke();
+          ctx.strokeStyle = '#ffffff'; ctx.globalAlpha = 1; ctx.lineWidth = 1.8; ctx.stroke();
+          continue;
+        }
+        ctx.strokeStyle = pass ? (this.theme.dark ? '#ffffff' : s.color) : s.color;
+        ctx.globalAlpha = pass ? Math.min(1, 0.25 + s.i) : 0.22 * s.i;
+        ctx.lineWidth = pass ? 1.6 : 7;
+        ctx.stroke();
+        if (pass && this.theme.dark) {
+          ctx.strokeStyle = s.color;
+          ctx.globalAlpha = 0.8 * s.i;
+          ctx.lineWidth = 3;
+          ctx.stroke();
+        }
+      }
+    }
+    for (const p of tr.spots) {
+      const c = cam.toScreen(p.x, p.y);
+      ctx.globalAlpha = 0.5 * p.i;
+      ctx.fillStyle = p.color;
+      ctx.beginPath(); ctx.arc(c.x, c.y, 6, 0, TAU); ctx.fill();
+      ctx.globalAlpha = Math.min(1, p.i + 0.2);
+      ctx.beginPath(); ctx.arc(c.x, c.y, 2.2, 0, TAU); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
   }
 
   // Jelly: a smooth skin through the outline particles, pushed out by their radius.
@@ -630,7 +693,7 @@ export class Renderer {
   }
 
   render(state) {
-    const { world, alpha = 1, selection, preview, level, time = 0 } = state;
+    const { world, alpha = 1, selection, preview, level, time = 0, beams = null } = state;
     if (!this.theme) this.theme = readTheme();
     const ctx = this.ctx, th = this.theme;
     this.screenTransform();
@@ -651,6 +714,7 @@ export class Renderer {
     }
     this.screenTransform();
     this.drawWater(world.fluid, view);
+    if (beams) this.drawBeams(beams);
     for (const j of world.joints) this.drawJoint(j, alpha, selection && selection.joint === j, time);
     if (this.debug) this.drawDebug(world);
     this.drawPreview(preview);

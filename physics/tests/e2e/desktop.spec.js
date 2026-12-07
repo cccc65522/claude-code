@@ -427,3 +427,39 @@ test('jelly: draw a soft box, it squashes and stands back up; select and erase i
   expect(await page.evaluate(() => window.__zw.app.world.softBodies.length)).toBe(1);
   expectNoProblems(problems);
 });
+
+test('lasers: place one, bounce it off a mirror, switch to white light through a prism', async ({ page }) => {
+  const problems = trackErrors(page);
+  await open(page);
+  await setView(page, VIEW);
+  await tool(page, 'laser');
+  await drag(page, [[-5, 2], [-3, 2]]);
+  expect(await page.evaluate(() => window.__zw.app.world.bodies.filter(b => b.tag === 'laser').length)).toBe(1);
+  // a fixed metal mirror at 45°
+  await tool(page, 'box');
+  await page.locator('#matbar [data-mat="metal"]').click();
+  await page.locator('#matbar .fixed-toggle').click();
+  await drag(page, [[0.6, 2.05], [2.4, 1.95]]);
+  await page.evaluate(() => { const b = window.__zw.app.world.bodies.at(-1); b.setTransform(b.x, b.y, Math.PI / 4); });
+  const up = await page.evaluate(async () => {
+    const { traceLasers } = await import('/js/engine/optics.js');
+    const t = traceLasers(window.__zw.app.world);
+    return t.segments.some(s => Math.abs(s.x1 - s.x0) < 1e-3 && s.y1 > s.y0 + 5);
+  });
+  expect(up, 'the mirror sends the beam straight up').toBe(true);
+  // switch the laser to white light from the inspector
+  await tool(page, 'hand');
+  await click(page, -5, 2);
+  await expect(page.locator('#inspector h3')).toContainText('激光器');
+  await page.locator('#inspector .chip', { hasText: '白光' }).click();
+  expect(await page.evaluate(() => window.__zw.app.world.bodies.find(b => b.tag === 'laser').beam)).toBe('white');
+  // the prism demo splits white light into all seven colours
+  await page.goto('/?fresh&demo=prism');
+  await page.waitForFunction(() => window.__zw);
+  const colours = await page.evaluate(async () => {
+    const { traceLasers } = await import('/js/engine/optics.js');
+    return new Set(traceLasers(window.__zw.app.world).segments.map(s => s.color)).size;
+  });
+  expect(colours).toBeGreaterThanOrEqual(7);
+  expectNoProblems(problems);
+});

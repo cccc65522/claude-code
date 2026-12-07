@@ -4,7 +4,7 @@
 import { strokeToShape, centroid } from '../engine/geometry.js';
 import { flat } from '../engine/scene.js';
 
-export const TOOL_ORDER = ['hand', 'draw', 'box', 'circle', 'pin', 'motor', 'weld', 'spring', 'rope', 'water', 'eraser', 'bomb'];
+export const TOOL_ORDER = ['hand', 'draw', 'box', 'circle', 'pin', 'motor', 'weld', 'spring', 'rope', 'water', 'laser', 'eraser', 'bomb'];
 
 export const TOOL_INFO = {
   hand: { name: '拖动', tip: '拖动物体；运行时可以抓住物体甩出去。拖空白处移动视图' },
@@ -16,6 +16,7 @@ export const TOOL_INFO = {
   weld: { name: '粘合', tip: '把两个重叠的物体粘死；只点一个就固定在背景上' },
   spring: { name: '弹簧', tip: '从一点拖到另一点。端点在物体上就连物体，在空白处就连背景' },
   rope: { name: '绳子', tip: '从一点拖到另一点，做一根绳子' },
+  laser: { name: '激光', tip: '点一下放一个激光器，按住拖动可以定方向。金属会反光，玻璃、冰、果冻会折射；选中激光器能换成白光' },
   water: { name: '水', tip: '按住倒水，拖动可以“画”水。水会托起木头，石头和铁会沉下去' },
   eraser: { name: '橡皮', tip: '点或划过要删除的东西；可以剪断绳子、擦掉水' },
   bomb: { name: '爆炸', tip: '点一下，把周围的东西炸开' }
@@ -361,6 +362,32 @@ export function makeTools(app) {
     },
     cancel() {
       this.up();
+    }
+  };
+
+  tools.laser = {
+    down(e) {
+      this.p0 = { x: e.x, y: e.y, sx: e.sx, sy: e.sy };
+    },
+    move(e) {
+      if (!this.p0) return;
+      this.p1 = e;
+      if (Math.hypot(e.sx - this.p0.sx, e.sy - this.p0.sy) > 12) {
+        app.preview = { segment: { x0: this.p0.x, y0: this.p0.y, x1: e.x, y1: e.y, dash: true }, color: '#ff3b30' };
+        app.invalidate();
+      }
+    },
+    up(e) {
+      const p0 = this.p0;
+      this.p0 = null;
+      app.preview = null;
+      if (!p0) return;
+      const dragged = Math.hypot(e.sx - p0.sx, e.sy - p0.sy) > 12;
+      app.addLaser(p0.x, p0.y, dragged ? Math.atan2(e.y - p0.y, e.x - p0.x) : 0);
+    },
+    cancel() {
+      this.p0 = null;
+      app.preview = null;
     }
   };
 

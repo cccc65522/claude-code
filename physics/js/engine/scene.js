@@ -88,6 +88,7 @@ export function addBody(world, spec) {
   b.color = spec.col || null;
   b.group = spec.grp ?? 0;
   b.ropeId = spec.rid || 0;
+  b.beam = spec.beam || null; // a laser: 'red' or 'white'
   if (mat.breakable) world.fracture = breakGlass;
   for (const s of shapesFor(spec.shape)) {
     b.addFixture(s, { density: mat.density, friction: mat.friction, restitution: mat.restitution, group: spec.grp ?? (spec.tag === 'link' ? -1 : 0) });
@@ -181,6 +182,7 @@ export function bodySpec(b) {
   if (b.color) s.col = b.color;
   if (b.group) s.grp = b.group;
   if (b.ropeId) s.rid = b.ropeId;
+  if (b.beam) s.beam = b.beam;
   if (b.type !== STATIC && !b.awake) s.sleep = true;
   return s;
 }

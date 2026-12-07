@@ -1,0 +1,234 @@
+// Light: beams from laser bodies, traced against the outlines of the bodies in the world.
+//
+// Metal is a mirror. Glass, ice and jelly are transparent: at each surface the beam refracts by Snell's law,
+// part of it reflects (Schlick's approximation of the Fresnel equations), and past the critical angle it is
+// totally reflected. A white laser is traced as seven wavelengths; the refractive index depends on the
+// wavelength (a Cauchy-style term, made a few times stronger than real glass so the rainbow is easy to see),
+// so a prism fans white light out into a spectrum. Everything else absorbs the light.
+//
+// Only arithmetic and Math.sqrt are used, so tracing is deterministic like the rest of the engine; levels can
+// ask whether the beam reaches a sensor.
+
+export const OPTICS = { maxDepth: 28, maxSegments: 700, far: 120, minIntensity: 0.06, eps: 1e-6 };
+
+// refractive index at 550 nm
+const INDEX = { glass: 1.5, ice: 1.31, jelly: 1.36 };
+const DISPERSION = 0.06; // how much the index changes across the spectrum (about three times real glass, for show)
+const MIRROR = { metal: 0.92 };
+
+// wavelength (nm) and colour
+export const SPECTRUM = [[410, '#9a5cff'], [450, '#3f7bff'], [490, '#22c8ff'], [530, '#2fdc6f'], [575, '#f4e238'], [610, '#ff982c'], [660, '#ff3434']];
+const RED = [[640, '#ff3b30']];
+
+export function refractiveIndex(mat, lambda) {
+  const n0 = INDEX[mat];
+  if (!n0) return 0;
+  const k = 550 / lambda;
+  return n0 + DISPERSION * (k * k - 1);
+}
+
+export const isLaser = b => b.tag === 'laser';
+
+// Nearest crossing of the ray p + t·d (t > tmin) with a closed outline given as points (world space).
+function polyHit(pts, px, py, dx, dy, tmin, hit) {
+  let best = Infinity, bnx = 0, bny = 0;
+  const n = pts.length;
+  // orientation, so the edge normals point outward
+  let area = 0;
+  for (let i = 0; i < n; i++) { const a = pts[i], b = pts[(i + 1) % n]; area += a.x * b.y - b.x * a.y; }
+  const sign = area >= 0 ? 1 : -1;
+  for (let i = 0; i < n; i++) {
+    const a = pts[i], b = pts[(i + 1) % n];
+    const ex = b.x - a.x, ey = b.y - a.y;
+    const den = dx * ey - dy * ex;
+    if (den === 0) continue;
+    const ax = a.x - px, ay = a.y - py;
+    const t = (ax * ey - ay * ex) / den;
+    const u = (ax * dy - ay * dx) / den;
+    if (t > tmin && t < best && u >= 0 && u <= 1) {
+      const l = Math.sqrt(ex * ex + ey * ey);
+      best = t; bnx = sign * ey / l; bny = -sign * ex / l;
+    }
+  }
+  if (best === Infinity) return false;
+  hit.t = best; hit.nx = bnx; hit.ny = bny;
+  return true;
+}
+
+function circleHit(cx, cy, r, px, py, dx, dy, tmin, hit) {
+  const ox = px - cx, oy = py - cy;
+  const b = ox * dx + oy * dy, c = ox * ox + oy * oy - r * r;
+  const disc = b * b - c;
+  if (disc < 0) return false;
+  const s = Math.sqrt(disc);
+  let t = -b - s;
+  if (t <= tmin) t = -b + s;
+  if (t <= tmin) return false;
+  const x = px + dx * t, y = py + dy * t;
+  hit.t = t; hit.nx = (x - cx) / r; hit.ny = (y - cy) / r;
+  return true;
+}
+
+// World-space outline of a rigid body (box, polygon), or null when it is a circle or a drawn line.
+function outline(b) {
+  const s = b.shapeSpec, pts = [];
+  if (s.t === 'box') {
+    for (const [x, y] of [[-s.w / 2, -s.h / 2], [s.w / 2, -s.h / 2], [s.w / 2, s.h / 2], [-s.w / 2, s.h / 2]]) pts.push(b.toWorld(x, y));
+  } else if (s.t === 'poly') {
+    for (let i = 0; i + 1 < s.pts.length; i += 2) pts.push(b.toWorld(s.pts[i], s.pts[i + 1]));
+  } else return null;
+  return pts;
+}
+
+const tmpHit = { t: 0, nx: 0, ny: 0 };
+
+// Things light can hit: rigid bodies (except jelly particles) and jelly skins. Each knows how to intersect a ray.
+function targets(world) {
+  const list = [];
+  for (const b of world.bodies) {
+    if (!b.fixtures.length || b.tag === 'jelly') continue;
+    list.push({ body: b, mat: b.mat, cx: b.cx, cy: b.cy, r: b.extent + 0.01, kind: 'rigid' });
+  }
+  for (const sb of world.softBodies) {
+    const pts = sb.outlinePoints();
+    if (pts.length < 3) continue;
+    const r = sb.particles[0].fixtures[0].shape.r;
+    let cx = 0, cy = 0;
+    for (const p of pts) { cx += p.x; cy += p.y; }
+    cx /= pts.length; cy /= pts.length;
+    // push the skin out by the particle radius, as it is drawn
+    const skin = pts.map((p, i) => {
+      const a = pts[(i + pts.length - 1) % pts.length], c = pts[(i + 1) % pts.length];
+      let nx = c.y - a.y, ny = -(c.x - a.x);
+      const l = Math.sqrt(nx * nx + ny * ny) || 1;
+      return { x: p.x + nx / l * r, y: p.y + ny / l * r };
+    });
+    let ext = 0;
+    for (const p of skin) ext = Math.max(ext, Math.sqrt((p.x - cx) * (p.x - cx) + (p.y - cy) * (p.y - cy)));
+    list.push({ body: sb.particles[0], mat: sb.particles[0].mat, cx, cy, r: ext + 0.01, kind: 'soft', skin });
+  }
+  return list;
+}
+
+// Nearest surface along the ray; fills hit {t, nx, ny, target}. skip: a body to ignore (the laser itself).
+function nearest(list, px, py, dx, dy, skip, hit) {
+  let best = Infinity, found = null, bnx = 0, bny = 0;
+  for (const tg of list) {
+    if (tg.body === skip) continue;
+    // bounding circle: is it near the ray at all, and not behind it?
+    const ox = tg.cx - px, oy = tg.cy - py;
+    const along = ox * dx + oy * dy;
+    if (along < -tg.r || along - tg.r > best) continue;
+    const perp = ox * dy - oy * dx;
+    if (perp > tg.r || perp < -tg.r) continue;
+    let ok = false;
+    if (tg.kind === 'soft') ok = polyHit(tg.skin, px, py, dx, dy, OPTICS.eps, tmpHit);
+    else {
+      const b = tg.body, s = b.shapeSpec;
+      if (s.t === 'circle') ok = circleHit(b.x, b.y, s.r, px, py, dx, dy, OPTICS.eps, tmpHit);
+      else if (s.t === 'line') {
+        // a drawn line: test its convex pieces (lines don't refract, see below)
+        for (const f of b.fixtures) {
+          let h = false;
+          if (f.shape.type === 'circle') h = circleHit(f.wx, f.wy, f.shape.r, px, py, dx, dy, OPTICS.eps, tmpHit);
+          else {
+            const pts = [];
+            for (let i = 0; i < f.shape.n; i++) pts.push({ x: f.wv[2 * i], y: f.wv[2 * i + 1] });
+            h = polyHit(pts, px, py, dx, dy, OPTICS.eps, tmpHit);
+          }
+          if (h && tmpHit.t < best) { best = tmpHit.t; bnx = tmpHit.nx; bny = tmpHit.ny; found = tg; }
+        }
+        continue;
+      } else ok = polyHit(outline(b), px, py, dx, dy, OPTICS.eps, tmpHit);
+    }
+    if (ok && tmpHit.t < best) { best = tmpHit.t; bnx = tmpHit.nx; bny = tmpHit.ny; found = tg; }
+  }
+  if (!found) return false;
+  hit.t = best; hit.nx = bnx; hit.ny = bny; hit.target = found;
+  return true;
+}
+
+// Trace every laser in the world. Returns {segments: [{x0, y0, x1, y1, color, i}], spots: [{x, y, color, i}]}.
+export function traceLasers(world) {
+  const out = { segments: [], spots: [] };
+  const lasers = world.bodies.filter(isLaser);
+  if (!lasers.length) return out;
+  const list = targets(world);
+  const hit = { t: 0, nx: 0, ny: 0, target: null };
+  for (const L of lasers) {
+    const sp = L.shapeSpec, half = (sp.w || 0.6) / 2;
+    const o = L.toWorld(half + 0.02, 0);
+    const dx = L.c, dy = L.s;
+    const colours = L.beam === 'white' ? SPECTRUM : RED;
+    const budget = { n: 0 };
+    for (const [lambda, color] of colours) {
+      const intensity = L.beam === 'white' ? 1 : 1;
+      // a stack of rays still to trace: [x, y, dx, dy, intensity, inside target, depth, skip]
+      const stack = [[o.x, o.y, dx, dy, intensity, null, 0, L]];
+      while (stack.length && budget.n < OPTICS.maxSegments) {
+        const [px, py, rx, ry, I, inside, depth, skip] = stack.pop();
+        if (!nearest(list, px, py, rx, ry, skip, hit)) {
+          out.segments.push({ x0: px, y0: py, x1: px + rx * OPTICS.far, y1: py + ry * OPTICS.far, color, i: I, lambda });
+          budget.n++;
+          continue;
+        }
+        const hx = px + rx * hit.t, hy = py + ry * hit.t;
+        out.segments.push({ x0: px, y0: py, x1: hx, y1: hy, color, i: I, lambda });
+        budget.n++;
+        if (depth >= OPTICS.maxDepth) continue;
+        const tg = hit.target;
+        // normal facing against the incoming ray
+        let nx = hit.nx, ny = hit.ny;
+        let cosi = -(rx * nx + ry * ny);
+        if (cosi < 0) { nx = -nx; ny = -ny; cosi = -cosi; }
+        const rflx = rx + 2 * cosi * nx, rfly = ry + 2 * cosi * ny;
+        const mirror = MIRROR[tg.mat];
+        if (mirror) {
+          if (I * mirror > OPTICS.minIntensity) stack.push([hx, hy, rflx, rfly, I * mirror, inside, depth + 1, null]);
+          continue;
+        }
+        const n2mat = tg.body.shapeSpec.t === 'line' && tg.kind === 'rigid' ? 0 : refractiveIndex(tg.mat, lambda);
+        if (!n2mat) {
+          out.spots.push({ x: hx, y: hy, color, i: I });
+          continue;
+        }
+        const exiting = inside === tg;
+        const n1 = exiting ? n2mat : inside ? refractiveIndex(inside.mat, lambda) : 1;
+        const n2 = exiting ? 1 : n2mat;
+        const eta = n1 / n2;
+        const k = 1 - eta * eta * (1 - cosi * cosi);
+        if (k < 0) {
+          // total internal reflection
+          if (I > OPTICS.minIntensity) stack.push([hx, hy, rflx, rfly, I * 0.98, inside, depth + 1, null]);
+          continue;
+        }
+        const r0 = ((n1 - n2) / (n1 + n2)) * ((n1 - n2) / (n1 + n2));
+        const m = 1 - cosi, m2 = m * m;
+        const R = r0 + (1 - r0) * m2 * m2 * m;
+        const tx = eta * rx + (eta * cosi - Math.sqrt(k)) * nx, ty = eta * ry + (eta * cosi - Math.sqrt(k)) * ny;
+        if (I * (1 - R) > OPTICS.minIntensity) stack.push([hx, hy, tx, ty, I * (1 - R), exiting ? null : tg, depth + 1, null]);
+        if (I * R > OPTICS.minIntensity) stack.push([hx, hy, rflx, rfly, I * R, inside, depth + 1, null]);
+      }
+    }
+  }
+  return out;
+}
+
+// Does any part of the light (bright enough) pass through the rectangle {x, y, w, h}?
+export function beamThrough(trace, r, minI = 0.2) {
+  const x0 = r.x - r.w / 2, x1 = r.x + r.w / 2, y0 = r.y - r.h / 2, y1 = r.y + r.h / 2;
+  for (const s of trace.segments) {
+    if (s.i < minI) continue;
+    // Liang–Barsky clip of the segment against the rectangle
+    let t0 = 0, t1 = 1;
+    const dx = s.x1 - s.x0, dy = s.y1 - s.y0;
+    let ok = true;
+    for (const [p, q] of [[-dx, s.x0 - x0], [dx, x1 - s.x0], [-dy, s.y0 - y0], [dy, y1 - s.y0]]) {
+      if (p === 0) { if (q < 0) { ok = false; break; } continue; }
+      const t = q / p;
+      if (p < 0) { if (t > t1) { ok = false; break; } if (t > t0) t0 = t; } else { if (t < t0) { ok = false; break; } if (t < t1) t1 = t; }
+    }
+    if (ok && t0 <= t1) return true;
+  }
+  return false;
+}
