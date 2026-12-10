@@ -1,4 +1,4 @@
-import { AIR, BLOCKS, isLiquid, isOpaque, isTransparent, waterLevel } from './blocks.js';
+import { AIR, BLOCKS, TILE, isLiquid, isOpaque, isTransparent, waterLevel } from './blocks.js';
 import { lightBrightness } from './light.js';
 import { panelBox } from './building.js';
 import { CHUNK } from './world.js';
@@ -239,6 +239,14 @@ export function buildChunkGeometry(world, cx, cz) {
           // 比一格稍细一点
           const e = 1 / 16;
           addBox(solid, def.tiles, x, y, z, [e, 0, e], [1 - e, 1, 1 - e], lightBrightness(world.lightAt(x, y, z)), lightBrightness(world.skyAt(x, y, z)));
+          continue;
+        }
+
+        if (def.shape === 'jar') {
+          // 萤火虫瓶：小玻璃瓶加一个木盖子；瓶子自己发光，不受周围明暗影响
+          const jarSky = lightBrightness(world.skyAt(x, y, z));
+          addBox(solid, def.tiles.side, x, y, z, [0.3, 0, 0.3], [0.7, 0.55, 0.7], 1, jarSky);
+          addBox(solid, TILE.planks, x, y, z, [0.33, 0.55, 0.33], [0.67, 0.63, 0.67], lightBrightness(world.lightAt(x, y, z)), jarSky);
           continue;
         }
 

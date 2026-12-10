@@ -690,6 +690,32 @@ painters[TILE.stainedRed] = stained([226, 70, 80]);
 painters[TILE.stainedBlue] = stained([90, 130, 236]);
 painters[TILE.stainedYellow] = stained([246, 210, 70]);
 
+// 玻璃瓶：淡蓝的瓶身，亮边；萤火虫瓶里有几个黄绿色的亮点
+function jar(glow) {
+  return (put, rand) => {
+    transparent(put);
+    for (let y = 3; y < 16; y++) for (let x = 2; x < 14; x++) {
+      const edge = x === 2 || x === 13 || y === 15 || y === 3;
+      const neck = y < 5 && (x < 4 || x > 11);
+      if (neck) continue;
+      if (edge) put(x, y, 200, 226, 236);
+      else if (glow) put(x, y, 40, 52, 40); // 深色的瓶子里面，衬得亮点更亮
+      else put(x, y, 170, 206, 222, 110);
+    }
+    if (glow) {
+      for (let i = 0; i < 6; i++) {
+        const x = 4 + Math.floor(rand() * 8);
+        const y = 6 + Math.floor(rand() * 8);
+        put(x, y, 236, 255, 120);
+        put(x + 1, y, 190, 230, 90);
+      }
+    }
+    for (let x = 4; x < 12; x++) for (let y = 0; y < 3; y++) put(x, y, 150, 110, 64); // 木盖子
+  };
+}
+painters[TILE.emptyJar] = jar(false);
+painters[TILE.fireflyJar] = jar(true);
+
 export function createAtlasCanvas(seed = 2024) {
   const canvas = document.createElement('canvas');
   canvas.width = ATLAS_COLS * TILE_PX;

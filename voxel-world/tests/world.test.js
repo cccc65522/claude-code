@@ -2153,3 +2153,65 @@ test('彩色玻璃：玻璃 ×4 + 一朵花，透光；花和彩色玻璃都能�
   assert.ok(ALL_FLOWERS.every((id) => paletteF().includes(id)));
   assert.equal(ALL_RECIPES.filter((r) => r.inputs.some(([id]) => flowerQ(id))).length, 3);
 });
+
+// ---------- 萤火虫 ----------
+import * as flies from '../src/game/fireflies.js';
+import { FIREFLY_JAR as JAR_B } from '../src/game/blocks.js';
+import { EMPTY_JAR as JAR_I } from '../src/game/items.js';
+import { computeLight as computeLightF } from '../src/game/light.js';
+
+test('萤火虫：只在晚上、平原森林的草地上冒出来，最多 24 只', () => {
+  const w = new World({ seed: 1 });
+  assert.equal(flies.isFireflyTime(0), true, '午夜');
+  assert.equal(flies.isFireflyTime(0.5), false, '正午');
+  const list = [];
+  let r = 1;
+  const rand = () => ((r = (r * 16807) % 2147483647) / 2147483647);
+  const pos = [209.5, 30, 131.5]; // 种子 1 平原上一片有花的草地
+  for (let i = 0; i < 300; i++) flies.updateFireflies(w, list, pos, 0.5, 0.1, rand);
+  assert.equal(list.length, 0, '白天没有');
+  for (let i = 0; i < 300; i++) flies.updateFireflies(w, list, pos, 0, 0.1, rand);
+  assert.ok(list.length > 10 && list.length <= flies.MAX_FIREFLIES, `有 ${list.length} 只`);
+  for (const f of list) {
+    const biome = w.biomeAt(Math.floor(f.home[0]), Math.floor(f.home[2]));
+    assert.ok(biome === 'plains' || biome === 'forest');
+    assert.ok(!w.isSolid(Math.floor(f.pos[0]), Math.floor(f.pos[1]), Math.floor(f.pos[2])), '不在方块里');
+  }
+  // 沙漠里没有
+  const desert = [];
+  for (let i = 0; i < 300; i++) flies.updateFireflies(w, desert, [56.5, 30, 152.5], 0, 0.1, rand);
+  assert.ok(desert.every((f) => w.biomeAt(Math.floor(f.home[0]), Math.floor(f.home[2])) !== 'desert'), '不在沙漠里冒出来');
+  // 天亮以后慢慢散掉
+  for (let i = 0; i < 25; i++) flies.updateFireflies(w, list, pos, 0.5, 0.1, rand);
+  assert.equal(list.length, 0);
+});
+
+test('萤火虫：一闪一闪，飘不远；走远了就没了', () => {
+  const w = new World({ seed: 1 });
+  const f = flies.createFirefly([209.5, w.topY(209, 131) + 1.5, 131.5], () => 0.5);
+  const glows = [];
+  for (let t = 0; t < 6; t += 0.1) glows.push(flies.glowOf(f, t));
+  assert.ok(Math.min(...glows) < 0.2 && Math.max(...glows) > 0.9);
+  const list = [f];
+  for (let i = 0; i < 200; i++) flies.updateFireflies(w, list, [209.5, 30, 131.5], 0, 0.05, () => 0.99);
+  assert.ok(list.includes(f));
+  assert.ok(Math.hypot(f.pos[0] - f.home[0], f.pos[2] - f.home[2]) < 3.5, '在家附近绕');
+  flies.updateFireflies(w, list, [209.5 + flies.DESPAWN_DISTANCE + 5, 30, 131.5], 0, 0.05, () => 0.99);
+  assert.equal(list.length, 0);
+});
+
+test('萤火虫瓶：空瓶能合成、能放快捷栏；瓶子会发光，底下没了会掉', () => {
+  const inv = { [GLASS]: 1 };
+  assert.equal(craftRecipe(inv, ALL_RECIPES.find((r) => r.output[0] === JAR_I)), 1);
+  assert.equal(inv[JAR_I], 2);
+  assert.ok(customOk(JAR_I) && customOk(JAR_B));
+  const w = empty();
+  w.set(3, 4, 3, STONE);
+  w.set(3, 5, 3, JAR_B);
+  computeLightF(w);
+  assert.ok(w.lightAt(3, 5, 3) >= 10);
+  const sim = new SimF(w);
+  sim.edit(3, 4, 3, AIR);
+  assert.equal(w.get(3, 5, 3), AIR);
+  assert.deepEqual(sim.lastRemoved, [JAR_B]);
+});

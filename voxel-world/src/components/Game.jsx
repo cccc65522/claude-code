@@ -6,7 +6,7 @@ import { lightBrightness } from '../game/light.js';
 import { sound, soundMaterial, stepFootsteps } from '../game/sound.js';
 import { raycast } from '../game/raycast.js';
 import { EYE_HEIGHT, eyeInWater, overlapsBlock, stepPlayer, touchesBlock } from '../game/player.js';
-import { AIR, BLOCKS, CACTUS, CHEST, EGG, FARMLAND, ICE, TORCH, WATER, WHEAT_BASE, flowerSoil, isCrop, isFlower, isLiquid } from '../game/blocks.js';
+import { AIR, BLOCKS, CACTUS, CHEST, EGG, FARMLAND, ICE, TORCH, WATER, WHEAT_BASE, FIREFLY_JAR, flowerSoil, isCrop, isFlower, isLiquid } from '../game/blocks.js';
 import { BIOMES } from '../game/biomes.js';
 import { WEATHER, precipitationAt, sheltered, stepWeather } from '../game/weather.js';
 import { chestKey, emptyChestInto } from '../game/home.js';
@@ -18,7 +18,8 @@ import {
 import { digInfo, toolKindName } from '../game/tools.js';
 import { EXHAUSTION, addExhaustion, fallDamage, hurt, regenerate, updateAir, updateHunger } from '../game/health.js';
 import { attackDamage } from '../game/tools.js';
-import { BOAT, COAL, DOOR_ITEM, FISHING_ROD, LADDER_ITEM, SEEDS, STONE_HOE, armorOf, armoredDamage, bonusDrop } from '../game/items.js';
+import { BOAT, COAL, DOOR_ITEM, EMPTY_JAR, FISHING_ROD, LADDER_ITEM, SEEDS, STONE_HOE, armorOf, armoredDamage, bonusDrop } from '../game/items.js';
+import { CATCH_REACH, CATCH_SIZE, glowOf, isFireflyTime, updateFireflies } from '../game/fireflies.js';
 import { boatPlacement, createBoat, dismountSpot, seatPosition, stepBoat } from '../game/boats.js';
 import { CAST_REACH, bobberOffset, castTarget, createLine, lineBroken, reel, stepLine } from '../game/fishing.js';
 import {
@@ -328,7 +329,7 @@ function Highlight({ targetRef, digRef }) {
   );
 }
 
-function Controller({ world, sim, renderer, materials, input, playerRef, selectedRef, modeRef, inventory, onInventory, onEdit, onMessage, statsRef, activeRef, onFlyingChange, timeRef, underwaterRef, digUiRef, hurtUiRef, onHealth, onDeath, onAir, onHunger, monsters, animals, peacefulRef, chests, onOpenChest, onSleep, map, weatherRef, lineRef, boats, onRidingChange }) {
+function Controller({ world, sim, renderer, materials, input, playerRef, selectedRef, modeRef, inventory, onInventory, onEdit, onMessage, statsRef, activeRef, onFlyingChange, timeRef, underwaterRef, digUiRef, hurtUiRef, onHealth, onDeath, onAir, onHunger, monsters, animals, peacefulRef, chests, onOpenChest, onSleep, map, weatherRef, lineRef, boats, onRidingChange, fireflies }) {
   const { camera } = useThree();
   const lastRiding = useRef(false);
   const targetRef = useRef(null);
@@ -432,6 +433,26 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
     lineRef.current = createLine(r.pos, { raining: rainingAt(r.pos) });
     sound.cast();
     sound.splash(r.pos, false);
+  };
+
+  // ---------- 萤火虫 ----------
+  // 选着空瓶对着萤火虫右键：装进瓶子里（比方块近的才算）
+  const catchFirefly = () => {
+    // 萤火虫的位置是亮点的中心：碰撞盒以它为中心，比亮点大一圈，好抓一点
+    const boxes = fireflies.filter((f) => f.dissolve === 0).map((f) => ({ fly: f, pos: [f.pos[0], f.pos[1] - CATCH_SIZE, f.pos[2]], half: CATCH_SIZE, height: CATCH_SIZE * 2, dissolve: 0 }));
+    const hit = rayHitMonster(camera.position.toArray(), lookDir().toArray(), CATCH_REACH, boxes);
+    const t = targetRef.current;
+    if (!hit || (t && t.distance < hit.distance)) {
+      return onMessage(isFireflyTime(timeRef.current) ? '对准一只萤火虫再右键（它们会飘来飘去）' : '萤火虫天黑以后才出来，在平原和森林的花草上面');
+    }
+    fireflies.splice(fireflies.indexOf(hit.monster.fly), 1);
+    if (modeRef.current === 'survival') {
+      takeItem(inventory, EMPTY_JAR);
+      addItem(inventory, FIREFLY_JAR);
+      onInventory();
+    }
+    sound.chime([880, 1320, 1760], 0.05);
+    onMessage('抓到一只萤火虫！萤火虫瓶可以放在方块上当灯');
   };
 
   // ---------- 小船 ----------
@@ -588,6 +609,7 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
     }
     if (selected === FISHING_ROD) return fish();
     if (selected === BOAT) return placeBoat();
+    if (selected === EMPTY_JAR) return catchFirefly();
     if (selected === BUCKET) return fillBucket();
     if (selected === SEEDS) return plant(t);
     if (selected === DOOR_ITEM || selected === LADDER_ITEM) return build(t, selected);
@@ -603,6 +625,9 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
     if (id === TORCH) {
       if (here !== AIR) return onMessage('火把不能放在水里');
       if (!world.isSolidBlock(x, y - 1, z)) return onMessage('火把要立在方块上面');
+    } else if (id === FIREFLY_JAR) {
+      if (here !== AIR) return onMessage('萤火虫瓶不能放在水里');
+      if (!world.isSolidBlock(x, y - 1, z)) return onMessage('萤火虫瓶要放在方块上面');
     } else if (isFlower(id)) {
       if (here !== AIR) return onMessage('花不能种在水里');
       if (!flowerSoil(world.get(x, y - 1, z))) return onMessage('花要种在草地、泥土或耕地上');
@@ -749,6 +774,8 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
     } else {
       landed = stepPlayer(world, p, control, dt);
     }
+    // 萤火虫：晚上在身边冒出来、飘来飘去，天亮散掉
+    updateFireflies(world, fireflies, p.pos, timeRef.current, dt);
     // 没人坐的船漂在水上慢慢停下
     for (const b of boats) if (b !== p.riding) stepBoat(world, b, dt);
     if (Boolean(p.riding) !== lastRiding.current) {
@@ -1284,6 +1311,57 @@ function Animals({ animals, world }) {
   return <group ref={group} />;
 }
 
+// 萤火虫：一个小亮点加一圈淡淡的光晕（不受光照影响，晚上才看得见）
+const MAX_FLIES_DRAWN = 32;
+function Fireflies({ fireflies }) {
+  const { dots, halos } = useMemo(() => {
+    const dots = new THREE.InstancedMesh(new THREE.BoxGeometry(0.07, 0.07, 0.07), new THREE.MeshBasicMaterial({ color: '#ffffff', toneMapped: false }), MAX_FLIES_DRAWN);
+    const halos = new THREE.InstancedMesh(
+      new THREE.SphereGeometry(0.22, 8, 6),
+      new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.35, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }),
+      MAX_FLIES_DRAWN,
+    );
+    for (const m of [dots, halos]) {
+      m.frustumCulled = false;
+      m.count = 0;
+      m.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX_FLIES_DRAWN * 3), 3);
+    }
+    return { dots, halos };
+  }, []);
+  useEffect(() => () => {
+    for (const m of [dots, halos]) {
+      m.geometry.dispose();
+      m.material.dispose();
+    }
+  }, [dots, halos]);
+  const tmp = useMemo(() => ({ m: new THREE.Matrix4(), c: new THREE.Color(), base: new THREE.Color('#d8ff6a') }), []);
+  useFrame((state) => {
+    const n = Math.min(fireflies.length, MAX_FLIES_DRAWN);
+    for (let i = 0; i < n; i++) {
+      const f = fireflies[i];
+      const g = glowOf(f, state.clock.elapsedTime);
+      tmp.m.makeTranslation(f.pos[0], f.pos[1], f.pos[2]);
+      dots.setMatrixAt(i, tmp.m);
+      halos.setMatrixAt(i, tmp.m);
+      tmp.c.copy(tmp.base).multiplyScalar(0.25 + g);
+      dots.setColorAt(i, tmp.c);
+      tmp.c.copy(tmp.base).multiplyScalar(g);
+      halos.setColorAt(i, tmp.c);
+    }
+    for (const m of [dots, halos]) {
+      m.count = n;
+      m.instanceMatrix.needsUpdate = true;
+      m.instanceColor.needsUpdate = true;
+    }
+  });
+  return (
+    <>
+      <primitive object={dots} />
+      <primitive object={halos} />
+    </>
+  );
+}
+
 // 小船：船底、四面船舷和一根横梁
 function Boats({ boats, world }) {
   const group = useRef();
@@ -1402,6 +1480,7 @@ function FishingLine({ lineRef, selectedRef }) {
 function WorldScene(props) {
   const { world, texture } = props;
   const lineRef = useRef(null); // 钓鱼时水面上的浮漂（不存档）
+  const fireflies = useMemo(() => [], [world]); // 晚上的萤火虫（不存档）
   const materials = useMemo(
     () => ({
       solid: withBlockLight(new THREE.MeshLambertMaterial({ map: texture, vertexColors: true, alphaTest: 0.5 })),
@@ -1427,7 +1506,7 @@ function WorldScene(props) {
     return r;
   }, [world, materials]); // eslint-disable-line react-hooks/exhaustive-deps
   // 开发服务器里方便调试：可以手动重建区块（打包后没有）
-  if (import.meta.env.DEV && window.__voxel) Object.assign(window.__voxel, { renderer, line: lineRef });
+  if (import.meta.env.DEV && window.__voxel) Object.assign(window.__voxel, { renderer, line: lineRef, fireflies });
   useEffect(() => () => {
     renderer.dispose();
     Object.values(materials).forEach((m) => m.dispose());
@@ -1442,8 +1521,9 @@ function WorldScene(props) {
       <Monsters monsters={props.monsters} world={world} />
       <Animals animals={props.animals} world={world} />
       <Boats boats={props.boats} world={world} />
+      <Fireflies fireflies={fireflies} />
       <FishingLine lineRef={lineRef} selectedRef={props.selectedRef} />
-      <Controller {...props} renderer={renderer} materials={materials} lineRef={lineRef} />
+      <Controller {...props} renderer={renderer} materials={materials} lineRef={lineRef} fireflies={fireflies} />
     </>
   );
 }

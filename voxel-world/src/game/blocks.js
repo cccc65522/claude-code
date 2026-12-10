@@ -35,6 +35,8 @@ export const FLOWERS = [FLOWER_RED, FLOWER_BLUE, FLOWER_YELLOW];
 export const STAINED_RED = 58;
 export const STAINED_BLUE = 59;
 export const STAINED_YELLOW = 60;
+// 萤火虫瓶：装着萤火虫的玻璃瓶，放在方块上面，会发光
+export const FIREFLY_JAR = 61;
 // 朝向：0 = 北（-z），1 = 东（+x），2 = 南（+z），3 = 西（-x）
 export const SIDES = [[0, -1], [1, 0], [0, 1], [-1, 0]];
 // 小麦：27–30，四个生长阶段（30 成熟）
@@ -116,6 +118,8 @@ export const TILE = {
   stainedRed: 67,
   stainedBlue: 68,
   stainedYellow: 69,
+  fireflyJar: 70,
+  emptyJar: 71,
 };
 
 const all = (t) => ({ top: t, side: t, bottom: t });
@@ -151,6 +155,7 @@ export const BLOCKS = {
   [STAINED_RED]: { name: '红玻璃', tiles: all(TILE.stainedRed), transparent: true },
   [STAINED_BLUE]: { name: '蓝玻璃', tiles: all(TILE.stainedBlue), transparent: true },
   [STAINED_YELLOW]: { name: '黄玻璃', tiles: all(TILE.stainedYellow), transparent: true },
+  [FIREFLY_JAR]: { name: '萤火虫瓶', tiles: all(TILE.fireflyJar), transparent: true, passable: true, shape: 'jar', light: 11 },
   [EGG]: { name: '鸭蛋', tiles: all(TILE.eggBlock), transparent: true, passable: true, shape: 'egg' },
   [FARMLAND]: { name: '耕地', tiles: { top: TILE.farmland, side: TILE.dirt, bottom: TILE.dirt } },
   // 水源：半透明、能穿过、能游泳；会往低处和四周流

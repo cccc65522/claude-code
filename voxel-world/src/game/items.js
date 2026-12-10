@@ -1,5 +1,5 @@
 import {
-  AIR, BED, BLOCKS, FLOWER_RED, FLOWER_BLUE, FLOWER_YELLOW, STAINED_RED, STAINED_BLUE, STAINED_YELLOW, BRICK, CHEST, COAL_ORE, DIRT, EGG, FARMLAND, ICE, isDoor, isLadder, GLASS, GRASS, IRON_ORE, LEAVES, LOG, PLANKS, SAND, SNOW, STONE, TILE, TORCH, isCrop,
+  AIR, BED, BLOCKS, FIREFLY_JAR, FLOWER_RED, FLOWER_BLUE, FLOWER_YELLOW, STAINED_RED, STAINED_BLUE, STAINED_YELLOW, BRICK, CHEST, COAL_ORE, DIRT, EGG, FARMLAND, ICE, isDoor, isLadder, GLASS, GRASS, IRON_ORE, LEAVES, LOG, PLANKS, SAND, SNOW, STONE, TILE, TORCH, isCrop,
 } from './blocks.js';
 
 // 物品 = 方块（id < 100）+ 不能放的材料（id >= 100）
@@ -33,6 +33,7 @@ export const GOLDFIN = 126;
 export const COOKED_FISH = 127;
 export const FISHING_ROD = 128;
 export const BOAT = 129;
+export const EMPTY_JAR = 130;
 
 export const ITEMS = {
   [STICK]: { name: '木棍', icon: TILE.stick },
@@ -68,6 +69,8 @@ export const ITEMS = {
   [GOLDFIN]: { name: '金鳍鱼', icon: TILE.goldfin, food: 3 },
   [COOKED_FISH]: { name: '烤鱼', icon: TILE.cookedFish, food: 6 },
   [BOAT]: { name: '小船', icon: TILE.boat, usable: true },
+  // 空瓶：晚上对着萤火虫右键，装进去变成萤火虫瓶
+  [EMPTY_JAR]: { name: '空瓶', icon: TILE.emptyJar, usable: true },
 };
 
 export function itemName(id) {
@@ -106,6 +109,7 @@ export const ITEM_ORDER = [
   SEEDS, WHEAT, APPLE, BERRIES, BREAD, PIE, RAW_MEAT, COOKED_MEAT, DUCK_EGG, EGG_PANCAKE, BED, CHEST, DOOR_ITEM, LADDER_ITEM, SCALE, SCALE_ARMOR, IRON_ARMOR,
   FISHING_ROD, RAW_FISH, GOLDFIN, COOKED_FISH, BOAT,
   FLOWER_RED, FLOWER_BLUE, FLOWER_YELLOW, STAINED_RED, STAINED_BLUE, STAINED_YELLOW,
+  EMPTY_JAR, FIREFLY_JAR,
 ];
 
 // ---------- 食物 ----------
