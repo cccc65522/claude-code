@@ -1,5 +1,6 @@
 // Built-in example projects.
 import { CircuitBuilder, emptyProject } from './builder.ts';
+import { cpu8Project } from './cpu8.ts';
 import { parseEquations, synthesize } from './expr.ts';
 import { minimize, sopToText } from './qm.ts';
 import type { Circuit, Project } from './types.ts';
@@ -369,6 +370,7 @@ export const EXAMPLES: Example[] = [
   { id: 'decimal', title: '十进制计数器', desc: '异步清零 + 自动生成的 BCD 七段译码器', build: decimalCounter },
   { id: 'rom7', title: 'ROM 查表显示', desc: 'ROM 存着 0–F 的七段字形，计数器扫过地址', build: romDisplay },
   { id: 'cpu', title: '简易 CPU', desc: 'PC + 程序 ROM + 自动生成的 ALU + 累加器寄存器', build: tinyCpu },
+  { id: 'cpu8', title: '门道-8 处理器', desc: '8 位 CPU：程序 ROM、控制器、ALU、累加器、内存，可以用汇编写程序', build: () => cpu8Project() },
   { id: 'traffic', title: '交通灯状态机', desc: '三个 D 触发器 + 由表达式生成的状态转移逻辑', build: trafficLight },
   { id: 'tristate', title: '三态总线', desc: '高阻态 Z 与短路 E', build: tristateBus },
   { id: 'ring', title: '环形振荡器', desc: '没有稳定状态的电路，演示振荡检测', build: ringOscillator },
