@@ -4,6 +4,7 @@ import { findCircuit } from '../engine/compile.ts';
 import { clampInputs, isMultiInputGate, KIND_NAME, MAX_INPUTS, MEM_LIMITS, memBits, MIN_INPUTS } from '../engine/parts.ts';
 import type { Part } from '../engine/types.ts';
 import { busNumber, VAL_NAME } from '../engine/values.ts';
+import { cpuRoms } from './AsmDialog.tsx';
 import { MAIN_ID } from '../engine/types.ts';
 import { simctl, useSimVersion } from '../store/simctl.ts';
 import {
@@ -99,6 +100,11 @@ function MemoryProps({ part }: { part: Part }) {
         <input type="checkbox" checked={!!part.bus} onChange={(e) => updatePart(part.id, { bus: e.target.checked || undefined })} data-testid="bus-pins" />
         <span>总线引脚：{k === 'reg' ? '数据进、出' : k === 'rom' ? '地址、数据' : '地址、写入数据、读出数据'}各用一根总线（可以直接接数值输入/显示）</span>
       </label>
+      {k === 'rom' && cpuRoms(currentCircuit()) && (part.id === 'opRom' || part.id === 'argRom') && (
+        <button className="btn wide primary" onClick={() => store.set({ dialog: 'asm' })} data-testid="open-asm">
+          用汇编写程序…
+        </button>
+      )}
       {k === 'rom' && (
         <label className="field">
           <span>内容（十六进制，从地址 0 开始，空格或换行分隔）</span>

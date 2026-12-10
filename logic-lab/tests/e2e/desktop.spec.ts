@@ -707,3 +707,39 @@ test('a chip with bus pins, its live inside and its truth table', async ({ page 
   await expect(page.getByTestId('truth-table').locator('thead th').first()).toHaveText('A3');
   await expect(page.getByTestId('truth-table').locator('tbody tr')).toHaveCount(256);
 });
+
+test('门道-8: write a program in assembly, load it into the ROMs, run it on the gates', async ({ page }) => {
+  await fresh(page);
+  await openExample(page, 'cpu8');
+  await clickPart(page, 'opRom');
+  await page.getByTestId('open-asm').click();
+  const src = page.getByTestId('asm-src');
+  await expect(src).toHaveValue(/斐波那契/); // the ROMs hold the Fibonacci sample
+  await expect(page.getByTestId('asm-expect')).toContainText('0、1、1、2、3、5、8、13、21、34、55、89、144、233');
+  // A typo is reported with its line.
+  await src.fill('LDI 3\nFOO\nHLT');
+  await expect(page.getByTestId('asm-error')).toContainText('第 2 行');
+  await expect(page.getByTestId('asm-load')).toBeDisabled();
+  // Our own program: 5 + 7 − 2, output, stop.
+  await src.fill('LDI 5\nADDI 7\nSUBI 2\nOUT\nHLT');
+  await expect(page.getByTestId('asm-listing').locator('tbody tr')).toHaveCount(5);
+  await expect(page.getByTestId('asm-expect')).toContainText('依次输出 10');
+  await page.getByTestId('asm-load').click();
+  await expect(page.getByTestId('toast')).toContainText('已写入 5 条指令');
+  const out = page.locator('.canvas [data-part="showOut"] .num-hex');
+  const halted = page.locator('.canvas [data-part="halted"] circle.led');
+  await expect(out).toHaveText('0');
+  for (let i = 0; i < 10; i++) await page.getByTestId('step').click(); // 5 instructions × 2 ticks
+  await expect(out).toHaveText('A'); // 10
+  await expect(page.locator('.canvas [data-part="showOut"] .num-dec')).toHaveText('10');
+  await expect(halted).toHaveClass(/v1/);
+  // The sample buttons load the other programs; the countdown runs to 0 and stops.
+  await page.getByTestId('file-menu').click();
+  await page.getByRole('menuitem', { name: '写程序（门道-8 汇编）…' }).click();
+  await page.locator('[data-sample="countdown"]').click();
+  await page.getByTestId('asm-load').click();
+  await page.getByTestId('run').click();
+  await page.locator('.speed').selectOption('64');
+  await expect(halted).toHaveClass(/v1/, { timeout: 10000 });
+  await expect(page.locator('.canvas [data-part="showOut"] .num-dec')).toHaveText('0');
+});

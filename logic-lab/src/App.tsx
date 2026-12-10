@@ -36,6 +36,7 @@ import {
 import { Canvas } from './ui/Canvas.tsx';
 import { exportPng, exportSvg } from './ui/exportImage.ts';
 import { ChipsPanel } from './ui/ChipsPanel.tsx';
+import { AsmDialog, cpuRoms } from './ui/AsmDialog.tsx';
 import { ExamplesDialog, ExprDialog, HelpDialog } from './ui/Dialogs.tsx';
 import { Inspector } from './ui/Inspector.tsx';
 import { LevelsPanel } from './ui/LevelsPanel.tsx';
@@ -211,6 +212,9 @@ function FileMenu() {
           </button>
           <button role="menuitem" disabled={!free} onClick={run(() => store.set({ dialog: 'expr' }))}>
             由表达式或真值表生成电路…
+          </button>
+          <button role="menuitem" disabled={!cpuRoms(currentCircuit())} onClick={run(() => store.set({ dialog: 'asm' }))} title="需要先打开示例“门道-8 处理器”">
+            写程序（门道-8 汇编）…
           </button>
           <hr />
           <button role="menuitem" disabled={!free} onClick={run(() => fileRef.current?.click())}>
@@ -571,6 +575,7 @@ export function App() {
       {dialog === 'examples' && <ExamplesDialog />}
       {dialog === 'expr' && <ExprDialog />}
       {dialog === 'help' && <HelpDialog />}
+      {dialog === 'asm' && <AsmDialog />}
       {toastMsg && (
         <div key={toastMsg.id} className={`toast ${toastMsg.kind}`} role="status" data-testid="toast">
           {toastMsg.text}

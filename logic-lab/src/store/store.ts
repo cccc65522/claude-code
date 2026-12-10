@@ -22,7 +22,7 @@ export interface View {
 
 export type Workspace = { mode: 'free' } | { mode: 'level'; id: string };
 export type Tab = 'props' | 'table' | 'chips' | 'levels';
-export type Dialog = null | 'examples' | 'expr' | 'help';
+export type Dialog = null | 'examples' | 'expr' | 'help' | 'asm';
 
 export interface Toast {
   id: number;
