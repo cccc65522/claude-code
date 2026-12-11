@@ -173,6 +173,7 @@ export class Body {
       f.sync();
       this.world.moveProxy(f, 0, 0);
     }
+    if (this.world.magnetism) this.world.magnetism.dirty = true;
     this.world.wake(this);
     this.world.wakeNeighbours(this);
   }
@@ -188,6 +189,7 @@ export class Body {
     for (const f of this.fixtures) this.world.moveProxy(f, 0, 0, true);
     this.awake = t === DYNAMIC;
     this.sleepTime = 0;
+    if (this.world.magnetism) this.world.magnetism.dirty = true;
   }
 
   applyImpulse(ix, iy, px = this.cx, py = this.cy) {
@@ -275,6 +277,7 @@ export class World {
     this.softBodies = []; // jelly (see soft.js)
     this.softSeq = 0;
     this.heat = null; // fire, melting ice (heat.js), created by scene.js when something can burn or melt
+    this.magnetism = null; // magnets (magnet.js), created by scene.js when there is a magnet
     this.ground = new Body(this, { type: 'static' });
     this.ground.id = 0;
     this.stats = { contacts: 0, awake: 0, ms: 0 };
@@ -299,6 +302,7 @@ export class World {
     for (const f of b.fixtures) this.removeProxy(f);
     this.bodies.splice(i, 1);
     if (b.soft) b.soft.remove(b);
+    if (this.magnetism) this.magnetism.dirty = true;
     b.world = null;
   }
 
@@ -536,6 +540,7 @@ export class World {
     if (this.moveBuffer.length) this.updatePairs();
     this.updateContacts(dt);
     for (const sb of this.softBodies) sb.apply(dt);
+    if (this.magnetism) this.magnetism.apply();
     this.solve(dt);
     if (this.fracture) this.fracture(this);
     this.fluid.step(dt);

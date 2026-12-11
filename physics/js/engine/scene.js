@@ -17,6 +17,7 @@ import { material } from './materials.js';
 import { breakGlass } from './fracture.js';
 import { createSoft, loadSoft, saveSoft, SOFT } from './soft.js';
 import { Heat, THERMAL, fuelOf } from './heat.js';
+import { Magnetism } from './magnet.js';
 
 export const SCENE_VERSION = 1;
 
@@ -80,6 +81,7 @@ export function addBody(world, spec) {
     vx: spec.v ? spec.v[0] : 0, vy: spec.v ? spec.v[1] : 0, w: spec.w || 0,
     gravityScale: mat.gravityScale ?? 1,
     linearDamping: mat.gravityScale < 0 ? 1.2 : mat.soft ? SOFT.drag : 0,
+    angularDamping: spec.tag === 'magnet' ? 3 : undefined, // like a compass needle in oil: it settles
     awake: spec.sleep ? false : undefined
   });
   b.shapeSpec = spec.shape;
@@ -90,6 +92,11 @@ export function addBody(world, spec) {
   b.group = spec.grp ?? 0;
   b.ropeId = spec.rid || 0;
   b.beam = spec.beam || null; // a laser: 'red' or 'white'
+  b.mag = spec.mag ?? (spec.tag === 'magnet' ? 1 : 0); // a magnet's pole strength
+  if (b.tag === 'magnet') {
+    if (!world.magnetism) world.magnetism = new Magnetism(world);
+    world.magnetism.dirty = true;
+  }
   if (spec.heat) b.heat = spec.heat;
   if (spec.burn) b.burning = true;
   if (spec.fuel !== undefined) b.fuel = spec.fuel;
@@ -111,6 +118,8 @@ export function addBody(world, spec) {
 export function setMaterial(world, b, key) {
   const mat = material(key);
   b.mat = key;
+  b.metal = undefined;
+  if (world.magnetism) world.magnetism.dirty = true;
   if (mat.breakable) world.fracture = breakGlass;
   if (THERMAL[key] && !world.heat) world.heat = new Heat(world);
   b.burning = false; b.fuel = null; b.heat = 0; b.melt = 0; b.hot = false;
@@ -196,6 +205,7 @@ export function bodySpec(b) {
   if (b.group) s.grp = b.group;
   if (b.ropeId) s.rid = b.ropeId;
   if (b.beam) s.beam = b.beam;
+  if (b.tag === 'magnet') s.mag = b.mag;
   if (b.heat) s.heat = r4(b.heat);
   if (b.burning) s.burn = true;
   if (b.fuel !== null) s.fuel = r4(b.fuel);

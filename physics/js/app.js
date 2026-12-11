@@ -332,6 +332,32 @@ class App {
     return b;
   }
 
+  // A bar magnet from its south end (x0, y0) to its north end (x1, y1), or 1.2 m long pointing right.
+  addMagnet(x0, y0, x1, y1) {
+    const limit = this.limitReached('shape');
+    if (limit) { toast(limit); this.invalidate(); return null; }
+    const r4 = v => Math.round(v * 1e4) / 1e4;
+    let cx = x0, cy = y0, len = 1.2, angle = 0;
+    if (x1 !== null) {
+      len = Math.max(0.6, Math.min(3, Math.hypot(x1 - x0, y1 - y0)));
+      angle = Math.atan2(y1 - y0, x1 - x0);
+      cx = x0 + Math.cos(angle) * len / 2;
+      cy = y0 + Math.sin(angle) * len / 2;
+    }
+    const spec = { shape: { t: 'box', w: r4(len), h: 0.36 }, x: r4(cx), y: r4(cy), a: r4(angle), m: 'metal', tag: 'magnet', mag: 1 };
+    if (this.fixedNew && (!this.levelMode || this.level.allowFixed)) spec.fixed = true;
+    this.beginEdit();
+    const b = addBody(this.world, spec);
+    if (this.levelMode) {
+      const problem = placementProblem(this.world, b, this.level);
+      if (problem) { this.removeBody(b); this.dropEdit(); toast(problem); return null; }
+    }
+    this.flash(b);
+    this.committed();
+    if (!this.magnetTip) { this.magnetTip = true; toast('磁铁放好了：N 极红，S 极蓝。异极相吸、同极相斥，还会吸金属。选中它能改强弱、翻转磁极', 3200); }
+    return b;
+  }
+
   addJoint(spec, A, B, kind) {
     const limit = this.limitReached(kind);
     if (limit) { toast(limit); return null; }
@@ -578,7 +604,10 @@ class App {
     this.tool = id;
     for (const b of document.querySelectorAll('.tool')) b.setAttribute('aria-pressed', String(b.dataset.tool === id));
     this.canvas.className = `tool-${id}`;
-    $('#matbar').hidden = !['draw', 'box', 'circle'].includes(id);
+    // a magnet is always metal: its bar only offers 固定 (where the level allows it)
+    const bar = $('#matbar');
+    bar.classList.toggle('only-fixed', id === 'magnet');
+    bar.hidden = !(['draw', 'box', 'circle'].includes(id) || (id === 'magnet' && bar.querySelector('.fixed-toggle')));
     this.invalidate();
   }
 
@@ -963,7 +992,7 @@ class App {
       if (this.editable(s.body)) parts.push(h('div', { class: 'row actions' }, h('button', { class: 'btn small danger', 'data-icon': 'trash', onclick: () => this.deleteSelection() }, h('span', {}, '删除'))));
     } else if (s.body) {
       const b = s.body, sp = b.shapeSpec;
-      const name = b.tag === 'link' ? '绳子的一节' : b.tag === 'ball' ? '小球' : b.tag === 'laser' ? '激光器' : SHAPE_NAMES[sp.t];
+      const name = b.tag === 'link' ? '绳子的一节' : b.tag === 'ball' ? '小球' : b.tag === 'laser' ? '激光器' : b.tag === 'magnet' ? '磁铁' : SHAPE_NAMES[sp.t];
       const size = sp.t === 'circle' ? `半径 ${sp.r.toFixed(2)} 米` : sp.t === 'box' ? `${sp.w.toFixed(2)} × ${sp.h.toFixed(2)} 米` : `${b.fixtures.length} 块凸多边形`;
       parts.push(h('h3', {}, name, close));
       parts.push(h('div', { class: 'sub' }, b.isStatic ? `固定 · ${size}` : `${material(b.mat).name} · ${b.mass.toFixed(2)} 千克 · ${size}`));
@@ -975,9 +1004,26 @@ class App {
         } }, h('span', { class: 'swatch', style: `background:${k === 'white' ? 'linear-gradient(90deg,#9a5cff,#22c8ff,#2fdc6f,#f4e238,#ff3434)' : '#ff3b30'}` }), k === 'white' ? '白光（过棱镜变彩虹）' : '红光');
         parts.push(h('div', { class: 'mats' }, beam('red'), beam('white')));
       }
+      if (this.editable(b) && b.tag === 'magnet') {
+        const strength = (k, label) => h('button', { class: 'chip', role: 'radio', 'aria-checked': String(b.mag === k), onclick: () => {
+          this.beginEdit();
+          b.mag = k;
+          if (this.world.magnetism) this.world.magnetism.dirty = true;
+          this.committed();
+        } }, label);
+        const flip = h('button', { class: 'chip', onclick: () => {
+          if (this.running) return;
+          this.beginEdit();
+          // turn it round its centre: north and south swap ends
+          const c = b.cx, cy = b.cy;
+          b.setTransform(2 * c - b.x, 2 * cy - b.y, b.angle + Math.PI);
+          this.committed();
+        } }, '翻转 N/S');
+        parts.push(h('div', { class: 'mats' }, strength(0.5, '弱'), strength(1, '中'), strength(2, '强'), flip));
+      }
       if (this.editable(b)) {
         // a rigid body can't turn into jelly in place (jelly is made of particles)
-        const mats = b.tag === 'laser' ? null : h('div', { class: 'mats' }, ...MATERIAL_KEYS.filter(k => !MATERIALS[k].soft).map(k => {
+        const mats = b.tag === 'laser' || b.tag === 'magnet' ? null : h('div', { class: 'mats' }, ...MATERIAL_KEYS.filter(k => !MATERIALS[k].soft).map(k => {
           const c = h('button', { class: 'chip', role: 'radio', 'aria-checked': String(b.mat === k), onclick: () => {
             this.beginEdit();
             setMaterial(this.world, b, k);

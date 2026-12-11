@@ -404,7 +404,7 @@ export const demo = id => DEMOS.find(d => d.id === id);
 DEMOS.push({
   id: 'fire',
   name: '火与冰',
-  desc: '火：木塔从底下烧起来，火顺着绳子爬上去把气球烤爆；冰架在火上慢慢化成水，水又把火浇灭；激光烧断绳子，石块砸碎玻璃。用「火」工具点木头，用水灭火。',
+  desc: '木塔从底下烧起来，火顺着绳子爬上去把气球烤爆；冰架在火上慢慢化成水，水又把火浇灭；激光烧断绳子，石块砸碎玻璃。用「火」工具点木头，用水灭火。',
   view: { x: 0, y: 3.6, w: 20, h: 10 },
   build() {
     const b = new SceneBuilder();
@@ -433,6 +433,37 @@ DEMOS.push({
     b.box(4, 0.7, 0.4, 1.4, { m: 'stone', fixed: true });
     b.box(6, 0.7, 0.4, 1.4, { m: 'stone', fixed: true });
     b.box(5, 1.5, 2.6, 0.2, { m: 'glass' });
+    return b.scene();
+  }
+});
+
+const magnetAt = (b, x, y, a, opt = {}) => b.add({ shape: { t: 'box', w: opt.w ?? 1.2, h: opt.h ?? 0.36 }, x, y, a, m: 'metal', tag: 'magnet', mag: opt.mag ?? 1, ...(opt.fixed ? { fixed: true } : {}) });
+
+DEMOS.push({
+  id: 'magnets',
+  name: '磁铁',
+  desc: '一圈小磁针转过来对准磁场；玻璃管里同极相对的磁铁悬在半空；吊在绳子上的磁铁荡过去，把铁球吸起来，木块不理。淡淡的线是磁感线，拖动磁铁能看到它跟着变。',
+  view: { x: 0.5, y: 4, w: 20, h: 10 },
+  build() {
+    const b = new SceneBuilder();
+    b.box(0, -0.5, 40, 1, { m: 'stone', fixed: true });
+    // compass needles round a magnet
+    magnetAt(b, -6.5, 3.6, 0, { fixed: true });
+    for (let k = 0; k < 8; k++) {
+      const a = k * Math.PI / 4, x = -6.5 + 1.9 * Math.cos(a), y = 3.6 + 1.9 * Math.sin(a);
+      const n = magnetAt(b, x, y, 0, { w: 0.6, h: 0.1, mag: 0.25 });
+      b.pin(-1, n, x, y);
+    }
+    // levitation: like poles face each other in a glass tube
+    b.box(-0.25, 1.6, 0.1, 3.2, { m: 'glass', fixed: true });
+    b.box(0.25, 1.6, 0.1, 3.2, { m: 'glass', fixed: true });
+    magnetAt(b, 0, 0.4, Math.PI / 2, { w: 0.8, fixed: true });
+    magnetAt(b, 0, 2.6, -Math.PI / 2, { w: 0.8 });
+    // a crane: a magnet on a rope swings over iron balls (and a wooden block it ignores)
+    const crane = magnetAt(b, 2.2, 2.5, 0, { w: 1.4, mag: 1.4 });
+    b.rope(-1, 6, 8.6, crane, 2.2, 2.68);
+    for (const x of [5.2, 5.8, 6.4, 7.0]) b.ball(x, 0.25, 0.25, { m: 'metal' });
+    b.box(7.9, 0.35, 0.7, 0.7);
     return b.scene();
   }
 });

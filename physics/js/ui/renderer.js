@@ -3,6 +3,7 @@
 
 import { material } from '../engine/materials.js';
 import { fuelOf, THERMAL } from '../engine/heat.js';
+import { Magnetism, isMagnet, polesOf } from '../engine/magnet.js';
 
 const TAU = Math.PI * 2;
 
@@ -139,6 +140,7 @@ export class Renderer {
     this.bodyTransform(b, alpha);
     const mat = material(b.mat);
     const glass = mat.breakable === true;
+    if (b.tag === 'magnet') { this.drawMagnet(b, spec, px, highlight); return; }
     // fixed things are drawn in the ground colour, except glass, which should always look like glass
     let fill = b.isStatic && !glass ? th.static : b.color || mat.color;
     let edge = b.isStatic && !glass ? th.staticEdge : this.edgeColor(b);
@@ -241,6 +243,106 @@ export class Renderer {
       ctx.fill();
     }
     if (highlight) this.highlightPath(spec, px, b);
+  }
+
+  // A bar magnet: the north half red, the south half blue (letters are drawn later, upright).
+  drawMagnet(b, spec, px, highlight) {
+    const ctx = this.ctx, w = spec.w / 2, hh = spec.h / 2;
+    ctx.fillStyle = '#3a72d6';
+    ctx.fillRect(-w, -hh, w, 2 * hh);
+    ctx.fillStyle = '#e5484d';
+    ctx.fillRect(0, -hh, w, 2 * hh);
+    ctx.fillStyle = 'rgba(255,255,255,0.28)';
+    ctx.fillRect(-w, hh * 0.25, 2 * w, hh * 0.45);
+    this.shapePath(spec);
+    ctx.strokeStyle = '#1b1d22';
+    ctx.lineWidth = Math.min(1.6 * px, 0.06);
+    ctx.stroke();
+    if (b.isStatic) {
+      // a fixed magnet: a little bolt in the middle
+      ctx.beginPath();
+      ctx.arc(0, 0, Math.min(hh * 0.35, 0.06), 0, TAU);
+      ctx.fillStyle = '#1b1d22';
+      ctx.fill();
+    }
+    if (highlight) this.highlightPath(spec, px, b);
+  }
+
+  // N and S on the magnets, upright whatever the magnet's angle.
+  drawPoleLetters(world, alpha) {
+    const ctx = this.ctx, cam = this.camera;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#ffffff';
+    for (const b of world.bodies) {
+      if (b.tag !== 'magnet') continue;
+      const h = b.shapeSpec.h * cam.scale;
+      if (h < 9) continue;
+      ctx.font = `600 ${Math.round(Math.min(18, h * 0.62))}px system-ui, sans-serif`;
+      const x = b.px + (b.x - b.px) * alpha, y = b.py + (b.y - b.py) * alpha, a = b.pa + (b.angle - b.pa) * alpha;
+      const L = b.shapeSpec.w * 0.3, c = Math.cos(a), s = Math.sin(a);
+      const n = cam.toScreen(x + c * L, y + s * L), so = cam.toScreen(x - c * L, y - s * L);
+      ctx.fillText('N', n.x, n.y);
+      ctx.fillText('S', so.x, so.y);
+    }
+  }
+
+  // Field lines: start around each north pole and follow the field until a south pole (or out of view).
+  drawField(world, view) {
+    // lines follow the field of the real magnets; weak ones (compass needles) feel it but are left out of it
+    const magnets = world.bodies.filter(b => isMagnet(b) && b.mag >= 0.5);
+    if (!magnets.length || magnets.length > 16) return;
+    const ctx = this.ctx, cam = this.camera, dark = this.theme.dark;
+    const P = [0, 0, 0, 0], f = { x: 0, y: 0 }, souths = [];
+    for (const M of magnets) { polesOf(M, P); souths.push(P[2], P[3]); }
+    const pad = 3, step = 0.07;
+    ctx.lineWidth = 1.2;
+    ctx.strokeStyle = dark ? 'rgba(150,175,255,0.38)' : 'rgba(55,85,170,0.3)';
+    ctx.fillStyle = ctx.strokeStyle;
+    for (const M of magnets) {
+      polesOf(M, P);
+      const n = Math.round(12 * Math.min(1.5, M.mag));
+      for (let k = 0; k < n; k++) {
+        // start just off the north pole (usually still inside the magnet) and draw from where the line comes out
+        const a = M.angle + (k + 0.5) / n * TAU;
+        let x = P[0] + Math.cos(a) * 0.14, y = P[1] + Math.sin(a) * 0.14;
+        let p, arrow = null, drawn = -1;
+        ctx.beginPath();
+        for (let i = 0; i < 360; i++) {
+          if (drawn < 0 && !M.contains(x, y)) {
+            drawn = 0;
+            p = cam.toScreen(x, y);
+            ctx.moveTo(p.x, p.y);
+          }
+          // midpoint step along the field direction
+          let l = Magnetism.field(magnets, x, y, f);
+          if (!(l > 1e-9)) break;
+          const mx = x + f.x / l * step * 0.5, my = y + f.y / l * step * 0.5;
+          l = Magnetism.field(magnets, mx, my, f);
+          if (!(l > 1e-9)) break;
+          x += f.x / l * step; y += f.y / l * step;
+          let home = false;
+          for (let s = 0; s < souths.length; s += 2) if ((x - souths[s]) * (x - souths[s]) + (y - souths[s + 1]) * (y - souths[s + 1]) < 0.01) { home = true; break; }
+          if (home) break;
+          if (drawn < 0) continue; // still inside: a line heading straight for its own south pole never shows
+          p = cam.toScreen(x, y);
+          ctx.lineTo(p.x, p.y);
+          if (++drawn === 12) arrow = { x: p.x, y: p.y, dx: f.x / l, dy: -f.y / l };
+          if (x < view.minX - pad || x > view.maxX + pad || y < view.minY - pad || y > view.maxY + pad) break;
+        }
+        ctx.stroke();
+        if (arrow) {
+          // a small arrowhead showing the direction (north → south outside the magnet)
+          const { x: ax, y: ay, dx, dy } = arrow;
+          ctx.beginPath();
+          ctx.moveTo(ax + dx * 5, ay + dy * 5);
+          ctx.lineTo(ax - dx * 3 - dy * 3.5, ay - dy * 3 + dx * 3.5);
+          ctx.lineTo(ax - dx * 3 + dy * 3.5, ay - dy * 3 - dx * 3.5);
+          ctx.closePath();
+          ctx.fill();
+        }
+      }
+    }
   }
 
   highlightPath(spec, px, b) {
@@ -852,6 +954,7 @@ export class Renderer {
     this.drawGrid();
     if (level) this.drawLevel(level, time);
     const view = this.camera.bounds();
+    if (world.magnetism && this.showField !== false) this.drawField(world, view);
     const pad = 2;
     for (const sb of world.softBodies) this.drawSoft(sb, alpha, selection && selection.body && selection.body.soft === sb);
     for (const b of world.bodies) {
@@ -863,6 +966,7 @@ export class Renderer {
       this.drawBody(b, b.awake ? alpha : 1, selection && selection.body === b);
     }
     this.screenTransform();
+    if (world.magnetism) this.drawPoleLetters(world, alpha);
     this.drawWater(world.fluid, view);
     if (beams) this.drawBeams(beams);
     this.updateFire(world, performance.now());

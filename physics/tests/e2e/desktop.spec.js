@@ -506,3 +506,48 @@ test('fire: light wood with the fire tool, it spreads and burns away; water puts
   expect(await page.evaluate(() => window.__zw.app.world.bodies.filter(b => b.mat === 'wood' && !b.burning && b.fuel === null).length)).toBe(3);
   expectNoProblems(problems);
 });
+
+test('magnets: drag one out S→N, it pulls metal but not wood; the inspector flips and strengthens it; the magnet gate level', async ({ page }) => {
+  const problems = trackErrors(page);
+  await open(page);
+  await setView(page, VIEW);
+  await tool(page, 'box');
+  await page.locator('#matbar [data-mat="metal"]').click();
+  await click(page, 2.2, 0.5);
+  await page.locator('#matbar [data-mat="wood"]').click();
+  await click(page, -3.2, 0.5);
+  await tool(page, 'magnet');
+  await drag(page, [[-0.6, 0.2], [0.6, 0.2]]); // south end at the left, north end at the right
+  expect(await bodyCount(page)).toBe(4);
+  const m = await lastBody(page);
+  expect(await page.evaluate(() => window.__zw.app.world.bodies.at(-1).tag)).toBe('magnet');
+  expect(m.angle).toBeCloseTo(0, 2);
+  await expect(page.locator('.toast')).toContainText('N 极红');
+  await page.locator('#play').click();
+  // the magnet and the iron block pull together (the lighter magnet slides over to the block)
+  await page.waitForFunction(() => { const w = window.__zw.app.world; return w.bodies[1].x - w.bodies[3].x < 1.15; }, null, { timeout: 10000 });
+  expect(await page.evaluate(() => window.__zw.app.world.bodies[2].x)).toBeCloseTo(-3.2, 2);
+  await page.locator('#play').click();
+  // the inspector: strength and a flip
+  await tool(page, 'hand');
+  const at = await page.evaluate(() => { const b = window.__zw.app.world.bodies.find(b => b.tag === 'magnet'); return [b.x, b.y]; });
+  await click(page, at[0], at[1]);
+  await expect(page.locator('#inspector h3')).toContainText('磁铁');
+  await page.locator('#inspector .chip', { hasText: '强' }).click();
+  const a0 = await page.evaluate(() => window.__zw.app.world.bodies.find(b => b.tag === 'magnet').angle);
+  await page.locator('#inspector button', { hasText: '翻转' }).click();
+  const after = await page.evaluate(() => { const b = window.__zw.app.world.bodies.find(b => b.tag === 'magnet'); return { mag: b.mag, angle: b.angle }; });
+  expect(after.mag).toBe(2);
+  expect(Math.abs(after.angle - a0 - Math.PI)).toBeLessThan(1e-6);
+
+  // level 磁门: a fixed magnet swings the iron gate open
+  await page.goto('/?fresh&level=gate');
+  await page.waitForFunction(() => window.__zw && window.__zw.app.levelMode);
+  await tool(page, 'magnet');
+  await page.locator('#matbar .fixed-toggle').click();
+  await drag(page, [[-1.9, 1.9], [-0.7, 1.9]]);
+  await expect(page.locator('#hud-usage')).toContainText('形状 1/1');
+  await page.locator('#play').click();
+  await expect(page.getByRole('dialog', { name: '过关：磁门' })).toBeVisible({ timeout: 15000 });
+  expectNoProblems(problems);
+});
