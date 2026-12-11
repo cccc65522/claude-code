@@ -2,7 +2,7 @@
 # Assemble the GitHub Pages site (the content of the gh-pages branch) into OUTDIR.
 #
 #   复习本 (review-app)        site root
-#   格算, 弈, 造物              sheet/, xiangqi/, physics/   (static apps: runtime files only)
+#   格算, 弈, 造物, 律动        sheet/, xiangqi/, physics/, groove/   (static apps: runtime files only)
 #   方块小镇, 门道              voxel-world/, logic-lab/     (Vite apps: npm run build)
 #
 # Usage: scripts/build-site.sh OUTDIR
@@ -23,7 +23,7 @@ copy_static() {
 }
 
 copy_static review-app "$out"
-for app in sheet xiangqi physics; do
+for app in sheet xiangqi physics groove; do
   copy_static "$app" "$out/$app"
 done
 

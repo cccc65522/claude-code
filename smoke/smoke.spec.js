@@ -41,6 +41,20 @@ const APPS = [
     }
   },
   {
+    name: '律动', path: 'groove/',
+    async check(page) {
+      await expect(page.locator('.clip').first()).toBeVisible();
+      await page.locator('.bottom-nav [data-view="edit"]').tap();
+      const cell = page.locator('.cell[data-row="clap"][data-step="2"]');
+      await cell.tap();
+      await expect(cell).toHaveAttribute('aria-pressed', 'true');
+      await page.locator('#play').tap();
+      await expect(page.locator('body')).toHaveClass(/playing/);
+      await page.locator('#play').tap();
+      await expect(page.locator('body')).not.toHaveClass(/playing/);
+    }
+  },
+  {
     name: '门道', path: 'logic-lab/',
     async check(page) {
       await expect(page.getByTestId('canvas')).toBeVisible();

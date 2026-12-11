@@ -1,0 +1,14 @@
+{
+  "name": "律动 · 音乐工作室",
+  "short_name": "律动",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#121118",
+  "theme_color": "#14131a",
+  "icons": [
+    { "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml" },
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}
