@@ -4,17 +4,23 @@
 //   in:  { id, startFen, moves: [iccs...], level: { timeMs, maxDepth, noise, book } }
 //   out: { id, type: 'info', depth, score, nodes, timeMs, pv: [iccs...] }   per iteration
 //        { id, type: 'done', mv, score, depth, nodes, timeMs, pv, book? }
+//
+//   in:  { id, type: 'analyze', startFen, moves: [iccs...], timeMs }   whole-game analysis
+//   out: { id, type: 'progress', done, total }  after each position
+//        { id, type: 'done', analysis }         see analysis.js (moves in ICCS)
 
 import { Position } from './board.js';
 import { fromIccs, toIccs } from './notation.js';
 import { Searcher } from './search.js';
 import { pickBookMove } from './book.js';
+import { analyzeGame } from './analysis.js';
 
 const searcher = new Searcher({ ttBits: 20 });
 let lastStart = null;
 
 self.onmessage = e => {
   const { id, startFen, moves = [], level = {} } = e.data;
+  if (e.data.type === 'analyze') { analyze(e.data); return; }
   try {
     if (startFen !== lastStart) { searcher.clearHash(); lastStart = startFen; }
     const pos = new Position(startFen);
@@ -39,3 +45,21 @@ self.onmessage = e => {
     self.postMessage({ id, type: 'error', message: String(err && err.message || err) });
   }
 };
+
+function analyze({ id, startFen, moves = [], timeMs = 400 }) {
+  try {
+    searcher.clearHash();
+    lastStart = null;
+    const list = moves.map(fromIccs);
+    const a = analyzeGame(startFen, list, pos => searcher.search(pos, { timeMs, maxDepth: 64 }), {
+      onPly: i => self.postMessage({ id, type: 'progress', done: i + 1, total: list.length + 1 })
+    });
+    const analysis = {
+      evals: a.evals, depths: a.depths, summary: a.summary,
+      moves: a.moves.map(m => ({ ...m, grade: m.grade?.id || null, best: m.best ? toIccs(m.best) : null }))
+    };
+    self.postMessage({ id, type: 'done', analysis });
+  } catch (err) {
+    self.postMessage({ id, type: 'error', message: String(err && err.message || err) });
+  }
+}

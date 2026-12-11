@@ -23,8 +23,8 @@ export class EngineClient {
   onMessage(msg) {
     const p = this.pending;
     if (!p || msg.id !== p.id) return;
-    if (msg.type === 'info') {
-      p.last = msg;
+    if (msg.type === 'info' || msg.type === 'progress') {
+      if (msg.type === 'info') p.last = msg;
       p.onInfo?.(msg);
     } else if (msg.type === 'done') {
       this.pending = null;
@@ -43,6 +43,17 @@ export class EngineClient {
     return new Promise((resolve, reject) => {
       this.pending = { id, resolve, reject, onInfo, last: null };
       this.worker.postMessage({ id, startFen, moves, level });
+    });
+  }
+
+  // Whole-game analysis. Resolves with the analysis object; onProgress({ done, total }).
+  analyze({ startFen, moves, timeMs, onProgress }) {
+    this.stop();
+    if (!this.worker) this.spawn();
+    const id = ++this.seq;
+    return new Promise((resolve, reject) => {
+      this.pending = { id, resolve: m => resolve(m.analysis), reject, onInfo: onProgress, last: null };
+      this.worker.postMessage({ id, type: 'analyze', startFen, moves, timeMs });
     });
   }
 

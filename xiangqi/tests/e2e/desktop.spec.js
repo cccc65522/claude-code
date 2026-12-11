@@ -169,3 +169,38 @@ test('perpetual chase is ruled a loss in the game', async ({ page }) => {
   await page.getByRole('menuitem', { name: '规则与帮助' }).click();
   await expect(page.getByRole('dialog', { name: '规则与帮助' })).toContainText('长捉');
 });
+
+test('whole-game analysis marks a blunder, suggests the better move, and the graph navigates', async ({ page }) => {
+  const problems = trackErrors(page);
+  await open(page);
+  await page.evaluate(() => window.__xq.startGame({ mode: 'pvp', fen: '3ak4/4a4/9/p8/9/4n4/P1R6/9/9/4K4 w - - 0 1' }));
+  // Red pushes a pawn and leaves the rook to the horse; Black takes it.
+  for (const t of ['兵九进一', '马5进3']) {
+    await page.locator('#move-text').fill(t);
+    await page.locator('#move-text').press('Enter');
+  }
+  expect(await plies(page)).toBe(2);
+  await page.click('[data-cmd=menu]');
+  await page.getByRole('menuitem', { name: '全盘分析' }).click();
+  await expect(page.locator('#report .progress')).toBeVisible();
+  await expect(page.locator('#report .sum')).toBeVisible({ timeout: 15000 });
+  await expect(page.locator('#moves .mv[data-grade=blunder]')).toHaveCount(1);
+  await expect(page.locator('#moves .mv').first()).toHaveAttribute('data-grade', 'blunder');
+  await expect(page.locator('#report .sum')).toContainText('漏着 1');
+  // Look at the first move: the verdict names a better move.
+  await page.locator('#moves .mv').first().click();
+  await expect(page.locator('#report .verdict')).toContainText('漏着');
+  await expect(page.locator('#report .verdict')).toContainText('更好的是');
+  // Clicking the left edge of the graph goes back to the start position.
+  const g = await page.locator('#graph').boundingBox();
+  await page.mouse.click(g.x + 2, g.y + g.height / 2);
+  await expect(page.locator('#review-label')).toHaveText('开局');
+  // The analysis survives a reload, and is dropped once the game changes.
+  await page.reload();
+  await page.waitForFunction(() => window.__xq);
+  await expect(page.locator('#moves .mv[data-grade=blunder]')).toHaveCount(1);
+  await page.click('[data-cmd=undo]');
+  await expect(page.locator('#report')).toBeHidden();
+  await expect(page.locator('#moves .mv[data-grade]')).toHaveCount(0);
+  expectNoProblems(problems);
+});

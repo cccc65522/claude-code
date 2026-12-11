@@ -263,6 +263,40 @@ button { cursor: pointer; }
 .pv { margin: 6px 0 0; font: 15px/1.6 var(--kai); color: var(--fg); }
 .note { color: var(--muted); font-size: 13px; margin: 4px 0; }
 
+/* whole-game analysis */
+.mv[data-grade]::after { margin-left: 2px; font: 600 12px var(--font); }
+.mv[data-grade=inaccuracy]::after { content: "?!"; color: #b7791f; }
+.mv[data-grade=mistake]::after { content: "?"; color: #dd6b20; }
+.mv[data-grade=blunder]::after { content: "??"; color: var(--red); }
+.mv.check[data-grade=inaccuracy]::after { content: " 将 ?!"; }
+.mv.check[data-grade=mistake]::after { content: " 将 ?"; }
+.mv.check[data-grade=blunder]::after { content: " 将 ??"; }
+.mv.current[data-grade]::after { color: var(--accent-ink); }
+.report-sub { color: var(--muted); font-size: 12px; }
+.progress { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; margin: 6px 0 8px; }
+.progress > span { display: block; height: 100%; background: var(--accent); transition: width 0.2s; }
+.report-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.sum { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; font-size: 13px; margin-bottom: 8px; }
+.sum b { font-weight: 600; }
+.sum .acc { font-variant-numeric: tabular-nums; }
+.sum .g-inaccuracy { color: #b7791f; }
+.sum .g-mistake { color: #dd6b20; }
+.sum .g-blunder { color: var(--red); }
+.graph { display: block; width: 100%; height: 96px; border-radius: 8px; background: var(--black); cursor: pointer; touch-action: manipulation; }
+.graph .red-area { fill: #c8483e; }
+.graph .mid { stroke: rgba(255, 255, 255, 0.35); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.graph .cur { stroke: #f3ead8; stroke-width: 2; vector-effect: non-scaling-stroke; }
+.graph .dot { stroke-width: 7; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.graph .dot-mistake { stroke: #f08c3a; }
+.graph .dot-blunder { stroke: #ff5a4f; }
+.verdict { margin: 8px 0 0; font-size: 14px; }
+.verdict .better { font: 15px var(--kai); }
+.verdict .tag { font-weight: 600; }
+.verdict .tag.inaccuracy { color: #b7791f; }
+.verdict .tag.mistake { color: #dd6b20; }
+.verdict .tag.blunder { color: var(--red); }
+.btn.small { padding: 3px 10px; font-size: 13px; }
+
 @media (max-width: 899px) {
   .moves { max-height: 180px; }
   .move-input { display: none; }
