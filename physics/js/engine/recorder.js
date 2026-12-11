@@ -1,7 +1,7 @@
 // Records the state of every body each step so the simulation can be scrubbed backwards ("时光倒流").
 // Memory is bounded: the number of frames kept shrinks as the number of bodies grows.
 
-const FIELDS = 7; // x, y, angle, vx, vy, w, awake
+const FIELDS = 11; // x, y, angle, vx, vy, w, awake, heat, burning, fuel, melt
 
 export class Recorder {
   constructor({ maxFloats = 4e6, every = 2, maxFrames = 1800 } = {}) {
@@ -53,6 +53,7 @@ export class Recorder {
       const b = this.bodies[i], k = i * FIELDS;
       f[k] = b.x; f[k + 1] = b.y; f[k + 2] = b.angle;
       f[k + 3] = b.vx; f[k + 4] = b.vy; f[k + 5] = b.w; f[k + 6] = b.awake ? 1 : 0;
+      f[k + 7] = b.heat; f[k + 8] = b.burning ? 1 : 0; f[k + 9] = b.fuel ?? -1; f[k + 10] = b.melt;
     }
     this.frames.push(f);
     this.times.push(world.time);
@@ -78,6 +79,11 @@ export class Recorder {
       b.vx = f[o + 3]; b.vy = f[o + 4]; b.w = f[o + 5];
       b.awake = f[o + 6] === 1;
       b.sleepTime = 0;
+    }
+    for (let k = 0; k < this.bodies.length; k++) {
+      const b = this.bodies[k], o = k * FIELDS;
+      b.heat = f[o + 7]; b.burning = f[o + 8] === 1; b.fuel = f[o + 9] < 0 ? null : f[o + 9]; b.melt = f[o + 10];
+      b.hot = b.burning || b.heat > 0.05;
     }
     for (const c of world.contacts) for (const p of c.m.p) { p.ni = 0; p.ti = 0; }
     for (const j of world.joints) {

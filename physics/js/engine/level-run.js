@@ -68,7 +68,8 @@ export class LevelRun {
     const fell = this.ball && this.ball.y < (this.level.floor ?? -15);
     if (!this.result && (fell || this.steps >= this.limit)) this.result = 'lost';
     // everything has come to rest outside the goal: nothing more will happen
-    if (!this.result && this.steps > 30 && this.held === 0 && this.world.stats.awake === 0 && this.world.fluid.maxSpeed < 0.3) this.result = 'lost';
+    if (!this.result && this.steps > 30 && this.held === 0 && this.world.stats.awake === 0 && this.world.fluid.maxSpeed < 0.3 &&
+      !(this.world.heat && this.world.heat.active)) this.result = 'lost';
     return this.result;
   }
 

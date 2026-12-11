@@ -5,7 +5,7 @@
 // of a level starts from the saved JSON, so a run is a pure function of the JSON and replays identically.
 //
 //   body:  { shape: {t:'circle', r} | {t:'box', w, h} | {t:'poly', pts:[x,y,…]} | {t:'line', pts:[x,y,…], w},
-//            x, y, a, v:[vx,vy], w, m: 'wood', fixed, tag, lock }
+//            x, y, a, v:[vx,vy], w, m: 'wood', fixed, tag, lock, heat, burn, fuel, melt }
 //   joint: { t:'pin'|'spring'|'rod'|'rope'|'weld', a, b (body index, −1 = background), la:[x,y], lb:[x,y],
 //            ref, motor:{s,t}, lim:[lo,hi], len, hz, z }
 //   water: [x, y, vx, vy, …] for every water particle
@@ -16,6 +16,7 @@ import { decompose } from './geometry.js';
 import { material } from './materials.js';
 import { breakGlass } from './fracture.js';
 import { createSoft, loadSoft, saveSoft, SOFT } from './soft.js';
+import { Heat, THERMAL, fuelOf } from './heat.js';
 
 export const SCENE_VERSION = 1;
 
@@ -89,10 +90,20 @@ export function addBody(world, spec) {
   b.group = spec.grp ?? 0;
   b.ropeId = spec.rid || 0;
   b.beam = spec.beam || null; // a laser: 'red' or 'white'
+  if (spec.heat) b.heat = spec.heat;
+  if (spec.burn) b.burning = true;
+  if (spec.fuel !== undefined) b.fuel = spec.fuel;
+  if (spec.melt) b.melt = spec.melt;
   if (mat.breakable) world.fracture = breakGlass;
+  if (THERMAL[b.mat] && !world.heat) world.heat = new Heat(world);
   for (const s of shapesFor(spec.shape)) {
     b.addFixture(s, { density: mat.density, friction: mat.friction, restitution: mat.restitution, group: spec.grp ?? (spec.tag === 'link' ? -1 : 0) });
   }
+  if (b.burning) {
+    if (b.fuel === null) b.fuel = fuelOf(b);
+    if (!b.heat) b.heat = 3;
+  }
+  b.hot = b.burning || b.heat > 0.05;
   return b;
 }
 
@@ -101,6 +112,8 @@ export function setMaterial(world, b, key) {
   const mat = material(key);
   b.mat = key;
   if (mat.breakable) world.fracture = breakGlass;
+  if (THERMAL[key] && !world.heat) world.heat = new Heat(world);
+  b.burning = false; b.fuel = null; b.heat = 0; b.melt = 0; b.hot = false;
   b.gravityScale = mat.gravityScale ?? 1;
   b.linearDamping = mat.gravityScale < 0 ? 1.2 : 0;
   for (const f of b.fixtures) {
@@ -183,6 +196,10 @@ export function bodySpec(b) {
   if (b.group) s.grp = b.group;
   if (b.ropeId) s.rid = b.ropeId;
   if (b.beam) s.beam = b.beam;
+  if (b.heat) s.heat = r4(b.heat);
+  if (b.burning) s.burn = true;
+  if (b.fuel !== null) s.fuel = r4(b.fuel);
+  if (b.melt) s.melt = r6(b.melt);
   if (b.type !== STATIC && !b.awake) s.sleep = true;
   return s;
 }

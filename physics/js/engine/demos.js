@@ -400,3 +400,39 @@ DEMOS.push(
 );
 
 export const demo = id => DEMOS.find(d => d.id === id);
+
+DEMOS.push({
+  id: 'fire',
+  name: '火与冰',
+  desc: '火：木塔从底下烧起来，火顺着绳子爬上去把气球烤爆；冰架在火上慢慢化成水，水又把火浇灭；激光烧断绳子，石块砸碎玻璃。用「火」工具点木头，用水灭火。',
+  view: { x: 0, y: 3.6, w: 20, h: 10 },
+  build() {
+    const b = new SceneBuilder();
+    b.box(0, -0.5, 40, 1, { m: 'stone', fixed: true });
+    // a wooden tower with a fire at its foot, and a balloon tied to its roof
+    b.box(-7, 0.2, 0.8, 0.4, { burn: true });
+    b.box(-7.7, 0.75, 0.3, 1.5);
+    b.box(-6.3, 0.75, 0.3, 1.5);
+    b.box(-7, 1.65, 1.9, 0.3);
+    b.box(-7.55, 2.4, 0.3, 1.2);
+    b.box(-6.45, 2.4, 0.3, 1.2);
+    const roof = b.poly([[-8.1, 3], [-5.9, 3], [-7, 3.8]]);
+    const bal = b.ball(-7, 5.6, 0.6, { m: 'balloon', col: '#ef6f9a' });
+    b.rope(roof, -7, 3.75, bal, -7, 5);
+    // ice over a fire: the water it melts into puts the fire out
+    b.box(-0.95, 0.8, 0.5, 1.6, { m: 'stone', fixed: true });
+    b.box(0.95, 0.8, 0.5, 1.6, { m: 'stone', fixed: true });
+    b.box(0, 0.3, 0.7, 0.6, { m: 'stone', fixed: true });
+    b.box(0, 0.85, 1.2, 0.5, { burn: true });
+    b.box(0, 1.95, 2.5, 0.7, { m: 'ice' });
+    // a laser burns through a rope; the stone falls on a pane of glass
+    laserAt(b, 9, 5.6, Math.PI, 'red');
+    b.box(2.6, 5.6, 0.3, 1.2, { m: 'stone', fixed: true }); // where the beam ends once the rope is gone
+    const stone = b.box(5, 4, 0.7, 0.7, { m: 'stone' });
+    b.rope(-1, 5, 8, stone, 5, 4.35);
+    b.box(4, 0.7, 0.4, 1.4, { m: 'stone', fixed: true });
+    b.box(6, 0.7, 0.4, 1.4, { m: 'stone', fixed: true });
+    b.box(5, 1.5, 2.6, 0.2, { m: 'glass' });
+    return b.scene();
+  }
+});

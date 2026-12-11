@@ -148,9 +148,11 @@ function nearest(list, px, py, dx, dy, skip, hit) {
   return true;
 }
 
-// Trace every laser in the world. Returns {segments: [{x0, y0, x1, y1, color, i}], spots: [{x, y, color, i}]}.
+// Trace every laser in the world. Returns {segments: [{x0, y0, x1, y1, color, i}], spots: [{x, y, color, i}],
+// hits: [{body, e, through}]}: where light was absorbed (e: its share of the laser's power; a white laser's
+// power is split over its colours), or went into a transparent body (through), for heating.
 export function traceLasers(world) {
-  const out = { segments: [], spots: [] };
+  const out = { segments: [], spots: [], hits: [] };
   const lasers = world.bodies.filter(isLaser);
   if (!lasers.length) return out;
   const list = targets(world);
@@ -160,9 +162,10 @@ export function traceLasers(world) {
     const o = L.toWorld(half + 0.02, 0);
     const dx = L.c, dy = L.s;
     const colours = L.beam === 'white' ? SPECTRUM : RED;
+    const power = 1 / colours.length;
     const budget = { n: 0 };
     for (const [lambda, color] of colours) {
-      const intensity = L.beam === 'white' ? 1 : 1;
+      const intensity = 1;
       // a stack of rays still to trace: [x, y, dx, dy, intensity, inside target, depth, skip]
       const stack = [[o.x, o.y, dx, dy, intensity, null, 0, L]];
       while (stack.length && budget.n < OPTICS.maxSegments) {
@@ -190,9 +193,11 @@ export function traceLasers(world) {
         const n2mat = tg.body.shapeSpec.t === 'line' && tg.kind === 'rigid' ? 0 : refractiveIndex(tg.mat, lambda);
         if (!n2mat) {
           out.spots.push({ x: hx, y: hy, color, i: I });
+          out.hits.push({ body: tg.body, e: I * power, through: false });
           continue;
         }
         const exiting = inside === tg;
+        if (!exiting) out.hits.push({ body: tg.body, e: I * power, through: true });
         const n1 = exiting ? n2mat : inside ? refractiveIndex(inside.mat, lambda) : 1;
         const n2 = exiting ? 1 : n2mat;
         const eta = n1 / n2;

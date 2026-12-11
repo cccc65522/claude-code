@@ -6,6 +6,7 @@ import { MATERIALS, MATERIAL_KEYS, material } from './engine/materials.js';
 import { Recorder } from './engine/recorder.js';
 import { WATER } from './engine/fluid.js';
 import { traceLasers } from './engine/optics.js';
+import { Heat, HEAT, reacts, flammable } from './engine/heat.js';
 import { DEMOS, demo } from './engine/demos.js';
 import { allLevels, level as getLevel } from './engine/levels.js';
 import { LevelRun, levelScene, usage, placementProblem } from './engine/level-run.js';
@@ -504,6 +505,30 @@ class App {
     if (!this.running) this.play();
   }
 
+  // The fire tool at (x, y): `first` is the touch that starts it (lights flammable things at once), later calls
+  // keep heating what is under it for dt seconds. Returns false if there is nothing to do here.
+  torch(x, y, dt, first) {
+    if (this.levelMode && !this.level.tools.includes('fire')) { if (first) toast('这一关不能点火'); return false; }
+    const w = this.world;
+    if (!w.heat) w.heat = new Heat(w);
+    // thin things (rope) are hard to hit exactly: look a little around the point too
+    const found = new Set();
+    for (const [dx, dy] of [[0, 0], [0.12, 0], [-0.12, 0], [0, 0.12], [0, -0.12]]) for (const b of w.bodiesAt(x + dx, y + dy)) if (reacts(b)) found.add(b);
+    this.renderer.torch(x, y);
+    this.invalidate();
+    if (!found.size) {
+      if (first) toast('木头和绳子能点着，冰会化，气球会爆；石头、金属、玻璃烧不着');
+      return true;
+    }
+    // start the clock first, so the scene that “reset” goes back to is the one before the fire
+    if (first && !this.running && !this.levelMode) this.play();
+    for (const b of found) {
+      if (first && flammable(b)) w.heat.ignite(b);
+      else w.heat.kick(b, HEAT.torch * (first ? 0.1 : dt));
+    }
+    return true;
+  }
+
   select(sel) {
     this.selection = sel;
     this.renderInspector();
@@ -643,6 +668,17 @@ class App {
       this.sound.shatter(s.size);
       this.renderer.addEffect({ kind: 'shatter', x: s.x, y: s.y, size: s.size, seed: Math.random() * 6, life: 600 });
     }
+    const heat = this.world.heat;
+    if (heat && heat.events.length) {
+      let gone = false;
+      for (const e of heat.events) {
+        if (e.kind === 'steam') { this.sound.hiss(); this.renderer.addEffect({ kind: 'steam', x: e.x, y: e.y, seed: Math.random() * 6, life: 700 }); }
+        else if (e.kind === 'burnt') { gone = true; this.renderer.addEffect({ kind: 'ash', x: e.x, y: e.y, size: e.size, seed: Math.random() * 6, life: 900 }); }
+        else if (e.kind === 'pop') { gone = true; this.sound.pop(); this.renderer.addEffect({ kind: 'pop', x: e.x, y: e.y, size: e.size, life: 350 }); }
+        else if (e.kind === 'ignite') this.renderer.addEffect({ kind: 'spark', x: e.x, y: e.y, n: 5, dir: Math.PI / 2, size: 0.8, life: 300, color: '#ffb347' });
+      }
+      if (gone && this.selection?.body && !this.selection.body.world) this.select(null);
+    }
   }
 
   frame(now) {
@@ -664,7 +700,9 @@ class App {
       if (this.recorder.length && (this.stepCounter = (this.stepCounter || 0) + 1) % 15 === 0) this.updateTimeline();
     }
     if (this.input.active != null) this.tools[this.tool].tick?.(dt);
-    const animating = this.renderer.effects.length || this.levelMode || this.world.joints.some(j => j.enableMotor);
+    const burning = this.world.heat ? this.world.bodies.reduce((n, b) => n + (b.burning ? 1 : 0), 0) : 0;
+    if (burning && this.running) this.sound.crackle(burning, dt);
+    const animating = this.renderer.effects.length || this.renderer.flames.length || burning || this.levelMode || this.world.joints.some(j => j.enableMotor);
     if (!this.needsRender && !animating) return;
     this.needsRender = false;
     const beams = this.world.bodies.some(b => b.tag === 'laser') ? traceLasers(this.world) : null;

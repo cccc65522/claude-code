@@ -4,7 +4,7 @@
 import { strokeToShape, centroid } from '../engine/geometry.js';
 import { flat } from '../engine/scene.js';
 
-export const TOOL_ORDER = ['hand', 'draw', 'box', 'circle', 'pin', 'motor', 'weld', 'spring', 'rope', 'water', 'laser', 'eraser', 'bomb'];
+export const TOOL_ORDER = ['hand', 'draw', 'box', 'circle', 'pin', 'motor', 'weld', 'spring', 'rope', 'water', 'laser', 'fire', 'eraser', 'bomb'];
 
 export const TOOL_INFO = {
   hand: { name: '拖动', tip: '拖动物体；运行时可以抓住物体甩出去。拖空白处移动视图' },
@@ -17,6 +17,7 @@ export const TOOL_INFO = {
   spring: { name: '弹簧', tip: '从一点拖到另一点。端点在物体上就连物体，在空白处就连背景' },
   rope: { name: '绳子', tip: '从一点拖到另一点，做一根绳子' },
   laser: { name: '激光', tip: '点一下放一个激光器，按住拖动可以定方向。金属会反光，玻璃、冰、果冻会折射；选中激光器能换成白光' },
+  fire: { name: '火', tip: '点一下把木头、绳子点着，火会烧到碰着的木头；按住烤冰，冰会化成水；气球一烤就爆。浇水能灭火' },
   water: { name: '水', tip: '按住倒水，拖动可以“画”水。水会托起木头，石头和铁会沉下去' },
   eraser: { name: '橡皮', tip: '点或划过要删除的东西；可以剪断绳子、擦掉水' },
   bomb: { name: '爆炸', tip: '点一下，把周围的东西炸开' }
@@ -388,6 +389,26 @@ export function makeTools(app) {
     cancel() {
       this.p0 = null;
       app.preview = null;
+    }
+  };
+
+  // A torch: lights what it touches at once, and keeps heating whatever is under it while held.
+  tools.fire = {
+    down(e) {
+      this.p = e;
+      if (!app.torch(e.x, e.y, 0, true)) this.p = null;
+    },
+    move(e) {
+      if (this.p) this.p = e;
+    },
+    tick(dt) {
+      if (this.p) app.torch(this.p.x, this.p.y, dt, false);
+    },
+    up() {
+      this.p = null;
+    },
+    cancel() {
+      this.p = null;
     }
   };
 

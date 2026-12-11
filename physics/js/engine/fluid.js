@@ -317,12 +317,14 @@ export class Fluid {
     const world = this.world, tree = world.tree, nodes = tree.nodes;
     const r = WATER.radius, inv = 1 / hs, mass = this.mass;
     const hit = { nx: 0, ny: 0, sep: 0 };
+    const heat = world.heat;
     for (let i = 0; i < this.n; i++) {
       let xi = x[i], yi = y[i];
       tree.query(xi - r, yi - r, xi + r, yi + r, id => {
         const f = nodes[id].data;
         if (!pointSeparation(f, xi, yi, r, hit)) return;
         const b = f.body;
+        if (b.hot && heat) heat.touch(i, b);
         // particle velocity before the response
         const vx0 = (xi - px[i]) * inv, vy0 = (yi - py[i]) * inv;
         // push out (at most a fraction of the interaction radius per substep, to stay gentle)

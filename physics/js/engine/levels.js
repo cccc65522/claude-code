@@ -387,6 +387,35 @@ LEVELS.push({
   }
 });
 
+LEVELS.push({
+  id: 'fuse',
+  name: '引火',
+  hint: '左边的火把烧完之前，把火引到托着小球的木板上：木头碰到火就会着。小球是石头做的，烧不着。',
+  tools: ['box', 'draw'],
+  limits: { shapes: 1 },
+  time: 20,
+  view: { x: -0.5, y: 3, w: 14, h: 8 },
+  goal: { x: 2.5, y: 0.7, w: 2, h: 1.4 },
+  build() {
+    const b = new SceneBuilder();
+    b.box(0, -0.5, 30, 1, S);
+    b.box(-4, 1.5, 1.2, 3, S); // the torch's pedestal
+    b.box(-4, 3.35, 0.7, 0.7, { lock: true, m: 'wood', burn: true });
+    b.box(1.2, 1.5, 0.4, 3, S);
+    b.box(3.8, 1.5, 0.4, 3, S);
+    b.box(2.5, 3.125, 3, 0.25, { lock: true, m: 'wood' });
+    b.ball(2.5, 3.55, 0.3, { ...BALL, m: 'stone' });
+    return b.scene();
+  },
+  solution() {
+    const u = user();
+    // a long stick from the top of the torch to the end of the plank: a fuse
+    const x0 = -4.2, y0 = 3.87, x1 = 1.6, y1 = 3.42;
+    u.box((x0 + x1) / 2, (y0 + y1) / 2, Math.hypot(x1 - x0, y1 - y0), 0.2, { m: 'wood', a: Math.atan2(y1 - y0, x1 - x0) });
+    return { bodies: u.bodies, joints: [] };
+  }
+});
+
 function prepare(l) {
   if (!l.scene) {
     l.scene = l.build();

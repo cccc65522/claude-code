@@ -463,3 +463,46 @@ test('lasers: place one, bounce it off a mirror, switch to white light through a
   expect(colours).toBeGreaterThanOrEqual(7);
   expectNoProblems(problems);
 });
+
+test('fire: light wood with the fire tool, it spreads and burns away; water puts a fire out; ice melts', async ({ page }) => {
+  const problems = trackErrors(page);
+  await open(page);
+  await setView(page, VIEW);
+  await tool(page, 'box');
+  await page.locator('#matbar [data-mat="wood"]').click();
+  await click(page, -3, 0.5);
+  await click(page, -2, 0.5); // touching the first
+  await click(page, 3, 0.5);
+  await page.locator('#matbar [data-mat="ice"]').click();
+  await click(page, 5, 0.5);
+  expect(await bodyCount(page)).toBe(5);
+  // stone doesn't burn: a hint, and nothing happens
+  await tool(page, 'fire');
+  await click(page, 0, -0.3);
+  await expect(page.locator('.toast')).toContainText('烧不着');
+  // a tap lights the wood and starts the clock
+  await click(page, -3, 0.5);
+  expect(await page.evaluate(() => window.__zw.app.running)).toBe(true);
+  expect(await page.evaluate(() => window.__zw.app.world.bodies[1].burning)).toBe(true);
+  await page.waitForFunction(() => window.__zw.app.world.bodies[2].burning, null, { timeout: 15000 });
+  // water on the other fire puts it out
+  await click(page, 3, 0.5);
+  expect(await page.evaluate(() => window.__zw.app.world.bodies[3].burning)).toBe(true);
+  await tool(page, 'water');
+  await drag(page, [[2.6, 3], [3.4, 3], [2.6, 3.2], [3.4, 3.2]], 10);
+  await page.waitForFunction(() => !window.__zw.app.world.bodies.find(b => b.x > 2 && b.x < 4 && b.mat === 'wood').burning, null, { timeout: 15000 });
+  // holding the torch on ice melts it into water
+  await tool(page, 'fire');
+  const ice = await toPage(page, 5, 0.5);
+  const water0 = await page.evaluate(() => window.__zw.app.world.fluid.n);
+  await page.mouse.move(ice.x, ice.y);
+  await page.mouse.down();
+  await page.waitForFunction(n => window.__zw.app.world.fluid.n > n + 5, water0, { timeout: 15000 });
+  await page.mouse.up();
+  // the first fire burns the two blocks away
+  await page.waitForFunction(() => window.__zw.app.world.bodies.filter(b => b.mat === 'wood').length === 1, null, { timeout: 30000 });
+  // reset brings everything back unburnt
+  await page.locator('[data-cmd="reset"]').click();
+  expect(await page.evaluate(() => window.__zw.app.world.bodies.filter(b => b.mat === 'wood' && !b.burning && b.fuel === null).length)).toBe(3);
+  expectNoProblems(problems);
+});

@@ -98,6 +98,9 @@ export class Body {
     this.sleepTime = 0;
     this.noSleep = 0;
     this.userData = def.userData ?? null;
+    // heat (see heat.js): level, on fire, seconds of burning left (null: not lit yet), ice melted so far
+    this.heat = 0; this.burning = false; this.fuel = null; this.melt = 0;
+    this.gain = 0; this.hot = false; this.heatStamp = 0;
     // previous transform, for drawing between steps
     this.px = this.x; this.py = this.y; this.pa = this.angle;
     // solver state
@@ -271,6 +274,7 @@ export class World {
     this.fracture = null; // set by scene.js when the world holds breakable bodies
     this.softBodies = []; // jelly (see soft.js)
     this.softSeq = 0;
+    this.heat = null; // fire, melting ice (heat.js), created by scene.js when something can burn or melt
     this.ground = new Body(this, { type: 'static' });
     this.ground.id = 0;
     this.stats = { contacts: 0, awake: 0, ms: 0 };
@@ -535,6 +539,7 @@ export class World {
     this.solve(dt);
     if (this.fracture) this.fracture(this);
     this.fluid.step(dt);
+    if (this.heat) this.heat.step(dt);
     this.updatePairs();
     this.time += dt;
     this.stepCount++;
@@ -844,6 +849,10 @@ export class World {
     for (const b of this.bodies) {
       buf[0] = b.x; buf[1] = b.y; buf[2] = b.angle; buf[3] = b.vx; buf[4] = b.vy; buf[5] = b.w;
       mix();
+      if (b.heat || b.burning || b.melt || b.fuel !== null) {
+        buf[0] = b.heat; buf[1] = b.burning ? 1 : 0; buf[2] = b.fuel ?? -1; buf[3] = b.melt; buf[4] = buf[5] = 0;
+        mix();
+      }
     }
     const f = this.fluid;
     for (let i = 0; i < f.n; i++) {

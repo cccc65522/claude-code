@@ -120,6 +120,40 @@ export class Sound {
     }
   }
 
+  // A short filtered noise burst (the building block of fire sounds).
+  burst(type, freq, q, gain, len) {
+    if (!this.enabled || !this.ctx || this.ctx.state !== 'running') return;
+    const ctx = this.ctx, now = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noise;
+    const f = ctx.createBiquadFilter();
+    f.type = type;
+    f.frequency.value = freq;
+    f.Q.value = q;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(gain, now);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + len);
+    src.connect(f).connect(g).connect(this.master);
+    src.start(now, Math.random() * 0.3, len + 0.05);
+  }
+
+  // Fire: random crackles, more of them for a bigger fire (call every frame with the number of burning bodies).
+  crackle(n, dt) {
+    if (n <= 0 || Math.random() > Math.min(0.9, (3 + 2 * Math.sqrt(n)) * dt)) return;
+    this.burst('bandpass', 1800 + Math.random() * 2600, 4, 0.08 + Math.random() * 0.14, 0.02 + Math.random() * 0.05);
+  }
+
+  hiss() {
+    const now = this.ctx?.currentTime ?? 0;
+    if (now - (this.lastHiss || 0) < 0.15) return;
+    this.lastHiss = now;
+    this.burst('highpass', 3500, 0.7, 0.18, 0.35);
+  }
+
+  pop() {
+    this.burst('lowpass', 900, 1, 0.7, 0.12);
+  }
+
   boom() {
     if (!this.enabled || !this.ctx || this.ctx.state !== 'running') return;
     const ctx = this.ctx, now = ctx.currentTime;

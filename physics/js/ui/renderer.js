@@ -2,6 +2,7 @@
 // level overlays, little effects, and an optional debug view of the engine's internals.
 
 import { material } from '../engine/materials.js';
+import { fuelOf, THERMAL } from '../engine/heat.js';
 
 const TAU = Math.PI * 2;
 
@@ -23,6 +24,44 @@ function shade(hex, k) {
   return `rgb(${r},${g},${b})`;
 }
 
+// Mix a #rrggbb colour towards charcoal (k = 0…1), for wood that has been burning.
+function char(hex, k) {
+  if (hex[0] !== '#') return hex;
+  const n = parseInt(hex.slice(1), 16), m = (c, to) => Math.round(c + (to - c) * k);
+  return `rgb(${m((n >> 16) & 255, 38)},${m((n >> 8) & 255, 26)},${m(n & 255, 20)})`;
+}
+
+// How burnt a body looks: 0 untouched … 1 about to fall apart. Warm wood darkens a little before it catches.
+function burnt(b) {
+  if (b.fuel !== null) {
+    const f0 = fuelOf(b);
+    return f0 > 0 ? 0.25 + 0.7 * Math.min(1, Math.max(0, 1 - b.fuel / f0)) : 0;
+  }
+  const th = THERMAL[b.mat];
+  return th && th.ignite && b.heat > 0 ? Math.min(0.25, 0.25 * b.heat / th.ignite) : 0;
+}
+
+// Flame colours from young (hot) to old, for dark and light backgrounds.
+const FLAME_DARK = ['#fff1b8', '#ffc94d', '#ff9a2e', '#ff5f1f', '#c9301a'];
+const FLAME_LIGHT = ['#ffd21f', '#ffad14', '#ff7f11', '#f2501a', '#c93418'];
+
+// A soft round blob of a colour (opaque in the middle, fading out), drawn scaled for flames and smoke.
+const sprites = new Map();
+function blob(color) {
+  let c = sprites.get(color);
+  if (c) return c;
+  c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const g = c.getContext('2d'), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  gr.addColorStop(0, color);
+  gr.addColorStop(0.45, color);
+  gr.addColorStop(1, color + '00');
+  g.fillStyle = gr;
+  g.fillRect(0, 0, 64, 64);
+  sprites.set(color, c);
+  return c;
+}
+
 function polyBounds(pts) {
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
   for (let i = 0; i < pts.length; i += 2) {
@@ -40,6 +79,8 @@ export class Renderer {
     this.dpr = 1;
     this.theme = null;
     this.effects = [];
+    this.flames = []; // flame and smoke particles (only for show: the simulation doesn't see them)
+    this.fireT = 0;
     this.debug = false;
     this.edgeCache = new Map();
   }
@@ -99,8 +140,13 @@ export class Renderer {
     const mat = material(b.mat);
     const glass = mat.breakable === true;
     // fixed things are drawn in the ground colour, except glass, which should always look like glass
-    const fill = b.isStatic && !glass ? th.static : b.color || mat.color;
-    const edge = b.isStatic && !glass ? th.staticEdge : this.edgeColor(b);
+    let fill = b.isStatic && !glass ? th.static : b.color || mat.color;
+    let edge = b.isStatic && !glass ? th.staticEdge : this.edgeColor(b);
+    const charred = b.isStatic ? 0 : burnt(b);
+    if (charred > 0) {
+      fill = char(b.color || mat.color, charred);
+      edge = b.burning ? '#ff7a2a' : char(mat.edge, charred);
+    }
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
     if (b.tag === 'link' && spec.t === 'box' && spec.h <= 0.15) {
@@ -632,6 +678,33 @@ export class Renderer {
           ctx.fillRect(-3, -1, 6, 2);
           ctx.restore();
         }
+      } else if (e.kind === 'steam') {
+        // soft white puffs rising and spreading
+        const puff = blob(this.theme.dark ? '#e8eef5' : '#ffffff');
+        for (let i = 0; i < 4; i++) {
+          const a = i * 1.7 + e.seed, r = (0.12 + 0.35 * t) * cam.scale;
+          ctx.globalAlpha = (this.theme.dark ? 0.4 : 0.75) * (1 - t);
+          ctx.drawImage(puff, c.x + Math.cos(a) * 0.25 * t * cam.scale - r, c.y - (0.2 + 1.1 * t) * cam.scale * (0.6 + 0.2 * (i % 2)) - r, 2 * r, 2 * r);
+        }
+      } else if (e.kind === 'ash') {
+        // the last embers and ash falling where a piece burnt away
+        for (let i = 0; i < 12; i++) {
+          const a = i * 2.39996 + e.seed, d = (0.1 + 0.3 * e.size * (i % 4) / 4) * cam.scale;
+          ctx.globalAlpha = 1 - t;
+          ctx.fillStyle = i % 3 === 0 ? '#ff8a3d' : this.theme.dark ? '#6b6560' : '#3a332e';
+          ctx.fillRect(c.x + Math.cos(a) * d * (0.5 + t), c.y - Math.sin(a) * d * 0.4 + 90 * t * t, 3, 3);
+        }
+      } else if (e.kind === 'pop') {
+        ctx.globalAlpha = 1 - t;
+        ctx.strokeStyle = e.color || '#f7c948';
+        ctx.lineWidth = 3 * (1 - t) + 1;
+        for (let i = 0; i < 8; i++) {
+          const a = i * TAU / 8, r0 = (0.3 + 0.5 * t) * e.size * cam.scale, r1 = r0 + 8;
+          ctx.beginPath();
+          ctx.moveTo(c.x + Math.cos(a) * r0, c.y + Math.sin(a) * r0);
+          ctx.lineTo(c.x + Math.cos(a) * r1, c.y + Math.sin(a) * r1);
+          ctx.stroke();
+        }
       } else if (e.kind === 'win') {
         for (let i = 0; i < 24; i++) {
           const a = i / 24 * TAU, d = 20 + 160 * t;
@@ -692,6 +765,83 @@ export class Renderer {
     }
   }
 
+  // Flames: every burning body keeps spawning little flames from inside it that rise, flicker and fade into
+  // smoke; added together they make the fire. Also a warm glow around it.
+  updateFire(world, now) {
+    const dt = Math.min(0.05, Math.max(0, (now - (this.fireT || now)) / 1000));
+    this.fireT = now;
+    const list = this.flames;
+    for (const b of world.bodies) {
+      if (!b.burning || !b.fixtures.length) continue;
+      const bb = b.bounds();
+      const size = Math.min(3, Math.max(0.25, Math.sqrt((bb.maxX - bb.minX) * (bb.maxY - bb.minY))));
+      // a fire that water is beating down burns lower
+      const rate = 70 * size * dt * Math.min(1, Math.max(0.25, b.heat / 3));
+      for (let k = rate + Math.random(); k >= 1; k--) {
+        // a random point inside the body, biased to its upper part
+        let x = 0, y = 0, ok = false;
+        for (let tries = 0; tries < 6 && !ok; tries++) {
+          x = bb.minX + Math.random() * (bb.maxX - bb.minX);
+          y = bb.maxY - Math.random() * Math.random() * (bb.maxY - bb.minY);
+          ok = b.contains(x, y) || b.tag === 'link';
+        }
+        if (!ok) continue;
+        list.push({ x, y, vx: (Math.random() - 0.5) * 0.5 + b.vx * 0.6, vy: 0.9 + Math.random() * 0.9 + b.vy * 0.6, age: 0, life: 0.35 + Math.random() * 0.45, r: (0.1 + Math.random() * 0.14) * Math.sqrt(size), seed: Math.random() * 6 });
+      }
+      if (Math.random() < 9 * size * dt) list.push({ x: (bb.minX + bb.maxX) / 2 + (Math.random() - 0.5) * (bb.maxX - bb.minX), y: bb.maxY + 0.3, vx: (Math.random() - 0.5) * 0.3, vy: 0.7, age: 0, life: 1.6 + Math.random(), r: 0.2 * Math.sqrt(size), smoke: true, seed: 0 });
+    }
+    for (const p of list) {
+      p.age += dt;
+      p.x += (p.vx + 0.35 * Math.sin(p.seed + p.age * 9)) * dt;
+      p.y += p.vy * dt;
+      if (p.smoke) p.r += 0.35 * dt;
+    }
+    this.flames = list.filter(p => p.age < p.life);
+    if (this.flames.length > 2500) this.flames.splice(0, this.flames.length - 2500);
+  }
+
+  // A flame at a point (the fire tool).
+  torch(x, y) {
+    for (let i = 0; i < 3; i++) this.flames.push({ x: x + (Math.random() - 0.5) * 0.15, y, vx: (Math.random() - 0.5) * 0.4, vy: 1 + Math.random(), age: 0, life: 0.3 + Math.random() * 0.25, r: 0.08 + Math.random() * 0.08, seed: Math.random() * 6 });
+  }
+
+  drawFire(world) {
+    const ctx = this.ctx, cam = this.camera, s = cam.scale, dark = this.theme.dark;
+    // glow
+    ctx.globalCompositeOperation = dark ? 'lighter' : 'source-over';
+    for (const b of world.bodies) {
+      if (!b.burning || !b.fixtures.length) continue;
+      const bb = b.bounds();
+      const c = cam.toScreen((bb.minX + bb.maxX) / 2, (bb.minY + bb.maxY) / 2 + 0.2);
+      const R = (Math.max(bb.maxX - bb.minX, bb.maxY - bb.minY) * 0.9 + 0.8) * s;
+      const g = ctx.createRadialGradient(c.x, c.y, 0, c.x, c.y, R);
+      g.addColorStop(0, dark ? 'rgba(255,140,50,0.35)' : 'rgba(255,150,60,0.22)');
+      g.addColorStop(1, 'rgba(255,120,40,0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(c.x - R, c.y - R, 2 * R, 2 * R);
+    }
+    ctx.globalCompositeOperation = 'source-over';
+    const smoke = blob(dark ? '#8a8f99' : '#6b6661');
+    for (const p of this.flames) {
+      if (!p.smoke) continue;
+      const t = p.age / p.life, c = cam.toScreen(p.x, p.y), r = 1.6 * p.r * s;
+      ctx.globalAlpha = (dark ? 0.2 : 0.22) * (1 - t) * Math.min(1, t * 4);
+      ctx.drawImage(smoke, c.x - r, c.y - r, 2 * r, 2 * r);
+    }
+    // flames: soft blobs stretched upwards; on a dark background they add up to white-hot where they overlap
+    ctx.globalCompositeOperation = dark ? 'lighter' : 'source-over';
+    const colours = dark ? FLAME_DARK : FLAME_LIGHT;
+    for (const p of this.flames) {
+      if (p.smoke) continue;
+      const t = p.age / p.life, c = cam.toScreen(p.x, p.y);
+      const r = Math.max(1.5, 1.7 * p.r * (1 - 0.55 * t) * s);
+      ctx.globalAlpha = (dark ? 0.6 : 0.7) * (1 - t * t);
+      ctx.drawImage(blob(colours[Math.min(colours.length - 1, Math.floor(t * colours.length))]), c.x - r, c.y - 1.4 * r, 2 * r, 2.6 * r);
+    }
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+  }
+
   render(state) {
     const { world, alpha = 1, selection, preview, level, time = 0, beams = null } = state;
     if (!this.theme) this.theme = readTheme();
@@ -715,6 +865,8 @@ export class Renderer {
     this.screenTransform();
     this.drawWater(world.fluid, view);
     if (beams) this.drawBeams(beams);
+    this.updateFire(world, performance.now());
+    if (this.flames.length) this.drawFire(world);
     for (const j of world.joints) this.drawJoint(j, alpha, selection && selection.joint === j, time);
     if (this.debug) this.drawDebug(world);
     this.drawPreview(preview);
