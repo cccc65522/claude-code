@@ -2151,7 +2151,7 @@ test('彩色玻璃：玻璃 ×4 + 一朵花，透光；花和彩色玻璃都能�
   assert.ok(BLOCKS_ALL[S_RED].transparent);
   for (const id of [...ALL_FLOWERS, S_RED]) assert.ok(customOk(id), BLOCKS_ALL[id].name);
   assert.ok(ALL_FLOWERS.every((id) => paletteF().includes(id)));
-  assert.equal(ALL_RECIPES.filter((r) => r.inputs.some(([id]) => flowerQ(id))).length, 3);
+  assert.equal(ALL_RECIPES.filter((r) => r.inputs.some(([id]) => flowerQ(id))).length, 4); // 三种彩色玻璃 + 蜂箱
 });
 
 // ---------- 萤火虫 ----------
@@ -2214,4 +2214,121 @@ test('萤火虫瓶：空瓶能合成、能放快捷栏；瓶子会发光，底�
   sim.edit(3, 4, 3, AIR);
   assert.equal(w.get(3, 5, 3), AIR);
   assert.deepEqual(sim.lastRemoved, [JAR_B]);
+});
+
+// ---------- 蜂箱和蜜蜂 ----------
+import * as beesMod from '../src/game/bees.js';
+import { HIVE_BASE as HIVE_B, HIVE_STAGES as HIVE_N, isHive as hiveQ, FLOWER_YELLOW as F_YEL, FLOWER_BLUE as F_BLUE2 } from '../src/game/blocks.js';
+import { HONEY_JAR as HONEY_I, EMPTY_JAR as JAR_E, dropFor as dropH, eat as eatH, bestFood as bestH } from '../src/game/items.js';
+import { canUseCustomSlot as customH, creativePalette as paletteH } from '../src/game/home.js';
+import { digInfo as digH } from '../src/game/tools.js';
+
+// 平地：y=10 一层草，蜂箱放在 (20,11,20)
+function hiveField(flowers) {
+  const w = new World({ seed: 1, chunks: 3, generate: false });
+  for (let x = 0; x < 48; x++) for (let z = 0; z < 48; z++) w.set(x, 10, z, GRASS);
+  w.set(20, 11, 20, HIVE_B);
+  flowers.forEach(([x, z], i) => w.set(x, 11, z, i % 2 ? F_YEL : F_BLUE2));
+  return w;
+}
+const lcg = (seed = 1) => {
+  let r = seed;
+  return () => ((r = (r * 16807) % 2147483647) / 2147483647);
+};
+
+test('蜂箱：附近花越多，白天攒蜂蜜越快；晚上、没花都不攒', () => {
+  const near = [[22, 20], [18, 22], [21, 17], [24, 23], [17, 19], [23, 18], [19, 24], [16, 21]];
+  assert.equal(beesMod.flowersNear(hiveField(near), 20, 11, 20).length, 8);
+  // 6 格外的花不算
+  assert.equal(beesMod.flowersNear(hiveField([[27, 20]]), 20, 11, 20).length, 0);
+  const secondsToFill = (flowers, working = true, seed = 7) => {
+    const w = hiveField(flowers);
+    const sim = new Sim(w);
+    assert.equal(sim.hives.size, 1);
+    const rand = lcg(seed);
+    for (let s = 1; s <= 3000; s++) {
+      sim.fillHives(rand, working);
+      if (w.get(20, 11, 20) === HIVE_B + HIVE_N - 1) return s;
+    }
+    return Infinity;
+  };
+  // 随机的，取 10 次平均
+  const avg = (flowers) => {
+    let sum = 0;
+    for (let seed = 1; seed <= 10; seed++) sum += secondsToFill(flowers, true, seed * 977);
+    return sum / 10;
+  };
+  const many = avg(near);
+  const few = avg(near.slice(0, 1));
+  assert.ok(many < 150, `8 朵花平均 ${many} 秒`);
+  assert.ok(few > many * 4, `1 朵花平均 ${few} 秒`);
+  assert.equal(secondsToFill([]), Infinity, '没花不攒');
+  assert.equal(secondsToFill(near, false), Infinity, '晚上不攒');
+  // 装满了就停在满的那一格
+  const w = hiveField(near);
+  const sim = new Sim(w);
+  for (let i = 0; i < 3000; i++) sim.fillHives(Math.random, true);
+  assert.equal(w.get(20, 11, 20), HIVE_B + HIVE_N - 1);
+  assert.equal(beesMod.harvestHive(w, 20, 11, 20).ok, true);
+  w.set(20, 11, 20, HIVE_B + 1);
+  assert.match(beesMod.harvestHive(w, 20, 11, 20).reason, /还没满/);
+  // 拆掉的蜂箱从列表里去掉
+  sim.edit(20, 11, 20, AIR);
+  assert.equal(sim.hives.size, 0);
+});
+
+test('蜂箱：能合成、能放快捷栏，挖掉只掉空蜂箱；蜂蜜吃完把瓶子还回来', () => {
+  const recipe = ALL_RECIPES.find((r) => r.output[0] === HIVE_B);
+  assert.ok(recipe);
+  const inv = { [PLANKS]: 6, [F_YEL]: 1 };
+  assert.equal(craftRecipe(inv, recipe), 1);
+  assert.equal(inv[HIVE_B], 1);
+  for (let h = 0; h < HIVE_N; h++) {
+    assert.ok(hiveQ(HIVE_B + h));
+    assert.equal(dropH(HIVE_B + h), HIVE_B);
+    assert.ok(Number.isFinite(digH(HIVE_B + h, {}).time));
+  }
+  assert.ok(customH(HIVE_B));
+  assert.ok(!customH(HIVE_B + HIVE_N - 1), '装满的蜂箱不单独列出来');
+  assert.equal(paletteH().filter((id) => hiveQ(id)).length, 1);
+  const bag = { [HONEY_I]: 1 };
+  const p = { hunger: 10 };
+  assert.equal(bestH(bag, p.hunger), HONEY_I);
+  assert.equal(eatH(bag, p, HONEY_I).ok, true);
+  assert.equal(p.hunger, 15);
+  assert.equal(bag[HONEY_I], undefined);
+  assert.equal(bag[JAR_E], 1, '空瓶还回来');
+});
+
+test('蜜蜂：白天从蜂箱飞到花上再飞回来，晚上和下雨都回窝', () => {
+  const near = [[22, 20], [18, 22], [21, 17], [24, 23], [17, 19], [23, 18]];
+  const w = hiveField(near);
+  const hives = [[20, 11, 20]];
+  const player = [20.5, 11, 25.5];
+  const rand = lcg(3);
+  const bees = [];
+  let fed = 0;
+  for (let i = 0; i < 600; i++) {
+    beesMod.updateBees(w, bees, hives, player, 0.5, false, 0.05, rand);
+    for (const b of bees) {
+      assert.ok(!w.isSolid(Math.floor(b.pos[0]), Math.floor(b.pos[1]), Math.floor(b.pos[2])), '不钻进方块');
+      if (b.phase === 'feed') fed++;
+    }
+  }
+  assert.equal(bees.length, beesMod.MAX_BEES_PER_HIVE, '6 朵花：3 只');
+  assert.ok(fed > 0, '停到过花上');
+  // 远处的蜂箱不放蜜蜂
+  const far = [];
+  for (let i = 0; i < 200; i++) beesMod.updateBees(w, far, hives, [90, 11, 90], 0.5, false, 0.05, rand);
+  assert.equal(far.length, 0);
+  // 下雨：都飞回去、进窝消失
+  for (let i = 0; i < 400 && bees.length; i++) beesMod.updateBees(w, bees, hives, player, 0.5, true, 0.05, rand);
+  assert.equal(bees.length, 0, '下雨回窝');
+  assert.equal(beesMod.isBeeTime(0), false, '午夜不干活');
+  // 蜂箱拆了：蜜蜂散掉
+  for (let i = 0; i < 100; i++) beesMod.updateBees(w, bees, hives, player, 0.5, false, 0.05, rand);
+  assert.ok(bees.length > 0);
+  w.set(20, 11, 20, AIR);
+  for (let i = 0; i < 30; i++) beesMod.updateBees(w, bees, [], player, 0.5, false, 0.05, rand);
+  assert.equal(bees.length, 0);
 });

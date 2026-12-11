@@ -37,6 +37,9 @@ export const STAINED_BLUE = 59;
 export const STAINED_YELLOW = 60;
 // 萤火虫瓶：装着萤火虫的玻璃瓶，放在方块上面，会发光
 export const FIREFLY_JAR = 61;
+// 蜂箱：62–65，存的蜂蜜 0–3 格（65 装满，侧面淌着蜂蜜）。附近有花，白天蜜蜂会采蜜慢慢装满
+export const HIVE_BASE = 62;
+export const HIVE_STAGES = 4;
 // 朝向：0 = 北（-z），1 = 东（+x），2 = 南（+z），3 = 西（-x）
 export const SIDES = [[0, -1], [1, 0], [0, 1], [-1, 0]];
 // 小麦：27–30，四个生长阶段（30 成熟）
@@ -120,6 +123,10 @@ export const TILE = {
   stainedYellow: 69,
   fireflyJar: 70,
   emptyJar: 71,
+  hiveTop: 72,
+  hiveSide: 73,
+  hiveFull: 74,
+  honeyJar: 75,
 };
 
 const all = (t) => ({ top: t, side: t, bottom: t });
@@ -163,6 +170,14 @@ export const BLOCKS = {
   // 火把：只能立在实心方块上，会发光
   [TORCH]: { name: '火把', tiles: all(TILE.torch), transparent: true, passable: true, shape: 'torch', light: 14 },
 };
+
+for (let honey = 0; honey < HIVE_STAGES; honey++) {
+  BLOCKS[HIVE_BASE + honey] = {
+    name: honey === HIVE_STAGES - 1 ? '装满蜂蜜的蜂箱' : '蜂箱',
+    tiles: { top: TILE.hiveTop, side: honey === HIVE_STAGES - 1 ? TILE.hiveFull : TILE.hiveSide, bottom: TILE.planks },
+    honey,
+  };
+}
 
 // 小麦：交叉的两片贴图，能穿过，一碰就掉，只能长在耕地上
 // 门：一块薄木板，关着挡路、开着能过；上下两半各是一个方块
@@ -259,6 +274,14 @@ export function flowerSoil(below) {
 // 小麦和野花这种一碰就掉、会被水冲走的植物
 export function isPlant(id) {
   return isCrop(id) || isFlower(id);
+}
+
+export function isHive(id) {
+  return id >= HIVE_BASE && id < HIVE_BASE + HIVE_STAGES;
+}
+
+export function hiveHoney(id) {
+  return isHive(id) ? id - HIVE_BASE : -1;
 }
 
 export function isCrop(id) {

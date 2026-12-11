@@ -690,8 +690,8 @@ painters[TILE.stainedRed] = stained([226, 70, 80]);
 painters[TILE.stainedBlue] = stained([90, 130, 236]);
 painters[TILE.stainedYellow] = stained([246, 210, 70]);
 
-// 玻璃瓶：淡蓝的瓶身，亮边；萤火虫瓶里有几个黄绿色的亮点
-function jar(glow) {
+// 玻璃瓶：淡蓝的瓶身，亮边；萤火虫瓶里有几个黄绿色的亮点，蜂蜜瓶里是金黄的蜜
+function jar(content) {
   return (put, rand) => {
     transparent(put);
     for (let y = 3; y < 16; y++) for (let x = 2; x < 14; x++) {
@@ -699,10 +699,15 @@ function jar(glow) {
       const neck = y < 5 && (x < 4 || x > 11);
       if (neck) continue;
       if (edge) put(x, y, 200, 226, 236);
-      else if (glow) put(x, y, 40, 52, 40); // 深色的瓶子里面，衬得亮点更亮
-      else put(x, y, 170, 206, 222, 110);
+      else if (content === 'glow') put(x, y, 40, 52, 40); // 深色的瓶子里面，衬得亮点更亮
+      else if (content === 'honey' && y >= 6) {
+        const shine = x === 4 && y < 12;
+        const v = 1 - (y - 6) * 0.035 + (rand() - 0.5) * 0.08;
+        if (shine) put(x, y, 255, 236, 160);
+        else put(x, y, Math.round(232 * v), Math.round(156 * v), Math.round(36 * v));
+      } else put(x, y, 170, 206, 222, 110);
     }
-    if (glow) {
+    if (content === 'glow') {
       for (let i = 0; i < 6; i++) {
         const x = 4 + Math.floor(rand() * 8);
         const y = 6 + Math.floor(rand() * 8);
@@ -713,8 +718,50 @@ function jar(glow) {
     for (let x = 4; x < 12; x++) for (let y = 0; y < 3; y++) put(x, y, 150, 110, 64); // 木盖子
   };
 }
-painters[TILE.emptyJar] = jar(false);
-painters[TILE.fireflyJar] = jar(true);
+painters[TILE.emptyJar] = jar(null);
+painters[TILE.fireflyJar] = jar('glow');
+painters[TILE.honeyJar] = jar('honey');
+
+// 蜂箱：浅色木板一层层叠起来，中间一道黑色的门缝；装满时从缝里淌出蜂蜜
+const HIVE_WOOD = [222, 184, 112];
+function hiveSide(full) {
+  return (put, rand) => {
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+      const seam = y % 4 === 3;
+      const v = (seam ? 0.72 : 1) * (1 + (rand() - 0.5) * 0.12);
+      put(x, y, ...HIVE_WOOD.map((c) => Math.round(c * v)));
+    }
+    for (let x = 5; x < 11; x++) for (let y = 8; y < 10; y++) put(x, y, 40, 28, 16); // 出入口
+    if (full) {
+      // 蜂蜜从门缝上沿往下淌，几道长短不一
+      const drips = [5, 7, 8, 10];
+      for (const x of drips) {
+        const len = 3 + Math.floor(rand() * 5);
+        for (let y = 7; y < 7 + len && y < 16; y++) {
+          if (y === 8 || y === 9) continue;
+          put(x, y, 238, 162, 30);
+        }
+      }
+      for (let x = 4; x < 12; x++) put(x, 7, 246, 180, 48);
+    }
+  };
+}
+painters[TILE.hiveSide] = hiveSide(false);
+painters[TILE.hiveFull] = hiveSide(true);
+painters[TILE.hiveTop] = (put, rand) => {
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    const rim = x === 0 || y === 0 || x === 15 || y === 15;
+    const v = (rim ? 0.75 : 1) * (1 + (rand() - 0.5) * 0.1);
+    put(x, y, ...[206, 166, 96].map((c) => Math.round(c * v)));
+  }
+  // 顶上几块六边形的蜂巢纹
+  for (const [cx, cy] of [[5, 5], [10, 5], [7.5, 9.5], [5, 13], [10, 13]]) {
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+      const d = Math.max(Math.abs(x - cx) * 0.87 + Math.abs(y - cy) * 0.5, Math.abs(y - cy));
+      if (d > 1.4 && d < 2.3) put(x, y, 176, 128, 56);
+    }
+  }
+};
 
 export function createAtlasCanvas(seed = 2024) {
   const canvas = document.createElement('canvas');

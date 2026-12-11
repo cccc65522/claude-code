@@ -1,4 +1,5 @@
-import { AIR, BLOCKS, CACTUS, EGG, FIREFLY_JAR, LADDER_BASE, SAND, SIDES, TORCH, isCrop, isDoor, isPlant } from './blocks.js';
+import { AIR, BLOCKS, CACTUS, EGG, FIREFLY_JAR, LADDER_BASE, SAND, SIDES, TORCH, isCrop, isDoor, isHive, isPlant } from './blocks.js';
+import { fillHives } from './bees.js';
 import { growCrops, supportedBy } from './farming.js';
 import { Fluids } from './fluid.js';
 import { computeLight, computeSkyLight, updateBlockLight, updateSkyLight } from './light.js';
@@ -11,7 +12,12 @@ export class Sim {
     this.fluids = new Fluids(world);
     // 所有庄稼所在的格子（长大要用）
     this.crops = new Set();
-    for (let i = 0; i < world.data.length; i++) if (isCrop(world.data[i])) this.crops.add(i);
+    // 所有蜂箱所在的格子（攒蜂蜜、放蜜蜂要用）
+    this.hives = new Set();
+    for (let i = 0; i < world.data.length; i++) {
+      if (isCrop(world.data[i])) this.crops.add(i);
+      else if (isHive(world.data[i])) this.hives.add(i);
+    }
     computeLight(world);
     computeSkyLight(world);
     // 读档后，改过的地方可能还有没流完的水
@@ -49,6 +55,8 @@ export class Sim {
 
     if (isCrop(id)) this.crops.add(world.index(x, y, z));
     else this.crops.delete(world.index(x, y, z));
+    if (isHive(id)) this.hives.add(world.index(x, y, z));
+    else this.hives.delete(world.index(x, y, z));
 
     // 门的上下两半是一起的：拆掉一半，另一半也没了（只掉一扇门）
     if (isDoor(before) && !isDoor(id)) {
@@ -90,6 +98,18 @@ export class Sim {
     if (!this.crops.size) return null;
     const grown = growCrops(this.world, this.crops, rand, raining);
     return grown.length ? this.chunkKeysFor(grown) : null;
+  }
+
+  // 蜂箱攒蜂蜜：返回要重建的区块，没变就是 null
+  fillHives(rand, working) {
+    if (!this.hives.size) return null;
+    const filled = fillHives(this.world, this.hives, rand, working);
+    return filled.length ? this.chunkKeysFor(filled) : null;
+  }
+
+  // 蜂箱的坐标（给蜜蜂用）
+  hivePositions() {
+    return [...this.hives].filter((i) => isHive(this.world.data[i])).map((i) => this.world.coords(i));
   }
 
   // 推进一步水流

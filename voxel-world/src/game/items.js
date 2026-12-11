@@ -1,5 +1,5 @@
 import {
-  AIR, BED, BLOCKS, FIREFLY_JAR, FLOWER_RED, FLOWER_BLUE, FLOWER_YELLOW, STAINED_RED, STAINED_BLUE, STAINED_YELLOW, BRICK, CHEST, COAL_ORE, DIRT, EGG, FARMLAND, ICE, isDoor, isLadder, GLASS, GRASS, IRON_ORE, LEAVES, LOG, PLANKS, SAND, SNOW, STONE, TILE, TORCH, isCrop,
+  AIR, BED, BLOCKS, FIREFLY_JAR, HIVE_BASE, isHive, FLOWER_RED, FLOWER_BLUE, FLOWER_YELLOW, STAINED_RED, STAINED_BLUE, STAINED_YELLOW, BRICK, CHEST, COAL_ORE, DIRT, EGG, FARMLAND, ICE, isDoor, isLadder, GLASS, GRASS, IRON_ORE, LEAVES, LOG, PLANKS, SAND, SNOW, STONE, TILE, TORCH, isCrop,
 } from './blocks.js';
 
 // 物品 = 方块（id < 100）+ 不能放的材料（id >= 100）
@@ -34,6 +34,7 @@ export const COOKED_FISH = 127;
 export const FISHING_ROD = 128;
 export const BOAT = 129;
 export const EMPTY_JAR = 130;
+export const HONEY_JAR = 131;
 
 export const ITEMS = {
   [STICK]: { name: '木棍', icon: TILE.stick },
@@ -71,6 +72,8 @@ export const ITEMS = {
   [BOAT]: { name: '小船', icon: TILE.boat, usable: true },
   // 空瓶：晚上对着萤火虫右键，装进去变成萤火虫瓶
   [EMPTY_JAR]: { name: '空瓶', icon: TILE.emptyJar, usable: true },
+  // 蜂蜜：空瓶对着装满的蜂箱右键装一瓶；吃完瓶子还给你（returns）
+  [HONEY_JAR]: { name: '蜂蜜', icon: TILE.honeyJar, food: 5, returns: EMPTY_JAR },
 };
 
 export function itemName(id) {
@@ -93,6 +96,7 @@ export function dropFor(blockId) {
   if (blockId === ICE) return null; // 冰挖开变回水，不掉东西
   if (isDoor(blockId)) return DOOR_ITEM;
   if (isLadder(blockId)) return LADDER_ITEM;
+  if (isHive(blockId)) return HIVE_BASE; // 里面的蜂蜜就没了
   if (blockId === COAL_ORE) return COAL;
   const def = BLOCKS[blockId];
   if (!def || def.unbreakable || def.liquid) return null;
@@ -109,11 +113,11 @@ export const ITEM_ORDER = [
   SEEDS, WHEAT, APPLE, BERRIES, BREAD, PIE, RAW_MEAT, COOKED_MEAT, DUCK_EGG, EGG_PANCAKE, BED, CHEST, DOOR_ITEM, LADDER_ITEM, SCALE, SCALE_ARMOR, IRON_ARMOR,
   FISHING_ROD, RAW_FISH, GOLDFIN, COOKED_FISH, BOAT,
   FLOWER_RED, FLOWER_BLUE, FLOWER_YELLOW, STAINED_RED, STAINED_BLUE, STAINED_YELLOW,
-  EMPTY_JAR, FIREFLY_JAR,
+  EMPTY_JAR, FIREFLY_JAR, HIVE_BASE, HONEY_JAR,
 ];
 
 // ---------- 食物 ----------
-export const FOODS = [APPLE, BERRIES, RAW_MEAT, RAW_FISH, GOLDFIN, BREAD, EGG_PANCAKE, COOKED_FISH, COOKED_MEAT, PIE];
+export const FOODS = [APPLE, BERRIES, RAW_MEAT, RAW_FISH, GOLDFIN, HONEY_JAR, BREAD, EGG_PANCAKE, COOKED_FISH, COOKED_MEAT, PIE];
 
 export function foodValue(id) {
   return ITEMS[id]?.food ?? 0;
@@ -149,6 +153,7 @@ export function eat(inv, p, id, max = 20) {
   if (!takeItem(inv, id)) return { ok: false, reason: `没有${itemName(id)}` };
   const before = p.hunger;
   p.hunger = Math.min(max, p.hunger + foodValue(id));
+  if (ITEMS[id].returns) addItem(inv, ITEMS[id].returns);
   return { ok: true, gained: p.hunger - before };
 }
 

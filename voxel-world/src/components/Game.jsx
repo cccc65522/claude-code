@@ -6,7 +6,7 @@ import { lightBrightness } from '../game/light.js';
 import { sound, soundMaterial, stepFootsteps } from '../game/sound.js';
 import { raycast } from '../game/raycast.js';
 import { EYE_HEIGHT, eyeInWater, overlapsBlock, stepPlayer, touchesBlock } from '../game/player.js';
-import { AIR, BLOCKS, CACTUS, CHEST, EGG, FARMLAND, ICE, TORCH, WATER, WHEAT_BASE, FIREFLY_JAR, flowerSoil, isCrop, isFlower, isLiquid } from '../game/blocks.js';
+import { AIR, BLOCKS, CACTUS, CHEST, EGG, FARMLAND, ICE, TORCH, WATER, WHEAT_BASE, FIREFLY_JAR, HIVE_BASE, flowerSoil, isCrop, isFlower, isHive, isLiquid } from '../game/blocks.js';
 import { BIOMES } from '../game/biomes.js';
 import { WEATHER, precipitationAt, sheltered, stepWeather } from '../game/weather.js';
 import { chestKey, emptyChestInto } from '../game/home.js';
@@ -18,8 +18,9 @@ import {
 import { digInfo, toolKindName } from '../game/tools.js';
 import { EXHAUSTION, addExhaustion, fallDamage, hurt, regenerate, updateAir, updateHunger } from '../game/health.js';
 import { attackDamage } from '../game/tools.js';
-import { BOAT, COAL, DOOR_ITEM, EMPTY_JAR, FISHING_ROD, LADDER_ITEM, SEEDS, STONE_HOE, armorOf, armoredDamage, bonusDrop } from '../game/items.js';
+import { HONEY_JAR, BOAT, COAL, DOOR_ITEM, EMPTY_JAR, FISHING_ROD, LADDER_ITEM, SEEDS, STONE_HOE, armorOf, armoredDamage, bonusDrop } from '../game/items.js';
 import { CATCH_REACH, CATCH_SIZE, glowOf, isFireflyTime, updateFireflies } from '../game/fireflies.js';
+import { harvestHive, isBeeTime, updateBees } from '../game/bees.js';
 import { boatPlacement, createBoat, dismountSpot, seatPosition, stepBoat } from '../game/boats.js';
 import { CAST_REACH, bobberOffset, castTarget, createLine, lineBroken, reel, stepLine } from '../game/fishing.js';
 import {
@@ -329,7 +330,7 @@ function Highlight({ targetRef, digRef }) {
   );
 }
 
-function Controller({ world, sim, renderer, materials, input, playerRef, selectedRef, modeRef, inventory, onInventory, onEdit, onMessage, statsRef, activeRef, onFlyingChange, timeRef, underwaterRef, digUiRef, hurtUiRef, onHealth, onDeath, onAir, onHunger, monsters, animals, peacefulRef, chests, onOpenChest, onSleep, map, weatherRef, lineRef, boats, onRidingChange, fireflies }) {
+function Controller({ world, sim, renderer, materials, input, playerRef, selectedRef, modeRef, inventory, onInventory, onEdit, onMessage, statsRef, activeRef, onFlyingChange, timeRef, underwaterRef, digUiRef, hurtUiRef, onHealth, onDeath, onAir, onHunger, monsters, animals, peacefulRef, chests, onOpenChest, onSleep, map, weatherRef, lineRef, boats, onRidingChange, fireflies, bees }) {
   const { camera } = useThree();
   const lastRiding = useRef(false);
   const targetRef = useRef(null);
@@ -453,6 +454,23 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
     }
     sound.chime([880, 1320, 1760], 0.05);
     onMessage('抓到一只萤火虫！萤火虫瓶可以放在方块上当灯');
+  };
+
+  // ---------- 蜂箱 ----------
+  // 选着空瓶对着装满的蜂箱右键：装一瓶蜂蜜，蜂箱变空
+  const collectHoney = (t) => {
+    const r = harvestHive(world, ...t.hit);
+    if (!r.ok) return onMessage(r.reason);
+    const dirty = sim.edit(...t.hit, HIVE_BASE);
+    if (dirty) renderer.rebuildKeys(dirty);
+    if (modeRef.current === 'survival') {
+      takeItem(inventory, EMPTY_JAR);
+      addItem(inventory, HONEY_JAR);
+      onInventory();
+    }
+    sound.pickup();
+    onMessage('装了一瓶蜂蜜！吃完瓶子还会留下');
+    onEdit();
   };
 
   // ---------- 小船 ----------
@@ -609,6 +627,7 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
     }
     if (selected === FISHING_ROD) return fish();
     if (selected === BOAT) return placeBoat();
+    if (selected === EMPTY_JAR && t && isHive(t.block)) return collectHoney(t);
     if (selected === EMPTY_JAR) return catchFirefly();
     if (selected === BUCKET) return fillBucket();
     if (selected === SEEDS) return plant(t);
@@ -776,6 +795,11 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
     }
     // 萤火虫：晚上在身边冒出来、飘来飘去，天亮散掉
     updateFireflies(world, fireflies, p.pos, timeRef.current, dt);
+    // 蜜蜂：白天在蜂箱和花之间飞来飞去，天黑、下雨回窝
+    {
+      const weather = weatherRef.current;
+      updateBees(world, bees, sim.hivePositions(), p.pos, timeRef.current, weather.state === 'rain' && weather.intensity > 0.3, dt);
+    }
     // 没人坐的船漂在水上慢慢停下
     for (const b of boats) if (b !== p.riding) stepBoat(world, b, dt);
     if (Boolean(p.riding) !== lastRiding.current) {
@@ -1022,6 +1046,12 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
         const dirty = sim.grow(Math.random, weather.state === 'rain' && weather.intensity > 0.5);
         if (dirty) {
           renderer.rebuildKeys(dirty);
+          onEdit();
+        }
+        // 蜂箱攒蜂蜜（白天、不下雨，附近有花）
+        const honey = sim.fillHives(Math.random, isBeeTime(timeRef.current, weather.state === 'rain' && weather.intensity > 0.3));
+        if (honey) {
+          renderer.rebuildKeys(honey);
           onEdit();
         }
       }
@@ -1362,6 +1392,89 @@ function Fireflies({ fireflies }) {
   );
 }
 
+// 蜜蜂：黄色的小身子、一道黑条纹、两片扇动的半透明翅膀（三个 InstancedMesh）
+const MAX_BEES_DRAWN = 48;
+function Bees({ bees, world }) {
+  const parts = useMemo(() => {
+    const make = (geo, mat, per = 1) => {
+      const m = new THREE.InstancedMesh(geo, mat, MAX_BEES_DRAWN * per);
+      m.frustumCulled = false;
+      m.count = 0;
+      m.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX_BEES_DRAWN * 3), 3);
+      return m;
+    };
+    return {
+      body: make(new THREE.BoxGeometry(0.1, 0.09, 0.15), new THREE.MeshBasicMaterial({ color: '#ffffff' })),
+      stripe: make(new THREE.BoxGeometry(0.105, 0.095, 0.035), new THREE.MeshBasicMaterial({ color: '#ffffff' })),
+      wing: make(
+        new THREE.BoxGeometry(0.11, 0.01, 0.07),
+        new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.55, depthWrite: false }),
+        2,
+      ),
+    };
+  }, []);
+  useEffect(() => () => {
+    for (const m of Object.values(parts)) {
+      m.geometry.dispose();
+      m.material.dispose();
+    }
+  }, [parts]);
+  const tmp = useMemo(() => ({
+    m: new THREE.Matrix4(), o: new THREE.Object3D(), c: new THREE.Color(),
+    yellow: new THREE.Color('#f2c230'), dark: new THREE.Color('#2a2016'), wing: new THREE.Color('#eef6ff'),
+  }), []);
+  useFrame((state) => {
+    const n = Math.min(bees.length, MAX_BEES_DRAWN);
+    const t = state.clock.elapsedTime;
+    const { o } = tmp;
+    let w = 0;
+    for (let i = 0; i < n; i++) {
+      const b = bees[i];
+      const s = 1 - Math.min(1, b.dissolve);
+      const light = entityBrightness(world, b.pos, 0);
+      o.position.set(b.pos[0], b.pos[1], b.pos[2]);
+      o.rotation.set(0, b.yaw, 0);
+      o.scale.setScalar(s);
+      o.updateMatrix();
+      parts.body.setMatrixAt(i, o.matrix);
+      parts.body.setColorAt(i, tmp.c.copy(tmp.yellow).multiplyScalar(light));
+      // 条纹在身子中间偏后一点
+      o.translateZ(-0.025 * s);
+      o.updateMatrix();
+      parts.stripe.setMatrixAt(i, o.matrix);
+      parts.stripe.setColorAt(i, tmp.c.copy(tmp.dark).multiplyScalar(light));
+      // 两片翅膀：在背上左右各一片，上下扇
+      const flap = Math.sin(t * 60 + i) * 0.6;
+      for (const side of [-1, 1]) {
+        o.position.set(b.pos[0], b.pos[1], b.pos[2]);
+        o.rotation.set(0, b.yaw, 0);
+        o.translateY(0.055 * s);
+        o.translateX(side * 0.06 * s);
+        o.rotateZ(side * flap);
+        o.translateX(side * 0.04 * s);
+        o.updateMatrix();
+        parts.wing.setMatrixAt(w, o.matrix);
+        parts.wing.setColorAt(w, tmp.c.copy(tmp.wing).multiplyScalar(light));
+        w++;
+      }
+    }
+    parts.body.count = n;
+    parts.stripe.count = n;
+    parts.wing.count = w;
+    for (const m of Object.values(parts)) {
+      m.instanceMatrix.needsUpdate = true;
+      m.instanceColor.needsUpdate = true;
+    }
+  });
+  return (
+    <>
+      <primitive object={parts.body} />
+      <primitive object={parts.stripe} />
+      <primitive object={parts.wing} />
+    </>
+  );
+}
+
 // 小船：船底、四面船舷和一根横梁
 function Boats({ boats, world }) {
   const group = useRef();
@@ -1481,6 +1594,7 @@ function WorldScene(props) {
   const { world, texture } = props;
   const lineRef = useRef(null); // 钓鱼时水面上的浮漂（不存档）
   const fireflies = useMemo(() => [], [world]); // 晚上的萤火虫（不存档）
+  const bees = useMemo(() => [], [world]); // 白天的蜜蜂（不存档）
   const materials = useMemo(
     () => ({
       solid: withBlockLight(new THREE.MeshLambertMaterial({ map: texture, vertexColors: true, alphaTest: 0.5 })),
@@ -1506,7 +1620,7 @@ function WorldScene(props) {
     return r;
   }, [world, materials]); // eslint-disable-line react-hooks/exhaustive-deps
   // 开发服务器里方便调试：可以手动重建区块（打包后没有）
-  if (import.meta.env.DEV && window.__voxel) Object.assign(window.__voxel, { renderer, line: lineRef, fireflies });
+  if (import.meta.env.DEV && window.__voxel) Object.assign(window.__voxel, { renderer, line: lineRef, fireflies, bees, sim: props.sim });
   useEffect(() => () => {
     renderer.dispose();
     Object.values(materials).forEach((m) => m.dispose());
@@ -1522,8 +1636,9 @@ function WorldScene(props) {
       <Animals animals={props.animals} world={world} />
       <Boats boats={props.boats} world={world} />
       <Fireflies fireflies={fireflies} />
+      <Bees bees={bees} world={world} />
       <FishingLine lineRef={lineRef} selectedRef={props.selectedRef} />
-      <Controller {...props} renderer={renderer} materials={materials} lineRef={lineRef} fireflies={fireflies} />
+      <Controller {...props} renderer={renderer} materials={materials} lineRef={lineRef} fireflies={fireflies} bees={bees} />
     </>
   );
 }
