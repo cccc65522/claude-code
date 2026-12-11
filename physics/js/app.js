@@ -5,6 +5,8 @@ import { ropePieces } from './engine/build.js';
 import { MATERIALS, MATERIAL_KEYS, material } from './engine/materials.js';
 import { Recorder } from './engine/recorder.js';
 import { WATER } from './engine/fluid.js';
+import { traceLasers } from './engine/optics.js';
+import { Heat, HEAT, reacts, flammable } from './engine/heat.js';
 import { DEMOS, demo } from './engine/demos.js';
 import { allLevels, level as getLevel } from './engine/levels.js';
 import { LevelRun, levelScene, usage, placementProblem } from './engine/level-run.js';
@@ -296,13 +298,19 @@ class App {
     const limit = this.limitReached('shape');
     if (limit) { toast(limit); this.invalidate(); return null; }
     spec.m = this.material;
-    if (this.fixedNew && !this.levelMode) spec.fixed = true;
+    if (this.fixedNew && (!this.levelMode || this.level.allowFixed)) spec.fixed = true;
+    if (material(this.material).soft) {
+      if (spec.shape.t === 'line') { toast('果冻要画成封闭的形状'); this.invalidate(); return null; }
+      delete spec.fixed;
+    }
     this.beginEdit();
     const b = addBody(this.world, spec);
+    if (!b) { this.dropEdit(); return null; }
     if (this.levelMode) {
-      const problem = placementProblem(this.world, b, this.level);
+      const parts = b.soft ? b.soft.particles : [b];
+      const problem = parts.map(p => placementProblem(this.world, p, this.level)).find(Boolean);
       if (problem) {
-        this.world.destroyBody(b);
+        this.removeBody(b);
         this.dropEdit();
         toast(problem);
         return null;
@@ -310,6 +318,43 @@ class App {
     }
     this.flash(b);
     this.committed();
+    return b;
+  }
+
+  // A laser emitter: fixed where it is put, pointing along `angle`.
+  addLaser(x, y, angle) {
+    if (this.levelMode) { toast('这一关不能放激光器'); return null; }
+    const r4 = v => Math.round(v * 1e4) / 1e4;
+    this.beginEdit();
+    const b = addBody(this.world, { shape: { t: 'box', w: 0.6, h: 0.26 }, x: r4(x), y: r4(y), a: r4(angle), m: 'metal', tag: 'laser', beam: 'red', fixed: true, col: '#3a3f4a' });
+    this.committed();
+    toast('激光器放好了：选中它可以换成白光、转方向，取消「固定」它就会掉下去', 3000);
+    return b;
+  }
+
+  // A bar magnet from its south end (x0, y0) to its north end (x1, y1), or 1.2 m long pointing right.
+  addMagnet(x0, y0, x1, y1) {
+    const limit = this.limitReached('shape');
+    if (limit) { toast(limit); this.invalidate(); return null; }
+    const r4 = v => Math.round(v * 1e4) / 1e4;
+    let cx = x0, cy = y0, len = 1.2, angle = 0;
+    if (x1 !== null) {
+      len = Math.max(0.6, Math.min(3, Math.hypot(x1 - x0, y1 - y0)));
+      angle = Math.atan2(y1 - y0, x1 - x0);
+      cx = x0 + Math.cos(angle) * len / 2;
+      cy = y0 + Math.sin(angle) * len / 2;
+    }
+    const spec = { shape: { t: 'box', w: r4(len), h: 0.36 }, x: r4(cx), y: r4(cy), a: r4(angle), m: 'metal', tag: 'magnet', mag: 1 };
+    if (this.fixedNew && (!this.levelMode || this.level.allowFixed)) spec.fixed = true;
+    this.beginEdit();
+    const b = addBody(this.world, spec);
+    if (this.levelMode) {
+      const problem = placementProblem(this.world, b, this.level);
+      if (problem) { this.removeBody(b); this.dropEdit(); toast(problem); return null; }
+    }
+    this.flash(b);
+    this.committed();
+    if (!this.magnetTip) { this.magnetTip = true; toast('磁铁放好了：N 极红，S 极蓝。异极相吸、同极相斥，还会吸金属。选中它能改强弱、翻转磁极', 3200); }
     return b;
   }
 
@@ -351,6 +396,16 @@ class App {
   }
 
   removeBody(b) {
+    if (b.soft) {
+      // a jelly goes as a whole
+      const sb = b.soft;
+      if (this.selection?.body?.soft === sb) this.selection = null;
+      for (const p of sb.particles.slice()) {
+        for (const j of p.joints) if (this.selection?.joint === j) this.selection = null;
+        this.world.destroyBody(p);
+      }
+      return;
+    }
     if (b.ropeId) {
       for (const j of this.world.joints.slice()) if (j.ropeId === b.ropeId) this.world.destroyJoint(j);
     }
@@ -378,13 +433,39 @@ class App {
 
   // Topmost body under a world point (not the background).
   pickBody(x, y, forErase = false) {
-    const list = this.world.bodiesAt(x, y, b => (this.levelMode ? !b.locked : true));
     if (forErase && this.levelMode && this.levelPhase !== 'edit') return null;
-    return list[0] || null;
+    const list = this.world.bodiesAt(x, y, b => (this.levelMode ? !b.locked : true));
+    return list[0] || this.softAt(x, y);
   }
 
   bodiesAt(x, y) {
-    return this.world.bodiesAt(x, y);
+    const list = this.world.bodiesAt(x, y);
+    if (list.length) return list;
+    const s = this.softAt(x, y);
+    return s ? [s] : [];
+  }
+
+  // A point inside a jelly's skin but between its particles still means that jelly: returns its particle
+  // nearest to the point.
+  softAt(x, y) {
+    const softs = this.world.softBodies;
+    for (let k = softs.length - 1; k >= 0; k--) {
+      const sb = softs[k];
+      if (!sb.particles.length || (this.levelMode && sb.particles[0].locked)) continue;
+      const o = sb.outlinePoints();
+      let inside = false;
+      for (let i = 0, j = o.length - 1; i < o.length; j = i++) {
+        if ((o[i].y > y) !== (o[j].y > y) && x < (o[j].x - o[i].x) * (y - o[i].y) / (o[j].y - o[i].y) + o[i].x) inside = !inside;
+      }
+      if (!inside) continue;
+      let best = null, bestD = Infinity;
+      for (const p of sb.particles) {
+        const d = (p.x - x) * (p.x - x) + (p.y - y) * (p.y - y);
+        if (d < bestD) { bestD = d; best = p; }
+      }
+      return best;
+    }
+    return null;
   }
 
   // The joint drawn nearest to a screen point (within a finger's reach).
@@ -411,6 +492,7 @@ class App {
     const out = new Set([b]), stack = [b];
     while (stack.length) {
       const x = stack.pop();
+      if (x.soft) for (const p of x.soft.particles) if (!out.has(p)) { out.add(p); stack.push(p); }
       for (const j of x.joints) {
         if (j.type === 'mouse') continue;
         const o = j.bodyA === x ? j.bodyB : j.bodyA;
@@ -447,6 +529,30 @@ class App {
     this.renderer.addEffect({ kind: 'boom', x, y, r: 4, life: 450 });
     this.sound.boom();
     if (!this.running) this.play();
+  }
+
+  // The fire tool at (x, y): `first` is the touch that starts it (lights flammable things at once), later calls
+  // keep heating what is under it for dt seconds. Returns false if there is nothing to do here.
+  torch(x, y, dt, first) {
+    if (this.levelMode && !this.level.tools.includes('fire')) { if (first) toast('这一关不能点火'); return false; }
+    const w = this.world;
+    if (!w.heat) w.heat = new Heat(w);
+    // thin things (rope) are hard to hit exactly: look a little around the point too
+    const found = new Set();
+    for (const [dx, dy] of [[0, 0], [0.12, 0], [-0.12, 0], [0, 0.12], [0, -0.12]]) for (const b of w.bodiesAt(x + dx, y + dy)) if (reacts(b)) found.add(b);
+    this.renderer.torch(x, y);
+    this.invalidate();
+    if (!found.size) {
+      if (first) toast('木头和绳子能点着，冰会化，气球会爆；石头、金属、玻璃烧不着');
+      return true;
+    }
+    // start the clock first, so the scene that “reset” goes back to is the one before the fire
+    if (first && !this.running && !this.levelMode) this.play();
+    for (const b of found) {
+      if (first && flammable(b)) w.heat.ignite(b);
+      else w.heat.kick(b, HEAT.torch * (first ? 0.1 : dt));
+    }
+    return true;
   }
 
   select(sel) {
@@ -498,7 +604,10 @@ class App {
     this.tool = id;
     for (const b of document.querySelectorAll('.tool')) b.setAttribute('aria-pressed', String(b.dataset.tool === id));
     this.canvas.className = `tool-${id}`;
-    $('#matbar').hidden = !['draw', 'box', 'circle'].includes(id);
+    // a magnet is always metal: its bar only offers 固定 (where the level allows it)
+    const bar = $('#matbar');
+    bar.classList.toggle('only-fixed', id === 'magnet');
+    bar.hidden = !(['draw', 'box', 'circle'].includes(id) || (id === 'magnet' && bar.querySelector('.fixed-toggle')));
     this.invalidate();
   }
 
@@ -584,6 +693,21 @@ class App {
       this.sound.impact(loud, e.speed, mover.extent * 2);
       if (e.speed > 6 && i < 3) this.renderer.addEffect({ kind: 'spark', x: e.x, y: e.y, n: 4, dir: Math.random() * Math.PI * 2, size: Math.min(2, e.speed / 8), life: 320 });
     }
+    for (const s of this.world.shatters) {
+      this.sound.shatter(s.size);
+      this.renderer.addEffect({ kind: 'shatter', x: s.x, y: s.y, size: s.size, seed: Math.random() * 6, life: 600 });
+    }
+    const heat = this.world.heat;
+    if (heat && heat.events.length) {
+      let gone = false;
+      for (const e of heat.events) {
+        if (e.kind === 'steam') { this.sound.hiss(); this.renderer.addEffect({ kind: 'steam', x: e.x, y: e.y, seed: Math.random() * 6, life: 700 }); }
+        else if (e.kind === 'burnt') { gone = true; this.renderer.addEffect({ kind: 'ash', x: e.x, y: e.y, size: e.size, seed: Math.random() * 6, life: 900 }); }
+        else if (e.kind === 'pop') { gone = true; this.sound.pop(); this.renderer.addEffect({ kind: 'pop', x: e.x, y: e.y, size: e.size, life: 350 }); }
+        else if (e.kind === 'ignite') this.renderer.addEffect({ kind: 'spark', x: e.x, y: e.y, n: 5, dir: Math.PI / 2, size: 0.8, life: 300, color: '#ffb347' });
+      }
+      if (gone && this.selection?.body && !this.selection.body.world) this.select(null);
+    }
   }
 
   frame(now) {
@@ -605,11 +729,15 @@ class App {
       if (this.recorder.length && (this.stepCounter = (this.stepCounter || 0) + 1) % 15 === 0) this.updateTimeline();
     }
     if (this.input.active != null) this.tools[this.tool].tick?.(dt);
-    const animating = this.renderer.effects.length || this.levelMode || this.world.joints.some(j => j.enableMotor);
+    const burning = this.world.heat ? this.world.bodies.reduce((n, b) => n + (b.burning ? 1 : 0), 0) : 0;
+    if (burning && this.running) this.sound.crackle(burning, dt);
+    const animating = this.renderer.effects.length || this.renderer.flames.length || burning || this.levelMode || this.world.joints.some(j => j.enableMotor);
     if (!this.needsRender && !animating) return;
     this.needsRender = false;
+    const beams = this.world.bodies.some(b => b.tag === 'laser') ? traceLasers(this.world) : null;
     this.renderer.render({
       world: this.world,
+      beams,
       alpha: this.running ? Math.min(1, this.acc / STEP) : 1,
       selection: this.selection,
       preview: this.preview,
@@ -810,7 +938,7 @@ class App {
       return c;
     });
     const items = [...chips];
-    if (!this.levelMode) {
+    if (!this.levelMode || this.level.allowFixed) {
       const fixed = h('button', { class: 'chip fixed-toggle', role: 'checkbox', 'aria-checked': 'false', title: '新画的东西固定在原地，不会掉下去' }, h('span', { class: 'swatch' }), '固定');
       fixed.addEventListener('click', () => { this.fixedNew = !this.fixedNew; this.updateMatbar(); });
       items.push(h('span', { class: 'sep' }), fixed);
@@ -856,14 +984,46 @@ class App {
     }
     const close = h('button', { class: 'btn icon small', 'aria-label': '关闭', 'data-icon': 'close', onclick: () => this.select(null) });
     const parts = [];
-    if (s.body) {
+    if (s.body && s.body.soft) {
+      const sb = s.body.soft;
+      const mass = sb.particles.reduce((m, p) => m + p.mass, 0);
+      parts.push(h('h3', {}, '果冻', close));
+      parts.push(h('div', { class: 'sub' }, `${sb.particles.length} 个粒子 · ${mass.toFixed(2)} 千克。运行时拖住一边可以把它拉长。`));
+      if (this.editable(s.body)) parts.push(h('div', { class: 'row actions' }, h('button', { class: 'btn small danger', 'data-icon': 'trash', onclick: () => this.deleteSelection() }, h('span', {}, '删除'))));
+    } else if (s.body) {
       const b = s.body, sp = b.shapeSpec;
-      const name = b.tag === 'link' ? '绳子的一节' : b.tag === 'ball' ? '小球' : SHAPE_NAMES[sp.t];
+      const name = b.tag === 'link' ? '绳子的一节' : b.tag === 'ball' ? '小球' : b.tag === 'laser' ? '激光器' : b.tag === 'magnet' ? '磁铁' : SHAPE_NAMES[sp.t];
       const size = sp.t === 'circle' ? `半径 ${sp.r.toFixed(2)} 米` : sp.t === 'box' ? `${sp.w.toFixed(2)} × ${sp.h.toFixed(2)} 米` : `${b.fixtures.length} 块凸多边形`;
       parts.push(h('h3', {}, name, close));
       parts.push(h('div', { class: 'sub' }, b.isStatic ? `固定 · ${size}` : `${material(b.mat).name} · ${b.mass.toFixed(2)} 千克 · ${size}`));
+      if (this.editable(b) && b.tag === 'laser') {
+        const beam = k => h('button', { class: 'chip', role: 'radio', 'aria-checked': String(b.beam === k), onclick: () => {
+          this.beginEdit();
+          b.beam = k;
+          this.committed();
+        } }, h('span', { class: 'swatch', style: `background:${k === 'white' ? 'linear-gradient(90deg,#9a5cff,#22c8ff,#2fdc6f,#f4e238,#ff3434)' : '#ff3b30'}` }), k === 'white' ? '白光（过棱镜变彩虹）' : '红光');
+        parts.push(h('div', { class: 'mats' }, beam('red'), beam('white')));
+      }
+      if (this.editable(b) && b.tag === 'magnet') {
+        const strength = (k, label) => h('button', { class: 'chip', role: 'radio', 'aria-checked': String(b.mag === k), onclick: () => {
+          this.beginEdit();
+          b.mag = k;
+          if (this.world.magnetism) this.world.magnetism.dirty = true;
+          this.committed();
+        } }, label);
+        const flip = h('button', { class: 'chip', onclick: () => {
+          if (this.running) return;
+          this.beginEdit();
+          // turn it round its centre: north and south swap ends
+          const c = b.cx, cy = b.cy;
+          b.setTransform(2 * c - b.x, 2 * cy - b.y, b.angle + Math.PI);
+          this.committed();
+        } }, '翻转 N/S');
+        parts.push(h('div', { class: 'mats' }, strength(0.5, '弱'), strength(1, '中'), strength(2, '强'), flip));
+      }
       if (this.editable(b)) {
-        const mats = h('div', { class: 'mats' }, ...MATERIAL_KEYS.map(k => {
+        // a rigid body can't turn into jelly in place (jelly is made of particles)
+        const mats = b.tag === 'laser' || b.tag === 'magnet' ? null : h('div', { class: 'mats' }, ...MATERIAL_KEYS.filter(k => !MATERIALS[k].soft).map(k => {
           const c = h('button', { class: 'chip', role: 'radio', 'aria-checked': String(b.mat === k), onclick: () => {
             this.beginEdit();
             setMaterial(this.world, b, k);

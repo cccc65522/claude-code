@@ -309,4 +309,161 @@ DEMOS.push(
   }
 );
 
+DEMOS.push({
+  id: 'glass',
+  name: '玻璃房',
+  desc: '一颗铁球飞过来，撞穿玻璃窗，再砸进玻璃塔。玻璃按撞击点裂成碎片，碎片落地还会再碎。',
+  view: { x: 0, y: 3.6, w: 24, h: 9 },
+  build() {
+    const b = new SceneBuilder();
+    b.box(0, -0.5, 60, 1, { m: 'stone', fixed: true });
+    b.box(-2, 2.2, 0.1, 4.4, { m: 'glass', fixed: true });
+    b.box(-2, 4.5, 0.8, 0.2, { m: 'stone', fixed: true });
+    for (let r = 0; r < 5; r++) for (let c = 0; c < 3 - (r > 2 ? 1 : 0); c++) {
+      b.box(3.6 + c * 0.92 + (r > 2 ? 0.46 : 0), 0.45 + r * 0.9, 0.9, 0.88, { m: 'glass', sleep: true });
+    }
+    b.box(8.2, 0.9, 1.2, 1.8, { m: 'stone', fixed: true });
+    b.box(8.2, 2.0, 0.9, 0.4, { m: 'glass', sleep: true });
+    b.ball(-10, 2.2, 0.5, { m: 'metal', v: [22, 3] });
+    return b.scene();
+  }
+});
+
+DEMOS.push({
+  id: 'jelly',
+  name: '果冻',
+  desc: '软体：铁球砸进果冻垫子又被弹起来，几块形状各异的果冻掉下来、压扁、再弹回原形。运行时可以拖住果冻把它拉长。',
+  view: { x: 0, y: 4.2, w: 16, h: 10 },
+  build() {
+    const b = new SceneBuilder();
+    b.box(0, -0.5, 40, 1, { m: 'stone', fixed: true });
+    b.line([[8.6, 3.4], [5.2, 0.55]], 0.3, { fixed: true });
+    b.add({ shape: { t: 'box', w: 6, h: 0.9 }, x: -1, y: 0.47, a: 0, m: 'jelly' });
+    b.ball(-1.6, 6.5, 0.45, { m: 'metal' });
+    b.add({ shape: { t: 'box', w: 1.3, h: 1.3 }, x: -5.6, y: 5, a: 0.3, m: 'jelly', col: '#f39c4a' });
+    b.add({ shape: { t: 'circle', r: 0.65 }, x: 7.6, y: 5, a: 0, m: 'jelly', col: '#ef6f9a' });
+    const star = [];
+    for (let i = 0; i < 10; i++) {
+      const r = i % 2 ? 0.45 : 1, a = Math.PI / 2 + i * Math.PI / 5;
+      star.push(Math.round(r * Math.cos(a) * 1e4) / 1e4, Math.round(r * Math.sin(a) * 1e4) / 1e4);
+    }
+    b.add({ shape: { t: 'poly', pts: star }, x: 1.2, y: 7.5, a: 0, m: 'jelly', col: '#f7c948' });
+    return b.scene();
+  }
+});
+
+const laserAt = (b, x, y, a, beam = 'red') => b.add({ shape: { t: 'box', w: 0.6, h: 0.26 }, x, y, a, m: 'metal', tag: 'laser', beam, fixed: true, col: '#3a3f4a' });
+
+DEMOS.push(
+  {
+    id: 'prism',
+    name: '棱镜',
+    desc: '白光穿过玻璃三棱镜，分成一道彩虹；下面的红光穿过玻璃球被聚焦。拖动棱镜或者激光器试试。',
+    view: { x: 0, y: 3.6, w: 17, h: 8 },
+    build() {
+      const b = new SceneBuilder();
+      b.box(0, -0.5, 40, 1, { m: 'stone', fixed: true });
+      laserAt(b, -7.2, 2.6, 0.26, 'white');
+      b.poly([[-1.2, 3.2], [1.2, 3.2], [0, 5.3]], { m: 'glass', fixed: true });
+      b.box(7.6, 3.6, 0.3, 7.2, { m: 'stone', fixed: true });
+      laserAt(b, -7.2, 1.4, 0, 'red');
+      laserAt(b, -7.2, 1.9, 0, 'red');
+      laserAt(b, -7.2, 0.9, 0, 'red');
+      b.ball(-2.5, 1.4, 0.9, { m: 'glass', fixed: true });
+      return b.scene();
+    }
+  },
+  {
+    id: 'lightshow',
+    name: '激光秀',
+    desc: '四壁都是镜子的房间里，马达转着一个金属十字，三束激光在墙上来回反射；玻璃球和果冻掉进光里，把光折得乱七八糟。',
+    view: { x: 0, y: 5, w: 20, h: 11 },
+    build() {
+      const b = new SceneBuilder();
+      const wall = { m: 'metal', fixed: true };
+      b.box(0, -0.2, 19, 0.4, wall);
+      b.box(0, 10.2, 19, 0.4, wall);
+      b.box(-9.3, 5, 0.4, 10.8, wall);
+      b.box(9.3, 5, 0.4, 10.8, wall);
+      const r = 1.7, t = 0.12;
+      const cross = b.poly([[-r, -t], [-t, -t], [-t, -r], [t, -r], [t, -t], [r, -t], [r, t], [t, t], [t, r], [-t, r], [-t, t], [-r, t]].map(([x, y]) => [x, y + 5]), { m: 'metal', col: '#c9d3e0' });
+      b.pin(-1, cross, 0, 5, { motor: { s: 0.5, t: 2000 } });
+      laserAt(b, -8.6, 1.2, 0.42, 'red');
+      laserAt(b, 8.6, 8.8, Math.PI + 0.3, 'white');
+      laserAt(b, -8.6, 9, -0.2, 'red');
+      b.ball(-4, 8, 0.55, { m: 'glass' });
+      b.ball(4.5, 7, 0.45, { m: 'glass' });
+      b.add({ shape: { t: 'circle', r: 0.6 }, x: 3, y: 9, a: 0, m: 'jelly', col: '#7fd6c8' });
+      return b.scene();
+    }
+  }
+);
+
 export const demo = id => DEMOS.find(d => d.id === id);
+
+DEMOS.push({
+  id: 'fire',
+  name: '火与冰',
+  desc: '木塔从底下烧起来，火顺着绳子爬上去把气球烤爆；冰架在火上慢慢化成水，水又把火浇灭；激光烧断绳子，石块砸碎玻璃。用「火」工具点木头，用水灭火。',
+  view: { x: 0, y: 3.6, w: 20, h: 10 },
+  build() {
+    const b = new SceneBuilder();
+    b.box(0, -0.5, 40, 1, { m: 'stone', fixed: true });
+    // a wooden tower with a fire at its foot, and a balloon tied to its roof
+    b.box(-7, 0.2, 0.8, 0.4, { burn: true });
+    b.box(-7.7, 0.75, 0.3, 1.5);
+    b.box(-6.3, 0.75, 0.3, 1.5);
+    b.box(-7, 1.65, 1.9, 0.3);
+    b.box(-7.55, 2.4, 0.3, 1.2);
+    b.box(-6.45, 2.4, 0.3, 1.2);
+    const roof = b.poly([[-8.1, 3], [-5.9, 3], [-7, 3.8]]);
+    const bal = b.ball(-7, 5.6, 0.6, { m: 'balloon', col: '#ef6f9a' });
+    b.rope(roof, -7, 3.75, bal, -7, 5);
+    // ice over a fire: the water it melts into puts the fire out
+    b.box(-0.95, 0.8, 0.5, 1.6, { m: 'stone', fixed: true });
+    b.box(0.95, 0.8, 0.5, 1.6, { m: 'stone', fixed: true });
+    b.box(0, 0.3, 0.7, 0.6, { m: 'stone', fixed: true });
+    b.box(0, 0.85, 1.2, 0.5, { burn: true });
+    b.box(0, 1.95, 2.5, 0.7, { m: 'ice' });
+    // a laser burns through a rope; the stone falls on a pane of glass
+    laserAt(b, 9, 5.6, Math.PI, 'red');
+    b.box(2.6, 5.6, 0.3, 1.2, { m: 'stone', fixed: true }); // where the beam ends once the rope is gone
+    const stone = b.box(5, 4, 0.7, 0.7, { m: 'stone' });
+    b.rope(-1, 5, 8, stone, 5, 4.35);
+    b.box(4, 0.7, 0.4, 1.4, { m: 'stone', fixed: true });
+    b.box(6, 0.7, 0.4, 1.4, { m: 'stone', fixed: true });
+    b.box(5, 1.5, 2.6, 0.2, { m: 'glass' });
+    return b.scene();
+  }
+});
+
+const magnetAt = (b, x, y, a, opt = {}) => b.add({ shape: { t: 'box', w: opt.w ?? 1.2, h: opt.h ?? 0.36 }, x, y, a, m: 'metal', tag: 'magnet', mag: opt.mag ?? 1, ...(opt.fixed ? { fixed: true } : {}) });
+
+DEMOS.push({
+  id: 'magnets',
+  name: '磁铁',
+  desc: '一圈小磁针转过来对准磁场；玻璃管里同极相对的磁铁悬在半空；吊在绳子上的磁铁荡过去，把铁球吸起来，木块不理。淡淡的线是磁感线，拖动磁铁能看到它跟着变。',
+  view: { x: 0.5, y: 4, w: 20, h: 10 },
+  build() {
+    const b = new SceneBuilder();
+    b.box(0, -0.5, 40, 1, { m: 'stone', fixed: true });
+    // compass needles round a magnet
+    magnetAt(b, -6.5, 3.6, 0, { fixed: true });
+    for (let k = 0; k < 8; k++) {
+      const a = k * Math.PI / 4, x = -6.5 + 1.9 * Math.cos(a), y = 3.6 + 1.9 * Math.sin(a);
+      const n = magnetAt(b, x, y, 0, { w: 0.6, h: 0.1, mag: 0.25 });
+      b.pin(-1, n, x, y);
+    }
+    // levitation: like poles face each other in a glass tube
+    b.box(-0.25, 1.6, 0.1, 3.2, { m: 'glass', fixed: true });
+    b.box(0.25, 1.6, 0.1, 3.2, { m: 'glass', fixed: true });
+    magnetAt(b, 0, 0.4, Math.PI / 2, { w: 0.8, fixed: true });
+    magnetAt(b, 0, 2.6, -Math.PI / 2, { w: 0.8 });
+    // a crane: a magnet on a rope swings over iron balls (and a wooden block it ignores)
+    const crane = magnetAt(b, 2.2, 2.5, 0, { w: 1.4, mag: 1.4 });
+    b.rope(-1, 6, 8.6, crane, 2.2, 2.68);
+    for (const x of [5.2, 5.8, 6.4, 7.0]) b.ball(x, 0.25, 0.25, { m: 'metal' });
+    b.box(7.9, 0.35, 0.7, 0.7);
+    return b.scene();
+  }
+});

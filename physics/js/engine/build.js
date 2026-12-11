@@ -174,5 +174,6 @@ function extra(opt) {
   if (opt.w) o.w = opt.w;
   if (opt.sleep) o.sleep = true;
   if (opt.grp) o.grp = opt.grp;
+  if (opt.burn) o.burn = true;
   return o;
 }

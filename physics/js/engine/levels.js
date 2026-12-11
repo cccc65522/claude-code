@@ -331,6 +331,121 @@ LEVELS.push({
   }
 });
 
+LEVELS.push({
+  id: 'window',
+  name: '破窗',
+  hint: '小球被一块玻璃托着。在左边画个重东西砸下去，把玻璃砸碎。',
+  tools: ['box', 'circle', 'draw'],
+  limits: { shapes: 1 },
+  time: 15,
+  view: { x: 0, y: 3.5, w: 14, h: 9 },
+  goal: { x: 1.15, y: 0.7, w: 2.6, h: 1.4 },
+  noDraw: [{ x: 2.2, y: 5.6, w: 5.6, h: 5.6 }, { x: 1.15, y: 1, w: 3.6, h: 2 }],
+  build() {
+    const b = new SceneBuilder();
+    b.box(0, -0.5, 30, 1, S);
+    b.box(-2.3, 1.5, 0.3, 3, S);
+    b.box(3.3, 1.5, 0.3, 3, S);
+    b.line([[-0.25, 1.5], [-0.25, 0.1], [2.55, 0.1], [2.55, 1.5]], 0.16, S);
+    b.box(0.5, 3.1, 5.3, 0.2, { ...S, m: 'glass' });
+    b.ball(1.3, 3.55, 0.35, BALL);
+    return b.scene();
+  },
+  solution() {
+    const u = user();
+    u.box(-1.2, 6, 0.9, 0.9, { m: 'stone' });
+    return { bodies: u.bodies, joints: [] };
+  }
+});
+
+LEVELS.push({
+  id: 'beam',
+  name: '光路',
+  win: 'beam',
+  allowFixed: true,
+  hint: '让激光照进右上方的感光器，照满 1 秒。墙挡住了直路：画两块金属当镜子，勾选「固定」让它们停在空中。',
+  tools: ['box', 'draw'],
+  limits: { shapes: 2 },
+  time: 10,
+  view: { x: -0.5, y: 3.6, w: 15, h: 8.6 },
+  goal: { x: 4.5, y: 6, w: 1, h: 1 },
+  noDraw: [{ x: -1, y: 2.3, w: 1.6, h: 4.6 }, { x: 4.5, y: 3, w: 4, h: 6 }],
+  build() {
+    const b = new SceneBuilder();
+    b.box(0, -0.5, 30, 1, S);
+    b.box(-1, 2.2, 0.4, 4.4, S);
+    b.add({ shape: { t: 'box', w: 0.6, h: 0.26 }, x: -6, y: 1.2, a: 0, m: 'metal', tag: 'laser', beam: 'red', fixed: true, col: '#3a3f4a', lock: true });
+    b.box(5.6, 6, 0.3, 1.6, S);
+    return b.scene();
+  },
+  solution() {
+    const u = user();
+    // two fixed mirrors at 45°: up, then right over the wall
+    u.box(-4, 1.2, 1.2, 0.1, { m: 'metal', fixed: true, a: 0.7854 });
+    u.box(-4, 6, 1.2, 0.1, { m: 'metal', fixed: true, a: 0.7854 });
+    return { bodies: u.bodies, joints: [] };
+  }
+});
+
+LEVELS.push({
+  id: 'fuse',
+  name: '引火',
+  hint: '左边的火把烧完之前，把火引到托着小球的木板上：木头碰到火就会着。小球是石头做的，烧不着。',
+  tools: ['box', 'draw'],
+  limits: { shapes: 1 },
+  time: 20,
+  view: { x: -0.5, y: 3, w: 14, h: 8 },
+  goal: { x: 2.5, y: 0.7, w: 2, h: 1.4 },
+  build() {
+    const b = new SceneBuilder();
+    b.box(0, -0.5, 30, 1, S);
+    b.box(-4, 1.5, 1.2, 3, S); // the torch's pedestal
+    b.box(-4, 3.35, 0.7, 0.7, { lock: true, m: 'wood', burn: true });
+    b.box(1.2, 1.5, 0.4, 3, S);
+    b.box(3.8, 1.5, 0.4, 3, S);
+    b.box(2.5, 3.125, 3, 0.25, { lock: true, m: 'wood' });
+    b.ball(2.5, 3.55, 0.3, { ...BALL, m: 'stone' });
+    return b.scene();
+  },
+  solution() {
+    const u = user();
+    // a long stick from the top of the torch to the end of the plank: a fuse
+    const x0 = -4.2, y0 = 3.87, x1 = 1.6, y1 = 3.42;
+    u.box((x0 + x1) / 2, (y0 + y1) / 2, Math.hypot(x1 - x0, y1 - y0), 0.2, { m: 'wood', a: Math.atan2(y1 - y0, x1 - x0) });
+    return { bodies: u.bodies, joints: [] };
+  }
+});
+
+LEVELS.push({
+  id: 'gate',
+  name: '磁门',
+  allowFixed: true,
+  hint: '铁门只能往左开，木球推不动它。放一块磁铁把门吸开：磁铁只吸金属，不吸木头。记得勾选「固定」，不然磁铁会掉下去。',
+  tools: ['magnet'],
+  limits: { shapes: 1 },
+  time: 12,
+  view: { x: -0.5, y: 2.6, w: 14, h: 7 },
+  goal: { x: 3, y: 0.6, w: 2, h: 1.2 },
+  build() {
+    const b = new SceneBuilder();
+    b.box(0, -0.5, 30, 1, S);
+    b.poly([[-7, 0], [-2, 0], [-7, 2]], S); // the ramp
+    b.ball(-6.3, 2.05, 0.3, BALL);
+    b.box(0, 4.15, 0.4, 3.7, S); // the wall the gate hangs from
+    b.box(0, 1.3, 0.14, 1.7, { lock: true, m: 'metal' }); // the iron gate…
+    b.pin(-1, 4, 0, 2.05); // …on a hinge at its top
+    b.ball(0.17, 0.75, 0.08, S); // a stop: the gate can't swing to the right
+    b.box(4.3, 0.6, 0.4, 1.2, S);
+    return b.scene();
+  },
+  solution() {
+    const u = user();
+    // a fixed magnet up and to the left of the gate: it swings the gate up, and the ball rolls under both
+    u.add({ shape: { t: 'box', w: 1.2, h: 0.36 }, x: -1.3, y: 1.9, a: 0, m: 'metal', tag: 'magnet', mag: 1, fixed: true });
+    return { bodies: u.bodies, joints: [] };
+  }
+});
+
 function prepare(l) {
   if (!l.scene) {
     l.scene = l.build();

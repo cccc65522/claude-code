@@ -364,3 +364,190 @@ test('water: pour into a cup while paused, it settles when played; erase and und
   expect(await page.evaluate(() => window.__zw.app.world.fluid.n)).toBe(n);
   expectNoProblems(problems);
 });
+
+test('glass: the cannonball smashes the window, shards fly, nothing errors', async ({ page }) => {
+  const problems = trackErrors(page);
+  await open(page, 'fresh&demo=glass');
+  const before = await page.evaluate(() => window.__zw.app.world.bodies.filter(b => b.mat === 'glass').length);
+  const broke = await page.evaluate(() => {
+    const { app } = window.__zw;
+    app.play();
+    app.running = false;
+    let n = 0;
+    for (let i = 0; i < 90; i++) { app.stepOnce(); n += app.world.shatters.length; }
+    app.invalidate();
+    return n;
+  });
+  expect(broke).toBeGreaterThan(3);
+  const after = await page.evaluate(() => window.__zw.app.world.bodies.filter(b => b.mat === 'glass').length);
+  expect(after).toBeGreaterThan(before + 20);
+  // glass is in the material picker
+  await expect(page.locator('#matbar [data-mat="glass"]')).toBeVisible();
+  expectNoProblems(problems);
+});
+
+test('jelly: draw a soft box, it squashes and stands back up; select and erase it as one piece', async ({ page }) => {
+  const problems = trackErrors(page);
+  await open(page);
+  await setView(page, VIEW);
+  await tool(page, 'box');
+  await page.locator('#matbar [data-mat="jelly"]').click();
+  await drag(page, [[-1, 4], [1, 2.6]]);
+  const info = await page.evaluate(() => {
+    const w = window.__zw.app.world;
+    return { soft: w.softBodies.length, particles: w.bodies.filter(b => b.tag === 'jelly').length };
+  });
+  expect(info.soft).toBe(1);
+  expect(info.particles).toBeGreaterThan(20);
+  await fastForward(page, 180);
+  // pause, then find a spot inside the jelly that is between its particles
+  const h = await page.evaluate(() => {
+    const { app } = window.__zw;
+    app.pause();
+    const sb = app.world.softBodies[0];
+    const ys = sb.particles.map(p => p.y), xs = sb.particles.map(p => p.x);
+    const box = { low: Math.min(...ys), high: Math.max(...ys), left: Math.min(...xs), right: Math.max(...xs) };
+    for (let y = box.low + 0.3; y < box.high - 0.3; y += 0.02) {
+      for (let x = box.left + 0.3; x < box.right - 0.3; x += 0.02) {
+        if (!app.world.bodiesAt(x, y).length) return { ...box, gap: [x, y] };
+      }
+    }
+    return box;
+  });
+  expect(h.low).toBeGreaterThan(0.05);
+  expect(h.high - h.low).toBeGreaterThan(1.1);
+  expect(h.gap, 'there is a gap between the particles').toBeTruthy();
+  await tool(page, 'hand');
+  await click(page, ...h.gap);
+  await expect(page.locator('#inspector h3')).toContainText('果冻');
+  await tool(page, 'eraser');
+  await click(page, ...h.gap);
+  expect(await page.evaluate(() => [window.__zw.app.world.softBodies.length, window.__zw.app.world.bodies.length])).toEqual([0, 1]);
+  await page.keyboard.press('Control+z');
+  expect(await page.evaluate(() => window.__zw.app.world.softBodies.length)).toBe(1);
+  expectNoProblems(problems);
+});
+
+test('lasers: place one, bounce it off a mirror, switch to white light through a prism', async ({ page }) => {
+  const problems = trackErrors(page);
+  await open(page);
+  await setView(page, VIEW);
+  await tool(page, 'laser');
+  await drag(page, [[-5, 2], [-3, 2]]);
+  expect(await page.evaluate(() => window.__zw.app.world.bodies.filter(b => b.tag === 'laser').length)).toBe(1);
+  // a fixed metal mirror at 45°
+  await tool(page, 'box');
+  await page.locator('#matbar [data-mat="metal"]').click();
+  await page.locator('#matbar .fixed-toggle').click();
+  await drag(page, [[0.6, 2.05], [2.4, 1.95]]);
+  await page.evaluate(() => { const b = window.__zw.app.world.bodies.at(-1); b.setTransform(b.x, b.y, Math.PI / 4); });
+  const up = await page.evaluate(async () => {
+    const { traceLasers } = await import('/js/engine/optics.js');
+    const t = traceLasers(window.__zw.app.world);
+    return t.segments.some(s => Math.abs(s.x1 - s.x0) < 1e-3 && s.y1 > s.y0 + 5);
+  });
+  expect(up, 'the mirror sends the beam straight up').toBe(true);
+  // switch the laser to white light from the inspector
+  await tool(page, 'hand');
+  await click(page, -5, 2);
+  await expect(page.locator('#inspector h3')).toContainText('激光器');
+  await page.locator('#inspector .chip', { hasText: '白光' }).click();
+  expect(await page.evaluate(() => window.__zw.app.world.bodies.find(b => b.tag === 'laser').beam)).toBe('white');
+  // the prism demo splits white light into all seven colours
+  await page.goto('/?fresh&demo=prism');
+  await page.waitForFunction(() => window.__zw);
+  const colours = await page.evaluate(async () => {
+    const { traceLasers } = await import('/js/engine/optics.js');
+    return new Set(traceLasers(window.__zw.app.world).segments.map(s => s.color)).size;
+  });
+  expect(colours).toBeGreaterThanOrEqual(7);
+  expectNoProblems(problems);
+});
+
+test('fire: light wood with the fire tool, it spreads and burns away; water puts a fire out; ice melts', async ({ page }) => {
+  const problems = trackErrors(page);
+  await open(page);
+  await setView(page, VIEW);
+  await tool(page, 'box');
+  await page.locator('#matbar [data-mat="wood"]').click();
+  await click(page, -3, 0.5);
+  await click(page, -2, 0.5); // touching the first
+  await click(page, 3, 0.5);
+  await page.locator('#matbar [data-mat="ice"]').click();
+  await click(page, 5, 0.5);
+  expect(await bodyCount(page)).toBe(5);
+  // stone doesn't burn: a hint, and nothing happens
+  await tool(page, 'fire');
+  await click(page, 0, -0.3);
+  await expect(page.locator('.toast')).toContainText('烧不着');
+  // a tap lights the wood and starts the clock
+  await click(page, -3, 0.5);
+  expect(await page.evaluate(() => window.__zw.app.running)).toBe(true);
+  expect(await page.evaluate(() => window.__zw.app.world.bodies[1].burning)).toBe(true);
+  await page.waitForFunction(() => window.__zw.app.world.bodies[2].burning, null, { timeout: 15000 });
+  // water on the other fire puts it out
+  await click(page, 3, 0.5);
+  expect(await page.evaluate(() => window.__zw.app.world.bodies[3].burning)).toBe(true);
+  await tool(page, 'water');
+  await drag(page, [[2.6, 3], [3.4, 3], [2.6, 3.2], [3.4, 3.2]], 10);
+  await page.waitForFunction(() => !window.__zw.app.world.bodies.find(b => b.x > 2 && b.x < 4 && b.mat === 'wood').burning, null, { timeout: 15000 });
+  // holding the torch on ice melts it into water
+  await tool(page, 'fire');
+  const ice = await toPage(page, 5, 0.5);
+  const water0 = await page.evaluate(() => window.__zw.app.world.fluid.n);
+  await page.mouse.move(ice.x, ice.y);
+  await page.mouse.down();
+  await page.waitForFunction(n => window.__zw.app.world.fluid.n > n + 5, water0, { timeout: 15000 });
+  await page.mouse.up();
+  // the first fire burns the two blocks away
+  await page.waitForFunction(() => window.__zw.app.world.bodies.filter(b => b.mat === 'wood').length === 1, null, { timeout: 30000 });
+  // reset brings everything back unburnt
+  await page.locator('[data-cmd="reset"]').click();
+  expect(await page.evaluate(() => window.__zw.app.world.bodies.filter(b => b.mat === 'wood' && !b.burning && b.fuel === null).length)).toBe(3);
+  expectNoProblems(problems);
+});
+
+test('magnets: drag one out S→N, it pulls metal but not wood; the inspector flips and strengthens it; the magnet gate level', async ({ page }) => {
+  const problems = trackErrors(page);
+  await open(page);
+  await setView(page, VIEW);
+  await tool(page, 'box');
+  await page.locator('#matbar [data-mat="metal"]').click();
+  await click(page, 2.2, 0.5);
+  await page.locator('#matbar [data-mat="wood"]').click();
+  await click(page, -3.2, 0.5);
+  await tool(page, 'magnet');
+  await drag(page, [[-0.6, 0.2], [0.6, 0.2]]); // south end at the left, north end at the right
+  expect(await bodyCount(page)).toBe(4);
+  const m = await lastBody(page);
+  expect(await page.evaluate(() => window.__zw.app.world.bodies.at(-1).tag)).toBe('magnet');
+  expect(m.angle).toBeCloseTo(0, 2);
+  await expect(page.locator('.toast')).toContainText('N 极红');
+  await page.locator('#play').click();
+  // the magnet and the iron block pull together (the lighter magnet slides over to the block)
+  await page.waitForFunction(() => { const w = window.__zw.app.world; return w.bodies[1].x - w.bodies[3].x < 1.15; }, null, { timeout: 10000 });
+  expect(await page.evaluate(() => window.__zw.app.world.bodies[2].x)).toBeCloseTo(-3.2, 2);
+  await page.locator('#play').click();
+  // the inspector: strength and a flip
+  await tool(page, 'hand');
+  const at = await page.evaluate(() => { const b = window.__zw.app.world.bodies.find(b => b.tag === 'magnet'); return [b.x, b.y]; });
+  await click(page, at[0], at[1]);
+  await expect(page.locator('#inspector h3')).toContainText('磁铁');
+  await page.locator('#inspector .chip', { hasText: '强' }).click();
+  const a0 = await page.evaluate(() => window.__zw.app.world.bodies.find(b => b.tag === 'magnet').angle);
+  await page.locator('#inspector button', { hasText: '翻转' }).click();
+  const after = await page.evaluate(() => { const b = window.__zw.app.world.bodies.find(b => b.tag === 'magnet'); return { mag: b.mag, angle: b.angle }; });
+  expect(after.mag).toBe(2);
+  expect(Math.abs(after.angle - a0 - Math.PI)).toBeLessThan(1e-6);
+
+  // level 磁门: a fixed magnet swings the iron gate open
+  await page.goto('/?fresh&level=gate');
+  await page.waitForFunction(() => window.__zw && window.__zw.app.levelMode);
+  await tool(page, 'magnet');
+  await page.locator('#matbar .fixed-toggle').click();
+  await drag(page, [[-1.9, 1.9], [-0.7, 1.9]]);
+  await expect(page.locator('#hud-usage')).toContainText('形状 1/1');
+  await page.locator('#play').click();
+  await expect(page.getByRole('dialog', { name: '过关：磁门' })).toBeVisible({ timeout: 15000 });
+  expectNoProblems(problems);
+});

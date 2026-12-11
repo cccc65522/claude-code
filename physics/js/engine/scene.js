@@ -5,7 +5,7 @@
 // of a level starts from the saved JSON, so a run is a pure function of the JSON and replays identically.
 //
 //   body:  { shape: {t:'circle', r} | {t:'box', w, h} | {t:'poly', pts:[x,y,…]} | {t:'line', pts:[x,y,…], w},
-//            x, y, a, v:[vx,vy], w, m: 'wood', fixed, tag, lock }
+//            x, y, a, v:[vx,vy], w, m: 'wood', fixed, tag, lock, heat, burn, fuel, melt }
 //   joint: { t:'pin'|'spring'|'rod'|'rope'|'weld', a, b (body index, −1 = background), la:[x,y], lb:[x,y],
 //            ref, motor:{s,t}, lim:[lo,hi], len, hz, z }
 //   water: [x, y, vx, vy, …] for every water particle
@@ -14,6 +14,10 @@ import { World, STATIC } from './world.js';
 import { circle, box, polygon, convexHull } from './shapes.js';
 import { decompose } from './geometry.js';
 import { material } from './materials.js';
+import { breakGlass } from './fracture.js';
+import { createSoft, loadSoft, saveSoft, SOFT } from './soft.js';
+import { Heat, THERMAL, fuelOf } from './heat.js';
+import { Magnetism } from './magnet.js';
 
 export const SCENE_VERSION = 1;
 
@@ -69,12 +73,15 @@ export function shapesFor(spec) {
 
 export function addBody(world, spec) {
   const mat = material(spec.m);
+  // a jelly shape becomes a soft body made of particles (the particles themselves are tagged 'jelly')
+  if (mat.soft && spec.tag !== 'jelly') return createSoft(world, spec);
   const b = world.createBody({
     type: spec.fixed ? 'static' : 'dynamic',
     x: spec.x, y: spec.y, angle: spec.a || 0,
     vx: spec.v ? spec.v[0] : 0, vy: spec.v ? spec.v[1] : 0, w: spec.w || 0,
     gravityScale: mat.gravityScale ?? 1,
-    linearDamping: mat.gravityScale < 0 ? 1.2 : 0,
+    linearDamping: mat.gravityScale < 0 ? 1.2 : mat.soft ? SOFT.drag : 0,
+    angularDamping: spec.tag === 'magnet' ? 3 : undefined, // like a compass needle in oil: it settles
     awake: spec.sleep ? false : undefined
   });
   b.shapeSpec = spec.shape;
@@ -84,9 +91,26 @@ export function addBody(world, spec) {
   b.color = spec.col || null;
   b.group = spec.grp ?? 0;
   b.ropeId = spec.rid || 0;
+  b.beam = spec.beam || null; // a laser: 'red' or 'white'
+  b.mag = spec.mag ?? (spec.tag === 'magnet' ? 1 : 0); // a magnet's pole strength
+  if (b.tag === 'magnet') {
+    if (!world.magnetism) world.magnetism = new Magnetism(world);
+    world.magnetism.dirty = true;
+  }
+  if (spec.heat) b.heat = spec.heat;
+  if (spec.burn) b.burning = true;
+  if (spec.fuel !== undefined) b.fuel = spec.fuel;
+  if (spec.melt) b.melt = spec.melt;
+  if (mat.breakable) world.fracture = breakGlass;
+  if (THERMAL[b.mat] && !world.heat) world.heat = new Heat(world);
   for (const s of shapesFor(spec.shape)) {
     b.addFixture(s, { density: mat.density, friction: mat.friction, restitution: mat.restitution, group: spec.grp ?? (spec.tag === 'link' ? -1 : 0) });
   }
+  if (b.burning) {
+    if (b.fuel === null) b.fuel = fuelOf(b);
+    if (!b.heat) b.heat = 3;
+  }
+  b.hot = b.burning || b.heat > 0.05;
   return b;
 }
 
@@ -94,6 +118,11 @@ export function addBody(world, spec) {
 export function setMaterial(world, b, key) {
   const mat = material(key);
   b.mat = key;
+  b.metal = undefined;
+  if (world.magnetism) world.magnetism.dirty = true;
+  if (mat.breakable) world.fracture = breakGlass;
+  if (THERMAL[key] && !world.heat) world.heat = new Heat(world);
+  b.burning = false; b.fuel = null; b.heat = 0; b.melt = 0; b.hot = false;
   b.gravityScale = mat.gravityScale ?? 1;
   b.linearDamping = mat.gravityScale < 0 ? 1.2 : 0;
   for (const f of b.fixtures) {
@@ -153,6 +182,7 @@ export function loadScene(world, scene) {
   const bodies = scene.bodies.map(s => addBody(world, s));
   const joints = (scene.joints || []).map(s => addJoint(world, s, bodies)).filter(Boolean);
   if (Array.isArray(scene.water)) world.fluid.load(scene.water);
+  loadSoft(world, scene.soft, bodies);
   return { bodies, joints };
 }
 
@@ -174,6 +204,12 @@ export function bodySpec(b) {
   if (b.color) s.col = b.color;
   if (b.group) s.grp = b.group;
   if (b.ropeId) s.rid = b.ropeId;
+  if (b.beam) s.beam = b.beam;
+  if (b.tag === 'magnet') s.mag = b.mag;
+  if (b.heat) s.heat = r4(b.heat);
+  if (b.burning) s.burn = true;
+  if (b.fuel !== null) s.fuel = r4(b.fuel);
+  if (b.melt) s.melt = r6(b.melt);
   if (b.type !== STATIC && !b.awake) s.sleep = true;
   return s;
 }
@@ -218,5 +254,6 @@ export function saveScene(world, extra = {}) {
   }
   const scene = { v: SCENE_VERSION, g: [world.gravity.x, world.gravity.y], bodies: world.bodies.map(bodySpec), joints, ...extra };
   if (world.fluid && world.fluid.n) scene.water = world.fluid.serialize();
+  if (world.softBodies && world.softBodies.length) scene.soft = saveSoft(world, index);
   return scene;
 }

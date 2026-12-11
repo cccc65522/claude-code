@@ -2,6 +2,8 @@
 // level overlays, little effects, and an optional debug view of the engine's internals.
 
 import { material } from '../engine/materials.js';
+import { fuelOf, THERMAL } from '../engine/heat.js';
+import { Magnetism, isMagnet, polesOf } from '../engine/magnet.js';
 
 const TAU = Math.PI * 2;
 
@@ -23,6 +25,53 @@ function shade(hex, k) {
   return `rgb(${r},${g},${b})`;
 }
 
+// Mix a #rrggbb colour towards charcoal (k = 0…1), for wood that has been burning.
+function char(hex, k) {
+  if (hex[0] !== '#') return hex;
+  const n = parseInt(hex.slice(1), 16), m = (c, to) => Math.round(c + (to - c) * k);
+  return `rgb(${m((n >> 16) & 255, 38)},${m((n >> 8) & 255, 26)},${m(n & 255, 20)})`;
+}
+
+// How burnt a body looks: 0 untouched … 1 about to fall apart. Warm wood darkens a little before it catches.
+function burnt(b) {
+  if (b.fuel !== null) {
+    const f0 = fuelOf(b);
+    return f0 > 0 ? 0.25 + 0.7 * Math.min(1, Math.max(0, 1 - b.fuel / f0)) : 0;
+  }
+  const th = THERMAL[b.mat];
+  return th && th.ignite && b.heat > 0 ? Math.min(0.25, 0.25 * b.heat / th.ignite) : 0;
+}
+
+// Flame colours from young (hot) to old, for dark and light backgrounds.
+const FLAME_DARK = ['#fff1b8', '#ffc94d', '#ff9a2e', '#ff5f1f', '#c9301a'];
+const FLAME_LIGHT = ['#ffd21f', '#ffad14', '#ff7f11', '#f2501a', '#c93418'];
+
+// A soft round blob of a colour (opaque in the middle, fading out), drawn scaled for flames and smoke.
+const sprites = new Map();
+function blob(color) {
+  let c = sprites.get(color);
+  if (c) return c;
+  c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const g = c.getContext('2d'), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  gr.addColorStop(0, color);
+  gr.addColorStop(0.45, color);
+  gr.addColorStop(1, color + '00');
+  g.fillStyle = gr;
+  g.fillRect(0, 0, 64, 64);
+  sprites.set(color, c);
+  return c;
+}
+
+function polyBounds(pts) {
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (let i = 0; i < pts.length; i += 2) {
+    minX = Math.min(minX, pts[i]); maxX = Math.max(maxX, pts[i]);
+    minY = Math.min(minY, pts[i + 1]); maxY = Math.max(maxY, pts[i + 1]);
+  }
+  return { w: maxX - minX, h: maxY - minY };
+}
+
 export class Renderer {
   constructor(canvas, camera) {
     this.canvas = canvas;
@@ -31,6 +80,8 @@ export class Renderer {
     this.dpr = 1;
     this.theme = null;
     this.effects = [];
+    this.flames = []; // flame and smoke particles (only for show: the simulation doesn't see them)
+    this.fireT = 0;
     this.debug = false;
     this.edgeCache = new Map();
   }
@@ -88,8 +139,16 @@ export class Renderer {
     const px = 1 / this.camera.scale; // one screen pixel in local units
     this.bodyTransform(b, alpha);
     const mat = material(b.mat);
-    const fill = b.isStatic ? th.static : b.color || mat.color;
-    const edge = b.isStatic ? th.staticEdge : this.edgeColor(b);
+    const glass = mat.breakable === true;
+    if (b.tag === 'magnet') { this.drawMagnet(b, spec, px, highlight); return; }
+    // fixed things are drawn in the ground colour, except glass, which should always look like glass
+    let fill = b.isStatic && !glass ? th.static : b.color || mat.color;
+    let edge = b.isStatic && !glass ? th.staticEdge : this.edgeColor(b);
+    const charred = b.isStatic ? 0 : burnt(b);
+    if (charred > 0) {
+      fill = char(b.color || mat.color, charred);
+      edge = b.burning ? '#ff7a2a' : char(mat.edge, charred);
+    }
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
     if (b.tag === 'link' && spec.t === 'box' && spec.h <= 0.15) {
@@ -117,10 +176,28 @@ export class Renderer {
     } else {
       this.shapePath(spec);
       ctx.fillStyle = fill;
+      if (glass) ctx.globalAlpha = 0.55;
       ctx.fill();
+      ctx.globalAlpha = 1;
       ctx.strokeStyle = edge;
       ctx.lineWidth = Math.min(1.6 * px, 0.08);
       ctx.stroke();
+      if (glass && b.tag !== 'shard') {
+        // a couple of reflections
+        const bb = spec.t === 'circle' ? { w: spec.r * 2, h: spec.r * 2 } : spec.t === 'box' ? spec : polyBounds(spec.pts);
+        const k = Math.min(bb.w, bb.h) * 0.3;
+        ctx.save();
+        this.shapePath(spec);
+        ctx.clip();
+        ctx.strokeStyle = '#ffffff';
+        ctx.globalAlpha = 0.7;
+        ctx.lineWidth = Math.max(2 * px, k * 0.18);
+        ctx.beginPath();
+        ctx.moveTo(-bb.w * 0.35, bb.h * 0.5); ctx.lineTo(-bb.w * 0.35 + k, -bb.h * 0.5);
+        ctx.moveTo(-bb.w * 0.2, bb.h * 0.5); ctx.lineTo(-bb.w * 0.2 + k * 0.6, -bb.h * 0.5);
+        ctx.stroke();
+        ctx.restore();
+      }
       if (spec.t === 'circle') {
         // a mark so rotation is visible
         ctx.beginPath();
@@ -140,6 +217,17 @@ export class Renderer {
         ctx.globalAlpha = 1;
       }
     }
+    if (b.tag === 'laser') {
+      // the lens at the front, in the colour of the beam
+      const w = spec.w / 2, r = spec.h * 0.42;
+      ctx.beginPath();
+      ctx.arc(w - r * 0.4, 0, r, 0, TAU);
+      ctx.fillStyle = b.beam === 'white' ? '#ffffff' : '#ff3b30';
+      ctx.fill();
+      ctx.lineWidth = Math.min(1.6 * px, 0.05);
+      ctx.strokeStyle = '#1b1d22';
+      ctx.stroke();
+    }
     if (b.tag === 'ball') {
       // the level's ball gets a face so it's easy to spot
       ctx.fillStyle = '#ffffff';
@@ -155,6 +243,106 @@ export class Renderer {
       ctx.fill();
     }
     if (highlight) this.highlightPath(spec, px, b);
+  }
+
+  // A bar magnet: the north half red, the south half blue (letters are drawn later, upright).
+  drawMagnet(b, spec, px, highlight) {
+    const ctx = this.ctx, w = spec.w / 2, hh = spec.h / 2;
+    ctx.fillStyle = '#3a72d6';
+    ctx.fillRect(-w, -hh, w, 2 * hh);
+    ctx.fillStyle = '#e5484d';
+    ctx.fillRect(0, -hh, w, 2 * hh);
+    ctx.fillStyle = 'rgba(255,255,255,0.28)';
+    ctx.fillRect(-w, hh * 0.25, 2 * w, hh * 0.45);
+    this.shapePath(spec);
+    ctx.strokeStyle = '#1b1d22';
+    ctx.lineWidth = Math.min(1.6 * px, 0.06);
+    ctx.stroke();
+    if (b.isStatic) {
+      // a fixed magnet: a little bolt in the middle
+      ctx.beginPath();
+      ctx.arc(0, 0, Math.min(hh * 0.35, 0.06), 0, TAU);
+      ctx.fillStyle = '#1b1d22';
+      ctx.fill();
+    }
+    if (highlight) this.highlightPath(spec, px, b);
+  }
+
+  // N and S on the magnets, upright whatever the magnet's angle.
+  drawPoleLetters(world, alpha) {
+    const ctx = this.ctx, cam = this.camera;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#ffffff';
+    for (const b of world.bodies) {
+      if (b.tag !== 'magnet') continue;
+      const h = b.shapeSpec.h * cam.scale;
+      if (h < 9) continue;
+      ctx.font = `600 ${Math.round(Math.min(18, h * 0.62))}px system-ui, sans-serif`;
+      const x = b.px + (b.x - b.px) * alpha, y = b.py + (b.y - b.py) * alpha, a = b.pa + (b.angle - b.pa) * alpha;
+      const L = b.shapeSpec.w * 0.3, c = Math.cos(a), s = Math.sin(a);
+      const n = cam.toScreen(x + c * L, y + s * L), so = cam.toScreen(x - c * L, y - s * L);
+      ctx.fillText('N', n.x, n.y);
+      ctx.fillText('S', so.x, so.y);
+    }
+  }
+
+  // Field lines: start around each north pole and follow the field until a south pole (or out of view).
+  drawField(world, view) {
+    // lines follow the field of the real magnets; weak ones (compass needles) feel it but are left out of it
+    const magnets = world.bodies.filter(b => isMagnet(b) && b.mag >= 0.5);
+    if (!magnets.length || magnets.length > 16) return;
+    const ctx = this.ctx, cam = this.camera, dark = this.theme.dark;
+    const P = [0, 0, 0, 0], f = { x: 0, y: 0 }, souths = [];
+    for (const M of magnets) { polesOf(M, P); souths.push(P[2], P[3]); }
+    const pad = 3, step = 0.07;
+    ctx.lineWidth = 1.2;
+    ctx.strokeStyle = dark ? 'rgba(150,175,255,0.38)' : 'rgba(55,85,170,0.3)';
+    ctx.fillStyle = ctx.strokeStyle;
+    for (const M of magnets) {
+      polesOf(M, P);
+      const n = Math.round(12 * Math.min(1.5, M.mag));
+      for (let k = 0; k < n; k++) {
+        // start just off the north pole (usually still inside the magnet) and draw from where the line comes out
+        const a = M.angle + (k + 0.5) / n * TAU;
+        let x = P[0] + Math.cos(a) * 0.14, y = P[1] + Math.sin(a) * 0.14;
+        let p, arrow = null, drawn = -1;
+        ctx.beginPath();
+        for (let i = 0; i < 360; i++) {
+          if (drawn < 0 && !M.contains(x, y)) {
+            drawn = 0;
+            p = cam.toScreen(x, y);
+            ctx.moveTo(p.x, p.y);
+          }
+          // midpoint step along the field direction
+          let l = Magnetism.field(magnets, x, y, f);
+          if (!(l > 1e-9)) break;
+          const mx = x + f.x / l * step * 0.5, my = y + f.y / l * step * 0.5;
+          l = Magnetism.field(magnets, mx, my, f);
+          if (!(l > 1e-9)) break;
+          x += f.x / l * step; y += f.y / l * step;
+          let home = false;
+          for (let s = 0; s < souths.length; s += 2) if ((x - souths[s]) * (x - souths[s]) + (y - souths[s + 1]) * (y - souths[s + 1]) < 0.01) { home = true; break; }
+          if (home) break;
+          if (drawn < 0) continue; // still inside: a line heading straight for its own south pole never shows
+          p = cam.toScreen(x, y);
+          ctx.lineTo(p.x, p.y);
+          if (++drawn === 12) arrow = { x: p.x, y: p.y, dx: f.x / l, dy: -f.y / l };
+          if (x < view.minX - pad || x > view.maxX + pad || y < view.minY - pad || y > view.maxY + pad) break;
+        }
+        ctx.stroke();
+        if (arrow) {
+          // a small arrowhead showing the direction (north → south outside the magnet)
+          const { x: ax, y: ay, dx, dy } = arrow;
+          ctx.beginPath();
+          ctx.moveTo(ax + dx * 5, ay + dy * 5);
+          ctx.lineTo(ax - dx * 3 - dy * 3.5, ay - dy * 3 + dx * 3.5);
+          ctx.lineTo(ax - dx * 3 + dy * 3.5, ay - dy * 3 - dx * 3.5);
+          ctx.closePath();
+          ctx.fill();
+        }
+      }
+    }
   }
 
   highlightPath(spec, px, b) {
@@ -274,6 +462,108 @@ export class Renderer {
       ctx.fillStyle = ctx.strokeStyle;
       ctx.fill();
     }
+  }
+
+  // Laser light: a soft wide glow under a thin bright core, brighter where the beam is stronger.
+  drawBeams(tr) {
+    const ctx = this.ctx, cam = this.camera;
+    this.screenTransform();
+    ctx.lineCap = 'round';
+    // where all the colours of a white beam still run together, draw one white beam
+    const key = s => `${s.x0.toFixed(4)},${s.y0.toFixed(4)},${s.x1.toFixed(4)},${s.y1.toFixed(4)}`;
+    const count = new Map();
+    for (const s of tr.segments) count.set(key(s), (count.get(key(s)) || 0) + 1);
+    const segs = [], seen = new Set();
+    for (const s of tr.segments) {
+      const k = key(s), n = count.get(k);
+      if (n >= 5) {
+        if (seen.has(k)) continue;
+        seen.add(k);
+        segs.push({ ...s, color: this.theme.dark ? '#ffffff' : '#fff7e0', white: true });
+      } else segs.push(s);
+    }
+    for (const pass of [0, 1]) {
+      for (const s of segs) {
+        const a = cam.toScreen(s.x0, s.y0), b = cam.toScreen(s.x1, s.y1);
+        ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y);
+        if (s.white && !this.theme.dark) {
+          // white light on a light page: a warm glow and a dark-edged white core, so it still shows
+          if (!pass) { ctx.strokeStyle = '#f0b93e'; ctx.globalAlpha = 0.35 * s.i; ctx.lineWidth = 8; ctx.stroke(); continue; }
+          ctx.strokeStyle = '#8a6a26'; ctx.globalAlpha = 0.7; ctx.lineWidth = 3.4; ctx.stroke();
+          ctx.strokeStyle = '#ffffff'; ctx.globalAlpha = 1; ctx.lineWidth = 1.8; ctx.stroke();
+          continue;
+        }
+        ctx.strokeStyle = pass ? (this.theme.dark ? '#ffffff' : s.color) : s.color;
+        ctx.globalAlpha = pass ? Math.min(1, 0.25 + s.i) : 0.22 * s.i;
+        ctx.lineWidth = pass ? 1.6 : 7;
+        ctx.stroke();
+        if (pass && this.theme.dark) {
+          ctx.strokeStyle = s.color;
+          ctx.globalAlpha = 0.8 * s.i;
+          ctx.lineWidth = 3;
+          ctx.stroke();
+        }
+      }
+    }
+    for (const p of tr.spots) {
+      const c = cam.toScreen(p.x, p.y);
+      ctx.globalAlpha = 0.5 * p.i;
+      ctx.fillStyle = p.color;
+      ctx.beginPath(); ctx.arc(c.x, c.y, 6, 0, TAU); ctx.fill();
+      ctx.globalAlpha = Math.min(1, p.i + 0.2);
+      ctx.beginPath(); ctx.arc(c.x, c.y, 2.2, 0, TAU); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  // Jelly: a smooth skin through the outline particles, pushed out by their radius.
+  drawSoft(sb, alpha, selected) {
+    const pts = sb.outlinePoints(sb.particles[0].awake ? alpha : 1);
+    const n = pts.length;
+    if (n < 3) return;
+    const ctx = this.ctx, cam = this.camera, r = sb.particles[0].fixtures[0].shape.r;
+    this.screenTransform();
+    const sk = [];
+    let cx = 0, cy = 0;
+    for (let i = 0; i < n; i++) {
+      const a = pts[(i + n - 1) % n], b = pts[(i + 1) % n], p = pts[i];
+      let nx = b.y - a.y, ny = -(b.x - a.x);
+      const l = Math.hypot(nx, ny) || 1;
+      nx /= l; ny /= l;
+      sk.push(cam.toScreen(p.x + nx * r, p.y + ny * r));
+      cx += p.x; cy += p.y;
+    }
+    const mid = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+    ctx.beginPath();
+    let m = mid(sk[n - 1], sk[0]);
+    ctx.moveTo(m.x, m.y);
+    for (let i = 0; i < n; i++) {
+      m = mid(sk[i], sk[(i + 1) % n]);
+      ctx.quadraticCurveTo(sk[i].x, sk[i].y, m.x, m.y);
+    }
+    ctx.closePath();
+    const b0 = sb.particles[0];
+    const mat = material(b0.mat);
+    ctx.fillStyle = b0.color || mat.color;
+    ctx.globalAlpha = 0.82;
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = selected ? this.theme.accent : this.edgeColor(b0);
+    ctx.lineWidth = selected ? 3 : 1.6;
+    ctx.stroke();
+    // a glossy highlight up and to the left of the middle
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (const p of sk) { minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x); minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y); }
+    const w = maxX - minX, h = maxY - minY;
+    ctx.save();
+    ctx.clip();
+    ctx.fillStyle = '#ffffff';
+    ctx.globalAlpha = 0.35;
+    ctx.beginPath();
+    ctx.ellipse(minX + w * 0.3, minY + h * 0.25, Math.max(3, w * 0.16), Math.max(2, h * 0.08), -0.5, 0, TAU);
+    ctx.fill();
+    ctx.restore();
+    void cx; void cy;
   }
 
   // Water: every drop as a disc, all in one path, filled once so overlaps merge into one body of water.
@@ -475,6 +765,48 @@ export class Renderer {
           ctx.arc(c.x + Math.cos(a) * d, c.y - Math.sin(a) * d, 2 * (1 - t) + 0.5, 0, TAU);
           ctx.fill();
         }
+      } else if (e.kind === 'shatter') {
+        // glints flying out, and a quick flash
+        ctx.globalAlpha = 0.5 * (1 - t) * (1 - t);
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath(); ctx.arc(c.x, c.y, (0.3 + e.size * t) * cam.scale, 0, TAU); ctx.fill();
+        ctx.globalAlpha = 1 - t;
+        ctx.fillStyle = '#d9f1fa';
+        for (let i = 0; i < 14; i++) {
+          const a = i * 2.39996 + e.seed, d = (0.2 + e.size * 1.6 * t * (0.5 + (i % 3) * 0.25)) * cam.scale;
+          ctx.save();
+          ctx.translate(c.x + Math.cos(a) * d, c.y - Math.sin(a) * d + 120 * t * t);
+          ctx.rotate(a + t * 6);
+          ctx.fillRect(-3, -1, 6, 2);
+          ctx.restore();
+        }
+      } else if (e.kind === 'steam') {
+        // soft white puffs rising and spreading
+        const puff = blob(this.theme.dark ? '#e8eef5' : '#ffffff');
+        for (let i = 0; i < 4; i++) {
+          const a = i * 1.7 + e.seed, r = (0.12 + 0.35 * t) * cam.scale;
+          ctx.globalAlpha = (this.theme.dark ? 0.4 : 0.75) * (1 - t);
+          ctx.drawImage(puff, c.x + Math.cos(a) * 0.25 * t * cam.scale - r, c.y - (0.2 + 1.1 * t) * cam.scale * (0.6 + 0.2 * (i % 2)) - r, 2 * r, 2 * r);
+        }
+      } else if (e.kind === 'ash') {
+        // the last embers and ash falling where a piece burnt away
+        for (let i = 0; i < 12; i++) {
+          const a = i * 2.39996 + e.seed, d = (0.1 + 0.3 * e.size * (i % 4) / 4) * cam.scale;
+          ctx.globalAlpha = 1 - t;
+          ctx.fillStyle = i % 3 === 0 ? '#ff8a3d' : this.theme.dark ? '#6b6560' : '#3a332e';
+          ctx.fillRect(c.x + Math.cos(a) * d * (0.5 + t), c.y - Math.sin(a) * d * 0.4 + 90 * t * t, 3, 3);
+        }
+      } else if (e.kind === 'pop') {
+        ctx.globalAlpha = 1 - t;
+        ctx.strokeStyle = e.color || '#f7c948';
+        ctx.lineWidth = 3 * (1 - t) + 1;
+        for (let i = 0; i < 8; i++) {
+          const a = i * TAU / 8, r0 = (0.3 + 0.5 * t) * e.size * cam.scale, r1 = r0 + 8;
+          ctx.beginPath();
+          ctx.moveTo(c.x + Math.cos(a) * r0, c.y + Math.sin(a) * r0);
+          ctx.lineTo(c.x + Math.cos(a) * r1, c.y + Math.sin(a) * r1);
+          ctx.stroke();
+        }
       } else if (e.kind === 'win') {
         for (let i = 0; i < 24; i++) {
           const a = i / 24 * TAU, d = 20 + 160 * t;
@@ -535,8 +867,85 @@ export class Renderer {
     }
   }
 
+  // Flames: every burning body keeps spawning little flames from inside it that rise, flicker and fade into
+  // smoke; added together they make the fire. Also a warm glow around it.
+  updateFire(world, now) {
+    const dt = Math.min(0.05, Math.max(0, (now - (this.fireT || now)) / 1000));
+    this.fireT = now;
+    const list = this.flames;
+    for (const b of world.bodies) {
+      if (!b.burning || !b.fixtures.length) continue;
+      const bb = b.bounds();
+      const size = Math.min(3, Math.max(0.25, Math.sqrt((bb.maxX - bb.minX) * (bb.maxY - bb.minY))));
+      // a fire that water is beating down burns lower
+      const rate = 70 * size * dt * Math.min(1, Math.max(0.25, b.heat / 3));
+      for (let k = rate + Math.random(); k >= 1; k--) {
+        // a random point inside the body, biased to its upper part
+        let x = 0, y = 0, ok = false;
+        for (let tries = 0; tries < 6 && !ok; tries++) {
+          x = bb.minX + Math.random() * (bb.maxX - bb.minX);
+          y = bb.maxY - Math.random() * Math.random() * (bb.maxY - bb.minY);
+          ok = b.contains(x, y) || b.tag === 'link';
+        }
+        if (!ok) continue;
+        list.push({ x, y, vx: (Math.random() - 0.5) * 0.5 + b.vx * 0.6, vy: 0.9 + Math.random() * 0.9 + b.vy * 0.6, age: 0, life: 0.35 + Math.random() * 0.45, r: (0.1 + Math.random() * 0.14) * Math.sqrt(size), seed: Math.random() * 6 });
+      }
+      if (Math.random() < 9 * size * dt) list.push({ x: (bb.minX + bb.maxX) / 2 + (Math.random() - 0.5) * (bb.maxX - bb.minX), y: bb.maxY + 0.3, vx: (Math.random() - 0.5) * 0.3, vy: 0.7, age: 0, life: 1.6 + Math.random(), r: 0.2 * Math.sqrt(size), smoke: true, seed: 0 });
+    }
+    for (const p of list) {
+      p.age += dt;
+      p.x += (p.vx + 0.35 * Math.sin(p.seed + p.age * 9)) * dt;
+      p.y += p.vy * dt;
+      if (p.smoke) p.r += 0.35 * dt;
+    }
+    this.flames = list.filter(p => p.age < p.life);
+    if (this.flames.length > 2500) this.flames.splice(0, this.flames.length - 2500);
+  }
+
+  // A flame at a point (the fire tool).
+  torch(x, y) {
+    for (let i = 0; i < 3; i++) this.flames.push({ x: x + (Math.random() - 0.5) * 0.15, y, vx: (Math.random() - 0.5) * 0.4, vy: 1 + Math.random(), age: 0, life: 0.3 + Math.random() * 0.25, r: 0.08 + Math.random() * 0.08, seed: Math.random() * 6 });
+  }
+
+  drawFire(world) {
+    const ctx = this.ctx, cam = this.camera, s = cam.scale, dark = this.theme.dark;
+    // glow
+    ctx.globalCompositeOperation = dark ? 'lighter' : 'source-over';
+    for (const b of world.bodies) {
+      if (!b.burning || !b.fixtures.length) continue;
+      const bb = b.bounds();
+      const c = cam.toScreen((bb.minX + bb.maxX) / 2, (bb.minY + bb.maxY) / 2 + 0.2);
+      const R = (Math.max(bb.maxX - bb.minX, bb.maxY - bb.minY) * 0.9 + 0.8) * s;
+      const g = ctx.createRadialGradient(c.x, c.y, 0, c.x, c.y, R);
+      g.addColorStop(0, dark ? 'rgba(255,140,50,0.35)' : 'rgba(255,150,60,0.22)');
+      g.addColorStop(1, 'rgba(255,120,40,0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(c.x - R, c.y - R, 2 * R, 2 * R);
+    }
+    ctx.globalCompositeOperation = 'source-over';
+    const smoke = blob(dark ? '#8a8f99' : '#6b6661');
+    for (const p of this.flames) {
+      if (!p.smoke) continue;
+      const t = p.age / p.life, c = cam.toScreen(p.x, p.y), r = 1.6 * p.r * s;
+      ctx.globalAlpha = (dark ? 0.2 : 0.22) * (1 - t) * Math.min(1, t * 4);
+      ctx.drawImage(smoke, c.x - r, c.y - r, 2 * r, 2 * r);
+    }
+    // flames: soft blobs stretched upwards; on a dark background they add up to white-hot where they overlap
+    ctx.globalCompositeOperation = dark ? 'lighter' : 'source-over';
+    const colours = dark ? FLAME_DARK : FLAME_LIGHT;
+    for (const p of this.flames) {
+      if (p.smoke) continue;
+      const t = p.age / p.life, c = cam.toScreen(p.x, p.y);
+      const r = Math.max(1.5, 1.7 * p.r * (1 - 0.55 * t) * s);
+      ctx.globalAlpha = (dark ? 0.6 : 0.7) * (1 - t * t);
+      ctx.drawImage(blob(colours[Math.min(colours.length - 1, Math.floor(t * colours.length))]), c.x - r, c.y - 1.4 * r, 2 * r, 2.6 * r);
+    }
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+  }
+
   render(state) {
-    const { world, alpha = 1, selection, preview, level, time = 0 } = state;
+    const { world, alpha = 1, selection, preview, level, time = 0, beams = null } = state;
     if (!this.theme) this.theme = readTheme();
     const ctx = this.ctx, th = this.theme;
     this.screenTransform();
@@ -545,8 +954,11 @@ export class Renderer {
     this.drawGrid();
     if (level) this.drawLevel(level, time);
     const view = this.camera.bounds();
+    if (world.magnetism && this.showField !== false) this.drawField(world, view);
     const pad = 2;
+    for (const sb of world.softBodies) this.drawSoft(sb, alpha, selection && selection.body && selection.body.soft === sb);
     for (const b of world.bodies) {
+      if (b.tag === 'jelly' && b.soft) continue; // drawn with its soft body
       if (b.fixtures.length) {
         const bb = b.bounds();
         if (bb.maxX < view.minX - pad || bb.minX > view.maxX + pad || bb.maxY < view.minY - pad || bb.minY > view.maxY + pad) continue;
@@ -554,7 +966,11 @@ export class Renderer {
       this.drawBody(b, b.awake ? alpha : 1, selection && selection.body === b);
     }
     this.screenTransform();
+    if (world.magnetism) this.drawPoleLetters(world, alpha);
     this.drawWater(world.fluid, view);
+    if (beams) this.drawBeams(beams);
+    this.updateFire(world, performance.now());
+    if (this.flames.length) this.drawFire(world);
     for (const j of world.joints) this.drawJoint(j, alpha, selection && selection.joint === j, time);
     if (this.debug) this.drawDebug(world);
     this.drawPreview(preview);

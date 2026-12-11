@@ -98,6 +98,9 @@ export class Body {
     this.sleepTime = 0;
     this.noSleep = 0;
     this.userData = def.userData ?? null;
+    // heat (see heat.js): level, on fire, seconds of burning left (null: not lit yet), ice melted so far
+    this.heat = 0; this.burning = false; this.fuel = null; this.melt = 0;
+    this.gain = 0; this.hot = false; this.heatStamp = 0;
     // previous transform, for drawing between steps
     this.px = this.x; this.py = this.y; this.pa = this.angle;
     // solver state
@@ -170,6 +173,7 @@ export class Body {
       f.sync();
       this.world.moveProxy(f, 0, 0);
     }
+    if (this.world.magnetism) this.world.magnetism.dirty = true;
     this.world.wake(this);
     this.world.wakeNeighbours(this);
   }
@@ -185,6 +189,7 @@ export class Body {
     for (const f of this.fixtures) this.world.moveProxy(f, 0, 0, true);
     this.awake = t === DYNAMIC;
     this.sleepTime = 0;
+    if (this.world.magnetism) this.world.magnetism.dirty = true;
   }
 
   applyImpulse(ix, iy, px = this.cx, py = this.cy) {
@@ -267,6 +272,12 @@ export class World {
     this.time = 0;
     this.stepCount = 0;
     this.impacts = [];
+    this.shatters = []; // glass broken in the last step (filled by the fracture hook)
+    this.fracture = null; // set by scene.js when the world holds breakable bodies
+    this.softBodies = []; // jelly (see soft.js)
+    this.softSeq = 0;
+    this.heat = null; // fire, melting ice (heat.js), created by scene.js when something can burn or melt
+    this.magnetism = null; // magnets (magnet.js), created by scene.js when there is a magnet
     this.ground = new Body(this, { type: 'static' });
     this.ground.id = 0;
     this.stats = { contacts: 0, awake: 0, ms: 0 };
@@ -290,6 +301,8 @@ export class World {
     for (const c of b.contacts.slice()) this.destroyContact(c);
     for (const f of b.fixtures) this.removeProxy(f);
     this.bodies.splice(i, 1);
+    if (b.soft) b.soft.remove(b);
+    if (this.magnetism) this.magnetism.dirty = true;
     b.world = null;
   }
 
@@ -395,6 +408,7 @@ export class World {
       x.sleepTime = 0;
       for (const c of x.contacts) if (c.touching) stack.push(c.bA === x ? c.bB : c.bA);
       for (const j of x.joints) stack.push(j.bodyA === x ? j.bodyB : j.bodyA);
+      if (x.soft) for (const p of x.soft.particles) stack.push(p);
     }
   }
 
@@ -525,8 +539,12 @@ export class World {
     this.impacts.length = 0;
     if (this.moveBuffer.length) this.updatePairs();
     this.updateContacts(dt);
+    for (const sb of this.softBodies) sb.apply(dt);
+    if (this.magnetism) this.magnetism.apply();
     this.solve(dt);
+    if (this.fracture) this.fracture(this);
     this.fluid.step(dt);
+    if (this.heat) this.heat.step(dt);
     this.updatePairs();
     this.time += dt;
     this.stepCount++;
@@ -619,7 +637,7 @@ export class World {
       const nx = m.nx, ny = m.ny, tx = ny, ty = -nx;
       c.soft = mA === 0 || mB === 0 ? ctx.staticSoft : ctx.contactSoft;
       if (c.rolling > 0) c.rollMass = iA + iB > 0 ? 1 / (iA + iB) : 0;
-      let impact = 0, ix = 0, iy = 0;
+      let impact = 0, ix = 0, iy = 0, inm = 0;
       for (let i = 0; i < m.count; i++) {
         const p = m.p[i];
         const rax = p.x - A.cx, ray = p.y - A.cy, rbx = p.x - B.cx, rby = p.y - B.cy;
@@ -635,9 +653,14 @@ export class World {
         const dvy = B.vy + B.w * rbx - A.vy - A.w * rax;
         p.relVel = dvx * nx + dvy * ny;
         p.maxNi = 0;
-        if (-p.relVel > impact) { impact = -p.relVel; ix = p.x; iy = p.y; }
+        if (-p.relVel > impact) { impact = -p.relVel; ix = p.x; iy = p.y; inm = p.nm; }
       }
-      if (impact > IMPACT_SPEED) this.impacts.push({ x: ix, y: iy, speed: impact, a: c.fA, b: c.fB });
+      if (impact > IMPACT_SPEED) {
+        this.impacts.push({
+          x: ix, y: iy, speed: impact, nm: inm, a: c.fA, b: c.fB,
+          preA: { vx: A.vx, vy: A.vy, w: A.w }, preB: { vx: B.vx, vy: B.vy, w: B.w }
+        });
+      }
     }
   }
 
@@ -769,6 +792,8 @@ export class World {
     };
     for (const c of contacts) link(c.bA, c.bB);
     for (const j of joints) link(j.bodyA, j.bodyB);
+    // a soft body's particles sleep and wake together
+    for (const sb of this.softBodies) for (let i = 1; i < sb.particles.length; i++) link(sb.particles[0], sb.particles[i]);
     const minSleep = new Float64Array(n).fill(Infinity);
     for (let i = 0; i < n; i++) {
       const r = find(i);
@@ -829,6 +854,10 @@ export class World {
     for (const b of this.bodies) {
       buf[0] = b.x; buf[1] = b.y; buf[2] = b.angle; buf[3] = b.vx; buf[4] = b.vy; buf[5] = b.w;
       mix();
+      if (b.heat || b.burning || b.melt || b.fuel !== null) {
+        buf[0] = b.heat; buf[1] = b.burning ? 1 : 0; buf[2] = b.fuel ?? -1; buf[3] = b.melt; buf[4] = buf[5] = 0;
+        mix();
+      }
     }
     const f = this.fluid;
     for (let i = 0; i < f.n; i++) {

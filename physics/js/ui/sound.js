@@ -6,7 +6,8 @@ const VOICES = {
   metal: { freq: 1250, q: 18, decay: 0.32, tone: 0.55, noise: 0.25, type: 'sine', partial: 2.76 },
   rubber: { freq: 150, q: 3, decay: 0.09, tone: 0.8, noise: 0.15, type: 'sine' },
   ice: { freq: 2100, q: 10, decay: 0.12, tone: 0.35, noise: 0.5, type: 'sine', partial: 1.5 },
-  stone: { freq: 220, q: 2, decay: 0.06, tone: 0.25, noise: 0.9, type: 'triangle' }
+  stone: { freq: 220, q: 2, decay: 0.06, tone: 0.25, noise: 0.9, type: 'triangle' },
+  glass: { freq: 2600, q: 16, decay: 0.12, tone: 0.4, noise: 0.45, type: 'sine', partial: 2.3 }
 };
 
 export class Sound {
@@ -88,6 +89,69 @@ export class Sound {
       o2.start(now);
       o2.stop(now + v.decay * 2);
     }
+  }
+
+  // Breaking glass: a bright noise burst and a scatter of tinkles.
+  shatter(size = 1) {
+    if (!this.enabled || !this.ctx || this.ctx.state !== 'running') return;
+    const ctx = this.ctx, now = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noise;
+    const hp = ctx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.value = 2500;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(Math.min(0.8, 0.4 + 0.2 * size), now);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.35);
+    src.connect(hp).connect(g).connect(this.master);
+    src.start(now, Math.random() * 0.1, 0.4);
+    for (let i = 0; i < 7; i++) {
+      const t = now + 0.02 + Math.random() * 0.3;
+      const o = ctx.createOscillator();
+      o.type = 'sine';
+      o.frequency.value = 2200 + Math.random() * 3800;
+      const og = ctx.createGain();
+      og.gain.setValueAtTime(0.0001, now);
+      og.gain.setValueAtTime(0.12, t);
+      og.gain.exponentialRampToValueAtTime(0.0001, t + 0.12);
+      o.connect(og).connect(this.master);
+      o.start(t);
+      o.stop(t + 0.15);
+    }
+  }
+
+  // A short filtered noise burst (the building block of fire sounds).
+  burst(type, freq, q, gain, len) {
+    if (!this.enabled || !this.ctx || this.ctx.state !== 'running') return;
+    const ctx = this.ctx, now = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noise;
+    const f = ctx.createBiquadFilter();
+    f.type = type;
+    f.frequency.value = freq;
+    f.Q.value = q;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(gain, now);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + len);
+    src.connect(f).connect(g).connect(this.master);
+    src.start(now, Math.random() * 0.3, len + 0.05);
+  }
+
+  // Fire: random crackles, more of them for a bigger fire (call every frame with the number of burning bodies).
+  crackle(n, dt) {
+    if (n <= 0 || Math.random() > Math.min(0.9, (3 + 2 * Math.sqrt(n)) * dt)) return;
+    this.burst('bandpass', 1800 + Math.random() * 2600, 4, 0.08 + Math.random() * 0.14, 0.02 + Math.random() * 0.05);
+  }
+
+  hiss() {
+    const now = this.ctx?.currentTime ?? 0;
+    if (now - (this.lastHiss || 0) < 0.15) return;
+    this.lastHiss = now;
+    this.burst('highpass', 3500, 0.7, 0.18, 0.35);
+  }
+
+  pop() {
+    this.burst('lowpass', 900, 1, 0.7, 0.12);
   }
 
   boom() {
