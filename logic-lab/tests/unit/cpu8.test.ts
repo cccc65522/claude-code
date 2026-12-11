@@ -43,6 +43,8 @@ test('assembler: errors name the line and the problem', () => {
 
 test('reference model runs the sample programs', () => {
   const expect: Record<string, number[]> = {
+    fibtext: [],
+    hello: [],
     fib: [0, 1, 1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233],
     countdown: [10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0],
     multiply: [42],
@@ -57,7 +59,7 @@ test('reference model runs the sample programs', () => {
 });
 
 /** Run the gate-level CPU until it halts, recording the output register after every OUT. */
-function runCircuit(program: Program, maxCycles = 600) {
+function runCircuit(program: Program, maxCycles = 2000) {
   const project = cpu8Project(program);
   const nl = compile(project);
   assert.deepEqual(nl.errors, []);
@@ -74,7 +76,7 @@ function runCircuit(program: Program, maxCycles = 600) {
     if (program.op[pc] === OPS.OUT.code) outputs.push(bus('showOut', 8));
     cycles++;
   }
-  return { outputs, cycles, halted: sim.pinValue('halted', 'i') === 1, a: bus('showA', 8), sim, nl };
+  return { outputs, cycles, halted: sim.pinValue('halted', 'i') === 1, a: bus('showA', 8), text: sim.terminalText('tty'), sim, nl };
 }
 
 test('gate-level CPU runs every sample program exactly like the reference model', () => {
@@ -86,6 +88,7 @@ test('gate-level CPU runs every sample program exactly like the reference model'
     assert.deepEqual(got.outputs, want.outputs, s.id);
     assert.equal(got.cycles, want.steps, `${s.id}: one instruction per clock cycle`);
     assert.equal(got.a, want.a, `${s.id}: final accumulator`);
+    assert.equal(got.text, want.text, `${s.id}: terminal`);
   }
 });
 
@@ -120,23 +123,78 @@ test('the CPU is really made of gates, and the control unit decodes every opcode
   const ctrl = controlChip();
   const ctl = new Simulator(compile({ ...project, chips: [ctrl] }, ctrl.id));
   const out = (label: string) => ctl.pinValue(ctrl.parts.find((x) => x.kind === 'out' && x.label === label)!.id, 'i');
-  const want = (op: number, zero: boolean) => ({
+  const want = (op: number, zero: boolean, carry: boolean) => ({
     imm: op >= 1 && op <= 3,
     useSum: [2, 3, 5, 6].includes(op),
     sub: op === 3 || op === 6,
     aLoad: op >= 1 && op <= 6,
     ramWE: op === 7,
     outLoad: op === 8,
-    jump: op === 9 || (op === 10 && zero) || (op === 11 && !zero),
+    putChar: op === 14,
+    jump: op === 9 || (op === 10 && zero) || (op === 11 && !zero) || (op === 12 && carry) || (op === 13 && !carry),
     run: op !== 15,
     halt: op === 15
   });
+  const carryIn = ctrl.parts.find((x) => x.kind === 'in' && x.label === 'C')!.id;
   for (let op = 0; op < 16; op++) {
     for (const a of [0, 1, 128, 255]) {
-      ctl.setInput('op', op);
-      ctl.setInput('A', a);
-      ctl.settle();
-      for (const [sig, v] of Object.entries(want(op, a === 0))) assert.equal(out(sig), v ? 1 : 0, `op ${op} A ${a} ${sig}`);
+      for (const c of [0, 1] as const) {
+        ctl.setInput('op', op);
+        ctl.setInput('A', a);
+        ctl.setInput(carryIn, c);
+        ctl.settle();
+        for (const [sig, v] of Object.entries(want(op, a === 0, c === 1))) assert.equal(out(sig), v ? 1 : 0, `op ${op} A ${a} C ${c} ${sig}`);
+      }
     }
   }
+});
+
+test('assembler: character literals, PRINT strings, comments after strings', () => {
+  const p = assemble(`LDI 'A'   ; letter
+        LDI ' '
+        LDI '\\n'
+        PRINT "HI; #1"   ; the ; and # inside the string stay`);
+  assert.deepEqual(p.arg.slice(0, 3), [65, 32, 10]);
+  assert.equal(p.op.length, 3 + 2 * 6);
+  assert.deepEqual(p.arg.filter((_, i) => i >= 3 && i % 2 === 1), [...'HI; #1'].map((c) => c.charCodeAt(0)));
+  assert.ok(p.lines.slice(3).every((l) => l === 4), 'all expanded instructions point at the PRINT line');
+  assert.throws(() => assemble('PRINT "你好"'), /英文字符/);
+  assert.throws(() => assemble('PRINT hello'), /双引号/);
+});
+
+test('carry flag: set by add/subtract only; JC/JNC compare numbers', () => {
+  const program = assemble(`
+        LDI 200
+        ADDI 100      ; 300 overflows: carry = 1
+        JC over
+        HLT
+over:   OUT           ; 44
+        LDI 5
+        SUBI 7        ; 5 < 7: borrow, carry = 0
+        LDI 9         ; loads don't change the flag
+        JNC less
+        HLT
+less:   OUT           ; 9
+        SUBI 9        ; 9 ≥ 9: carry = 1
+        JC ge
+        HLT
+ge:     PRINT "OK"
+        HLT`);
+  const want = emulate(program.op, program.arg);
+  assert.deepEqual(want.outputs, [44, 9]);
+  assert.equal(want.text, 'OK');
+  const got = runCircuit(program);
+  assert.deepEqual(got.outputs, want.outputs);
+  assert.equal(got.text, 'OK');
+});
+
+test('the gate-level CPU prints the Fibonacci numbers in decimal on its terminal', () => {
+  const program = assemble(SAMPLE_PROGRAMS.find((s) => s.id === 'fibtext')!.src);
+  assert.ok(program.op.length <= 64, `${program.op.length} instructions`);
+  const want = emulate(program.op, program.arg, 5000);
+  assert.equal(want.text, '0 1 1 2 3 5 8 13 21 34 55 89 144 233 ');
+  const got = runCircuit(program, 5000);
+  assert.ok(got.halted);
+  assert.equal(got.text, want.text);
+  assert.equal(got.cycles, want.steps);
 });

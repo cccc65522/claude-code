@@ -680,3 +680,37 @@ test('bus tunnels connect bit by bit; mismatched widths are reported', () => {
   assert.equal(sim.busValue('show', 'i', 3).reduce<number>((s, v, i) => s + (v << i), 0), 5);
   assert.equal(sim.pinValue('l', 'i'), VZ);
 });
+
+test('terminal: appends characters on enabled clock edges; backspace, clear, form feed', () => {
+  const p = projectWith((b) => {
+    b.add('bin', 0, 0, { id: 'ch', dbits: 8 });
+    b.add('in', 0, 6, { id: 'we' });
+    b.add('in', 0, 10, { id: 'clk' });
+    b.add('in', 0, 14, { id: 'clr' });
+    b.add('term', 8, 0, { id: 'tty' });
+    b.wire('ch.o', 'tty.d').wire('we', 'tty.we').wire('clk', 'tty.c').wire('clr', 'tty.clr');
+  });
+  const sim = run(p);
+  const put = (code: number, we: 0 | 1 = 1) => {
+    sim.setInput('ch', code);
+    sim.setInput('we', we);
+    sim.settle();
+    sim.setInput('clk', 1);
+    sim.settle();
+    sim.setInput('clk', 0);
+    sim.settle();
+  };
+  for (const c of 'HI!') put(c.charCodeAt(0));
+  put('X'.charCodeAt(0), 0); // WE = 0: ignored
+  assert.equal(sim.terminalText('tty'), 'HI!');
+  put(8); // backspace
+  put(10);
+  put('Z'.charCodeAt(0));
+  assert.equal(sim.terminalText('tty'), 'HI\nZ');
+  put(12); // form feed clears
+  assert.equal(sim.terminalText('tty'), '');
+  put(65);
+  sim.setInput('clr', 1);
+  sim.settle();
+  assert.equal(sim.terminalText('tty'), '');
+});

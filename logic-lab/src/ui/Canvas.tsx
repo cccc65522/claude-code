@@ -476,6 +476,7 @@ export function Canvas() {
       return bits.length > 1 ? busSummary(bits) : bits[0];
     });
     let word: string | undefined;
+    if (part.kind === 'term') word = sim.sim.terminalText(prefix + part.id) ?? '';
     if (part.kind === 'bin') {
       // A number input is a source at the top level; inside a chip instance it is the chip's
       // bus input, so show what arrives on it.

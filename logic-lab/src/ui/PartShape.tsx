@@ -1,7 +1,7 @@
 // SVG drawing of every kind of part, in grid units. The body is drawn in the part's
 // local (unrotated) frame and rotated; labels and readouts are drawn upright on top.
 import { memo, type ReactNode } from 'react';
-import { KIND_NAME, memBits, pinWidth, type PartSpec } from '../engine/parts.ts';
+import { KIND_NAME, memBits, pinWidth, TERM_COLS, TERM_ROWS, type PartSpec } from '../engine/parts.ts';
 import type { Part } from '../engine/types.ts';
 import { VAL_NAME, type Val } from '../engine/values.ts';
 
@@ -317,6 +317,37 @@ function PartViewImpl({ part, spec, selected, vals, pressed, chipName, missing, 
         <text className="num-hex unknown" x={W / 2} y={H / 2 + 0.4}>
           ?
         </text>
+      );
+      break;
+    }
+    case 'term': {
+      // Wrap at the screen width and keep the last few lines, with a cursor at the end.
+      const lines: string[] = [''];
+      for (const ch of word ?? '') {
+        if (ch === '\n' || lines[lines.length - 1].length >= TERM_COLS) lines.push('');
+        if (ch !== '\n') lines[lines.length - 1] += ch;
+      }
+      const shown = lines.slice(-TERM_ROWS);
+      body = (
+        <>
+          <line className="stub bus-stub" x1={0} y1={1} x2={0.5} y2={1} />
+          {spec.pins.slice(1).map((p) => (
+            <g key={p.name}>
+              <line className="stub" x1={p.x} y1={h - 0.6} x2={p.x} y2={h} />
+              <text className="pin-label" x={p.x} y={h - 0.75} textAnchor="middle">
+                {p.name === 'c' ? 'CLK' : p.label}
+              </text>
+            </g>
+          ))}
+          <rect className="body term-case" x={0.5} y={0.2} width={w - 1} height={h - 0.8} rx={0.3} />
+          <rect className="term-screen" x={0.9} y={0.5} width={w - 1.8} height={TERM_ROWS + 0.4} rx={0.15} />
+          {shown.map((line, i) => (
+            <text key={i} className="term-text" x={1.15} y={1.35 + i}>
+              {line}
+              {i === shown.length - 1 && <tspan className="term-cursor">▌</tspan>}
+            </text>
+          ))}
+        </>
       );
       break;
     }

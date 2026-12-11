@@ -28,6 +28,7 @@ export type PartKind =
   | 'bin' // multi-bit number input (drives a bus)
   | 'num' // multi-bit number display (reads a bus)
   | 'split' // splitter: one bus pin ↔ one pin per bit
+  | 'term' // text terminal: appends the character on its data bus at each enabled clock edge
   | 'chip' // instance of a user-defined circuit
   | 'text'; // annotation
 

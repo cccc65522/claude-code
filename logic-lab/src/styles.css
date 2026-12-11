@@ -1804,3 +1804,36 @@ pre.code.preview {
     min-height: 200px;
   }
 }
+
+/* terminal */
+.body.term-case {
+  fill: var(--panel-2);
+}
+.term-screen {
+  fill: #0b1410;
+  stroke: #1f3b2c;
+  stroke-width: 0.08;
+}
+.term-text {
+  font: 0.78px ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  fill: #4ade80;
+  white-space: pre;
+  pointer-events: none;
+}
+.term-cursor {
+  animation: blink 1s steps(1) infinite;
+}
+@keyframes blink {
+  50% {
+    opacity: 0;
+  }
+}
+pre.asm-term {
+  background: #0b1410;
+  color: #4ade80;
+  font: 13px ui-monospace, Menlo, monospace;
+  border-radius: 8px;
+  padding: 8px 10px;
+  margin: 4px 0;
+  white-space: pre-wrap;
+}

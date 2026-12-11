@@ -32,6 +32,9 @@ export const OPS: Record<string, OpInfo> = {
   JMP: { code: 9, operand: 'addr', desc: '跳到 t' },
   JZ: { code: 10, operand: 'addr', desc: 'A = 0 时跳到 t' },
   JNZ: { code: 11, operand: 'addr', desc: 'A ≠ 0 时跳到 t' },
+  JC: { code: 12, operand: 'addr', desc: '有进位时跳到 t（减法后表示“够减”，即 A ≥ k）' },
+  JNC: { code: 13, operand: 'addr', desc: '没有进位时跳到 t（减法后表示 A < k）' },
+  PUT: { code: 14, operand: 'none', desc: '把 A 当作字符写到终端' },
   HLT: { code: 15, operand: 'none', desc: '停机' }
 };
 
@@ -65,6 +68,8 @@ export function assemble(src: string): Program {
   const consts: Record<string, number> = {};
   const pending: { line: number; mnemonic: string; operand: string | null }[] = [];
   const parseNumber = (t: string): number | null => {
+    const ch = t.match(/^'(\\n|\\\\|\\'|[\x20-\x7e])'$/);
+    if (ch) return ch[1] === '\\n' ? 10 : ch[1].length === 2 ? ch[1].charCodeAt(1) : ch[1].charCodeAt(0);
     if (/^-?\d+$/.test(t)) return parseInt(t, 10);
     if (/^0x[0-9a-f]+$/i.test(t)) return parseInt(t, 16);
     if (/^0b[01]+$/i.test(t)) return parseInt(t.slice(2), 2);
@@ -72,7 +77,8 @@ export function assemble(src: string): Program {
   };
   lines.forEach((raw, i) => {
     const line = i + 1;
-    let text = raw.replace(/[;#].*$/, '').trim();
+    // Strip a comment, but not a ';' or '#' inside a quoted string or character.
+    let text = raw.replace(/("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')|[;#].*$/g, (_m, quoted) => quoted ?? '').trim();
     if (!text) return;
     const constant = text.match(/^([A-Za-z_一-鿿][\w一-鿿]*)\s*=\s*(\S+)$/);
     if (constant) {
@@ -88,9 +94,23 @@ export function assemble(src: string): Program {
       text = text.slice(label[0].length).trim();
       if (!text) return;
     }
-    const parts = text.split(/[\s,]+/);
-    if (parts.length > 2) throw new AsmError('一行只能写一条指令', line);
-    pending.push({ line, mnemonic: parts[0].toUpperCase(), operand: parts[1] ?? null });
+    // PRINT "text" expands to LDI c / PUT for every character.
+    const print = text.match(/^PRINT\s+"((?:[^"\\]|\\.)*)"$/i);
+    if (print) {
+      const chars = print[1].replace(/\\(.)/g, (_, c: string) => (c === 'n' ? '\n' : c));
+      for (const c of chars) {
+        const code = c.charCodeAt(0);
+        if (code !== 10 && (code < 32 || code > 126)) throw new AsmError(`终端只能显示英文字符，不能打印“${c}”`, line);
+        pending.push({ line, mnemonic: 'LDI', operand: String(code) });
+        pending.push({ line, mnemonic: 'PUT', operand: null });
+      }
+      return;
+    }
+    if (/^PRINT\b/i.test(text)) throw new AsmError('PRINT 后面要跟一个用双引号括起来的字符串', line);
+    const parts = text.match(/^(\S+)(?:\s+(.+?))?$/)!;
+    const operand = parts[2]?.trim() ?? null;
+    if (operand !== null && /\s/.test(operand) && !/^'.'$/.test(operand)) throw new AsmError('一行只能写一条指令', line);
+    pending.push({ line, mnemonic: parts[1].toUpperCase(), operand });
   });
   if (pending.length > PROGRAM_SIZE) throw new AsmError(`程序有 ${pending.length} 条指令，最多 ${PROGRAM_SIZE} 条`, pending[PROGRAM_SIZE].line);
   const op: number[] = [];
@@ -126,6 +146,8 @@ export function disassemble(op: number, arg: number): string {
 
 export interface RunResult {
   outputs: number[];
+  /** What was printed on the terminal. */
+  text: string;
   halted: boolean;
   steps: number;
   a: number;
@@ -137,33 +159,127 @@ export interface RunResult {
 export function emulate(op: readonly number[], arg: readonly number[], maxSteps = 2000): RunResult {
   let pc = 0;
   let a = 0;
+  let carry = 0;
   const ram = new Array(RAM_SIZE).fill(0);
   const outputs: number[] = [];
+  let text = '';
   let steps = 0;
+  // Addition and subtraction set the carry flag; subtraction is A + ~B + 1, so carry = "no borrow" = A ≥ B.
+  const add = (b: number) => {
+    const s = a + b;
+    carry = s > 0xff ? 1 : 0;
+    a = s & 0xff;
+  };
+  const sub = (b: number) => {
+    carry = a >= b ? 1 : 0;
+    a = (a - b) & 0xff;
+  };
+  const done = (halted: boolean) => ({ outputs, text, halted, steps, a, pc, ram });
   for (; steps < maxSteps; steps++) {
     const o = op[pc] ?? 0;
     const k = arg[pc] ?? 0;
     let next = (pc + 1) % PROGRAM_SIZE;
     switch (o) {
       case 1: a = k; break;
-      case 2: a = (a + k) & 0xff; break;
-      case 3: a = (a - k) & 0xff; break;
+      case 2: add(k); break;
+      case 3: sub(k); break;
       case 4: a = ram[k & 15]; break;
-      case 5: a = (a + ram[k & 15]) & 0xff; break;
-      case 6: a = (a - ram[k & 15]) & 0xff; break;
+      case 5: add(ram[k & 15]); break;
+      case 6: sub(ram[k & 15]); break;
       case 7: ram[k & 15] = a; break;
       case 8: outputs.push(a); break;
       case 9: next = k & 63; break;
       case 10: if (a === 0) next = k & 63; break;
       case 11: if (a !== 0) next = k & 63; break;
-      case 15: return { outputs, halted: true, steps, a, pc, ram };
+      case 12: if (carry) next = k & 63; break;
+      case 13: if (!carry) next = k & 63; break;
+      case 14:
+        if (a === 12) text = '';
+        else if (a === 8) text = text.slice(0, -1);
+        else text += a === 10 || (a >= 32 && a < 127) ? String.fromCharCode(a) : '?';
+        break;
+      case 15: return done(true);
     }
     pc = next;
   }
-  return { outputs, halted: false, steps, a, pc, ram };
+  return done(false);
 }
 
 export const SAMPLE_PROGRAMS: { id: string; title: string; src: string }[] = [
+  {
+    id: 'fibtext',
+    title: '在终端上打印斐波那契数列',
+    src: `; 算出斐波那契数列，并把每个数转成十进制打印到终端上：
+; 0 1 1 2 3 5 8 13 21 34 55 89 144 233
+; 没有除法：用“够减就减”数出百位和十位，用进位标志判断够不够减。
+a = 0
+b = 1
+x = 2          ; 正在转换的数
+h = 3          ; 百位
+t = 4          ; 十位
+u = 5          ; 临时
+        LDI 0
+        ST a
+        LDI 1
+        ST b
+loop:   LD a
+        ST x
+        LDI 0
+        ST h
+hund:   LD x
+        SUBI 100
+        JNC tens0       ; 不够减：百位数完了
+        ST x
+        LD h
+        ADDI 1
+        ST h
+        JMP hund
+tens0:  LDI 0
+        ST t
+ten:    LD x
+        SUBI 10
+        JNC show        ; 不够减：十位数完了
+        ST x
+        LD t
+        ADDI 1
+        ST t
+        JMP ten
+show:   LD h
+        JZ skiph
+        ADDI '0'
+        PUT             ; 百位（不是 0 才打）
+skiph:  LD h
+        ADD t
+        JZ skipt
+        LD t
+        ADDI '0'
+        PUT             ; 十位（前面有数字才打）
+skipt:  LD x
+        ADDI '0'
+        PUT             ; 个位
+        LDI ' '
+        PUT
+        LD a
+        SUBI 233
+        JZ done
+        LD a
+        ADD b
+        ST u
+        LD b
+        ST a
+        LD u
+        ST b
+        JMP loop
+done:   HLT`
+  },
+  {
+    id: 'hello',
+    title: 'Hello, world',
+    src: `; PRINT 会展开成一串 LDI 字符 / PUT
+        PRINT "HELLO, WORLD!\\n"
+        PRINT "MENDAO-8 :)"
+        HLT`
+  },
   {
     id: 'fib',
     title: '斐波那契数列',
@@ -302,26 +418,27 @@ function busChip(
 
 /** Control unit: opcode and accumulator in, control signals out (from a truth table). */
 export function controlChip(): Circuit {
-  const names = ['op3', 'op2', 'op1', 'op0', 'Z'];
-  const signals: Record<string, (op: number, z: number) => boolean> = {
+  const names = ['op3', 'op2', 'op1', 'op0', 'Z', 'C'];
+  const signals: Record<string, (op: number, z: number, c: number) => boolean> = {
     imm: (o) => o >= 1 && o <= 3,
     useSum: (o) => [2, 3, 5, 6].includes(o),
     sub: (o) => o === 3 || o === 6,
     aLoad: (o) => o >= 1 && o <= 6,
     ramWE: (o) => o === 7,
     outLoad: (o) => o === 8,
-    jump: (o, z) => o === 9 || (o === 10 && z === 1) || (o === 11 && z === 0),
+    putChar: (o) => o === 14,
+    jump: (o, z, c) => o === 9 || (o === 10 && z === 1) || (o === 11 && z === 0) || (o === 12 && c === 1) || (o === 13 && c === 0),
     run: (o) => o !== 15,
     halt: (o) => o === 15
   };
   const outputs = Object.entries(signals).map(([name, f]) => ({
     name,
-    values: Array.from({ length: 32 }, (_, r): Cell => (f(r >> 1, r & 1) ? 1 : 0))
+    values: Array.from({ length: 64 }, (_, r): Cell => (f(r >> 2, (r >> 1) & 1, r & 1) ? 1 : 0))
   }));
   // Z (accumulator is zero) is computed inside the chip from the A bus.
   const zero = `(!(${bits('A', 8).join(' | ')}))`;
   const src = tableToEquations(names, outputs).replace(/\bZ\b/g, zero);
-  return busChip('cpu8_ctrl', '控制器', src, [{ name: 'op', width: 4 }, { name: 'A', width: 8 }], outputs.map((o) => ({ name: o.name, width: 1 })));
+  return busChip('cpu8_ctrl', '控制器', src, [{ name: 'op', width: 4 }, { name: 'A', width: 8 }, { name: 'C', width: 1 }], outputs.map((o) => ({ name: o.name, width: 1 })));
 }
 
 /** ALU: R = B, or A + B, or A − B (two's complement: A + ~B + 1). */
@@ -334,7 +451,8 @@ export function aluChip(): Circuit {
     lines.push(`R${i} = useSum & ${s} | !useSum & B${i}`);
     carry = `(A${i} & ${bx(i)} | (A${i} ^ ${bx(i)}) & ${carry})`;
   }
-  return busChip('cpu8_alu', 'ALU', lines.join('\n'), [{ name: 'useSum', width: 1 }, { name: 'sub', width: 1 }, { name: 'A', width: 8 }, { name: 'B', width: 8 }], [{ name: 'R', width: 8 }]);
+  lines.push(`co = ${carry}`);
+  return busChip('cpu8_alu', 'ALU', lines.join('\n'), [{ name: 'useSum', width: 1 }, { name: 'sub', width: 1 }, { name: 'A', width: 8 }, { name: 'B', width: 8 }], [{ name: 'R', width: 8 }, { name: 'co', width: 1 }]);
 }
 
 /** Operand selector: the immediate operand or the RAM word. */
@@ -416,7 +534,8 @@ export function cpu8Project(program: Program = assemble(SAMPLE_PROGRAMS[0].src))
   b.add('chip', 44, 0, { id: 'ctrl', chip: 'cpu8_ctrl' });
   net('ctrl', chipPin('cpu8_ctrl', 'op'), 'OP', 4);
   net('ctrl', chipPin('cpu8_ctrl', 'A'), 'A', 8);
-  const signalNet: Record<string, string> = { imm: 'IMM', useSum: 'SUM', sub: 'SUB', aLoad: 'ALOAD', ramWE: 'WE', outLoad: 'OUTLD', jump: 'JUMP', run: 'RUN', halt: 'HALT' };
+  net('ctrl', chipPin('cpu8_ctrl', 'C'), 'CF');
+  const signalNet: Record<string, string> = { imm: 'IMM', useSum: 'SUM', sub: 'SUB', aLoad: 'ALOAD', ramWE: 'WE', outLoad: 'OUTLD', putChar: 'PUT', jump: 'JUMP', run: 'RUN', halt: 'HALT' };
   for (const [sig, n] of Object.entries(signalNet)) net('ctrl', chipPin('cpu8_ctrl', sig), n);
 
   // Data memory: address is the low 4 bits of the operand.
@@ -444,6 +563,13 @@ export function cpu8Project(program: Program = assemble(SAMPLE_PROGRAMS[0].src))
   net('alu', chipPin('cpu8_alu', 'A'), 'A', 8);
   net('alu', chipPin('cpu8_alu', 'B'), 'B', 8);
   net('alu', chipPin('cpu8_alu', 'R'), 'R', 8);
+  net('alu', chipPin('cpu8_alu', 'co'), 'CO');
+  // Carry flag: loaded from the ALU's carry out whenever an add or subtract runs.
+  b.add('reg', 84, 58, { id: 'carry', label: '进位 C', dbits: 1 });
+  net('carry', 'd0', 'CO');
+  net('carry', 'c', 'CLK');
+  net('carry', 'en', 'SUM');
+  net('carry', 'q0', 'CF');
 
   // Accumulator and output register.
   b.add('reg', 84, 34, { id: 'acc', label: 'A', dbits: 8, bus: true });
@@ -466,6 +592,11 @@ export function cpu8Project(program: Program = assemble(SAMPLE_PROGRAMS[0].src))
   net('showOut', 'i', 'Y', 8);
   b.add('led', 118, 18, { id: 'halted', label: '停机', color: 'red' });
   net('halted', 'i', 'HALT');
+  // Text terminal: PUT writes A as a character.
+  b.add('term', 112, 26, { id: 'tty', label: '终端' });
+  net('tty', 'd', 'A', 8);
+  net('tty', 'we', 'PUT');
+  net('tty', 'c', 'CLK');
 
   p.main = b.build();
   return p;

@@ -67,12 +67,17 @@ export const KIND_NAME: Record<PartKind, string> = {
   bin: '数值输入',
   num: '数值显示',
   split: '分线器',
+  term: '终端',
   chip: '芯片',
   text: '文字'
 };
 
 /** Parts that hold state between ticks (their output depends on history). */
-export const STATEFUL_KINDS: ReadonlySet<PartKind> = new Set(['dff', 'jkff', 'tff', 'clock', 'button', 'ram', 'reg']);
+export const STATEFUL_KINDS: ReadonlySet<PartKind> = new Set(['dff', 'jkff', 'tff', 'clock', 'button', 'ram', 'reg', 'term']);
+
+/** Terminal screen size (characters). */
+export const TERM_COLS = 20;
+export const TERM_ROWS = 5;
 
 export const MEM_LIMITS = { abits: [1, 6], dbits: [1, 8] } as const;
 export function memBits(part: Part): { a: number; d: number } {
@@ -312,6 +317,17 @@ export function partSpec(part: Part, project?: Project): PartSpec {
       return { w: 4, h: 2, pins: [{ name: 'o', dir: 'out', x: 4, y: 1, side: 'E', width: memBits(part).d }] };
     case 'num':
       return { w: 6, h: 2, pins: [{ name: 'i', dir: 'in', x: 0, y: 1, side: 'W', width: memBits(part).d }] };
+    case 'term':
+      return {
+        w: 14,
+        h: 7,
+        pins: [
+          { name: 'd', dir: 'in', x: 0, y: 1, side: 'W', label: 'D', width: 8 },
+          { name: 'we', dir: 'in', x: 4, y: 7, side: 'S', label: 'WE' },
+          { name: 'c', dir: 'in', x: 7, y: 7, side: 'S', label: '>' },
+          { name: 'clr', dir: 'in', x: 10, y: 7, side: 'S', label: 'CLR' }
+        ]
+      };
     case 'split': {
       const { d } = memBits(part);
       return {

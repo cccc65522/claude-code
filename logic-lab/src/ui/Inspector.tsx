@@ -313,6 +313,11 @@ function PartProps({ part }: { part: Part }) {
           <Stepper value={part.dbits ?? 1} min={1} max={MEM_LIMITS.dbits[1]} label="位宽" onChange={(v) => updatePart(part.id, { dbits: v > 1 ? v : undefined })} />
         </label>
       )}
+      {k === 'term' && (
+        <p className="tip">
+          每个时钟上升沿，如果 WE = 1，就把 D 总线上的 8 位数当作字符写到屏幕上（ASCII：65 是 A，48 是 0，10 换行，8 退格，12 清屏）。CLR = 1 清屏，复位也会清屏。
+        </p>
+      )}
       {k === 'tri' && <p className="tip">EN=1 时输出等于输入；EN=0 时输出高阻（Z），不影响导线上的其他信号。</p>}
       {k === 'mux' && <p className="tip">S=0 选输入 0，S=1 选输入 1。</p>}
       {k === 'chip' && def && (

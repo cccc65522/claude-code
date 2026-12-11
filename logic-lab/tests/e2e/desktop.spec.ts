@@ -714,8 +714,8 @@ test('门道-8: write a program in assembly, load it into the ROMs, run it on th
   await clickPart(page, 'opRom');
   await page.getByTestId('open-asm').click();
   const src = page.getByTestId('asm-src');
-  await expect(src).toHaveValue(/斐波那契/); // the ROMs hold the Fibonacci sample
-  await expect(page.getByTestId('asm-expect')).toContainText('0、1、1、2、3、5、8、13、21、34、55、89、144、233');
+  await expect(src).toHaveValue(/斐波那契/); // the ROMs hold the Fibonacci-on-the-terminal sample
+  await expect(page.getByTestId('asm-term')).toContainText('0 1 1 2 3 5 8 13 21 34 55 89 144 233');
   // A typo is reported with its line.
   await src.fill('LDI 3\nFOO\nHLT');
   await expect(page.getByTestId('asm-error')).toContainText('第 2 行');
@@ -742,4 +742,25 @@ test('门道-8: write a program in assembly, load it into the ROMs, run it on th
   await page.locator('.speed').selectOption('64');
   await expect(halted).toHaveClass(/v1/, { timeout: 10000 });
   await expect(page.locator('.canvas [data-part="showOut"] .num-dec')).toHaveText('0');
+});
+
+test('门道-8 prints the Fibonacci numbers on its terminal, computed by the gates', async ({ page }) => {
+  await fresh(page);
+  await openExample(page, 'cpu8');
+  await page.locator('.speed').selectOption('2048');
+  await page.getByTestId('run').click();
+  await expect(page.locator('.canvas [data-part="halted"] circle.led')).toHaveClass(/v1/, { timeout: 20000 });
+  const screen = await page.locator('.canvas [data-part="tty"] .term-text').allTextContents();
+  expect(screen.join('').replace('▌', '')).toBe('0 1 1 2 3 5 8 13 21 34 55 89 144 233 ');
+  // Load "Hello, world" through the assembler and run it too.
+  await clickPart(page, 'argRom');
+  await page.getByTestId('open-asm').click();
+  await page.locator('[data-sample="hello"]').click();
+  await expect(page.getByTestId('asm-term')).toContainText('HELLO, WORLD!');
+  await page.getByTestId('asm-load').click();
+  await expect(page.locator('.canvas [data-part="tty"] .term-text')).toHaveCount(1); // cleared by the reset
+  await page.getByTestId('run').click();
+  await expect(page.locator('.canvas [data-part="halted"] circle.led')).toHaveClass(/v1/, { timeout: 20000 });
+  const hello = await page.locator('.canvas [data-part="tty"] .term-text').allTextContents();
+  expect(hello.map((l) => l.replace('▌', ''))).toEqual(['HELLO, WORLD!', 'MENDAO-8 :)']);
 });

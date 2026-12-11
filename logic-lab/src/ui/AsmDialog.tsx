@@ -108,9 +108,14 @@ export function AsmDialog() {
       {result.ok && (
         <p className="tip" data-testid="asm-expect">
           {result.program.op.length} 条指令。软件模拟：
-          {result.run.outputs.length ? `依次输出 ${result.run.outputs.join('、')}` : '没有输出'}
-          {result.run.halted ? `，第 ${result.run.steps + 1} 条指令停机。` : `，${result.run.steps} 条指令后还没停机。`}
+          {result.run.outputs.length ? `依次输出 ${result.run.outputs.join('、')}` : result.run.text ? '' : '没有输出'}
+          {result.run.halted ? `${result.run.outputs.length || !result.run.text ? '，' : ''}执行 ${result.run.steps + 1} 条指令后停机。` : `，${result.run.steps} 条指令后还没停机。`}
         </p>
+      )}
+      {result.ok && result.run.text && (
+        <pre className="asm-term" data-testid="asm-term">
+          {result.run.text}
+        </pre>
       )}
       <details className="asm-ref">
         <summary>指令表（操作码 4 位 + 操作数 8 位；内存 16 字节，程序最多 64 条）</summary>
