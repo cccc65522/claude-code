@@ -40,6 +40,8 @@ export const FIREFLY_JAR = 61;
 // 蜂箱：62–65，存的蜂蜜 0–3 格（65 装满，侧面淌着蜂蜜）。附近有花，白天蜜蜂会采蜜慢慢装满
 export const HIVE_BASE = 62;
 export const HIVE_STAGES = 4;
+// 树苗：树叶里有时掉出来，种在草地、泥土或雪地上，过一阵长成一棵树（雪地上长成雪松）
+export const SAPLING = 66;
 // 朝向：0 = 北（-z），1 = 东（+x），2 = 南（+z），3 = 西（-x）
 export const SIDES = [[0, -1], [1, 0], [0, 1], [-1, 0]];
 // 小麦：27–30，四个生长阶段（30 成熟）
@@ -127,6 +129,7 @@ export const TILE = {
   hiveSide: 73,
   hiveFull: 74,
   honeyJar: 75,
+  sapling: 76,
 };
 
 const all = (t) => ({ top: t, side: t, bottom: t });
@@ -162,6 +165,7 @@ export const BLOCKS = {
   [STAINED_RED]: { name: '红玻璃', tiles: all(TILE.stainedRed), transparent: true },
   [STAINED_BLUE]: { name: '蓝玻璃', tiles: all(TILE.stainedBlue), transparent: true },
   [STAINED_YELLOW]: { name: '黄玻璃', tiles: all(TILE.stainedYellow), transparent: true },
+  [SAPLING]: { name: '树苗', tiles: all(TILE.sapling), transparent: true, passable: true, shape: 'crop', sapling: true },
   [FIREFLY_JAR]: { name: '萤火虫瓶', tiles: all(TILE.fireflyJar), transparent: true, passable: true, shape: 'jar', light: 11 },
   [EGG]: { name: '鸭蛋', tiles: all(TILE.eggBlock), transparent: true, passable: true, shape: 'egg' },
   [FARMLAND]: { name: '耕地', tiles: { top: TILE.farmland, side: TILE.dirt, bottom: TILE.dirt } },
@@ -271,9 +275,18 @@ export function flowerSoil(below) {
   return below === GRASS || below === DIRT || below === FARMLAND;
 }
 
-// 小麦和野花这种一碰就掉、会被水冲走的植物
+export function isSapling(id) {
+  return id === SAPLING;
+}
+
+// 树苗能种在什么上面
+export function saplingSoil(below) {
+  return below === GRASS || below === DIRT || below === SNOW;
+}
+
+// 小麦、野花、树苗这种一碰就掉、会被水冲走的植物
 export function isPlant(id) {
-  return isCrop(id) || isFlower(id);
+  return isCrop(id) || isFlower(id) || isSapling(id);
 }
 
 export function isHive(id) {

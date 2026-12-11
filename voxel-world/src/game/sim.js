@@ -1,6 +1,6 @@
-import { AIR, BLOCKS, CACTUS, EGG, FIREFLY_JAR, LADDER_BASE, SAND, SIDES, TORCH, isCrop, isDoor, isHive, isPlant } from './blocks.js';
+import { AIR, BLOCKS, CACTUS, EGG, FIREFLY_JAR, LADDER_BASE, SAND, SIDES, TORCH, isCrop, isDoor, isHive, isPlant, isSapling } from './blocks.js';
 import { fillHives } from './bees.js';
-import { growCrops, supportedBy } from './farming.js';
+import { growCrops, growSaplings, supportedBy } from './farming.js';
 import { Fluids } from './fluid.js';
 import { computeLight, computeSkyLight, updateBlockLight, updateSkyLight } from './light.js';
 
@@ -14,9 +14,12 @@ export class Sim {
     this.crops = new Set();
     // 所有蜂箱所在的格子（攒蜂蜜、放蜜蜂要用）
     this.hives = new Set();
+    // 所有树苗所在的格子（长成树要用）
+    this.saplings = new Set();
     for (let i = 0; i < world.data.length; i++) {
       if (isCrop(world.data[i])) this.crops.add(i);
       else if (isHive(world.data[i])) this.hives.add(i);
+      else if (isSapling(world.data[i])) this.saplings.add(i);
     }
     computeLight(world);
     computeSkyLight(world);
@@ -57,6 +60,8 @@ export class Sim {
     else this.crops.delete(world.index(x, y, z));
     if (isHive(id)) this.hives.add(world.index(x, y, z));
     else this.hives.delete(world.index(x, y, z));
+    if (isSapling(id)) this.saplings.add(world.index(x, y, z));
+    else this.saplings.delete(world.index(x, y, z));
 
     // 门的上下两半是一起的：拆掉一半，另一半也没了（只掉一扇门）
     if (isDoor(before) && !isDoor(id)) {
@@ -95,9 +100,23 @@ export class Sim {
 
   // 庄稼生长：返回要重建的区块，没长就是 null
   grow(rand, raining = false) {
-    if (!this.crops.size) return null;
-    const grown = growCrops(this.world, this.crops, rand, raining);
-    return grown.length ? this.chunkKeysFor(grown) : null;
+    const dirty = new Set();
+    if (this.crops.size) {
+      const grown = growCrops(this.world, this.crops, rand, raining);
+      this.chunkKeysFor(grown, dirty);
+    }
+    // 树苗长成树：树干挡住天光，要重算附近的光照
+    this.lastTrees = [];
+    if (this.saplings.size) {
+      const { changed, trees } = growSaplings(this.world, this.saplings, rand);
+      this.chunkKeysFor(changed, dirty);
+      for (const [x, , z] of trees) {
+        this.chunkKeysFor(updateSkyLight(this.world, x, z), dirty);
+        this.chunkKeysFor(updateBlockLight(this.world, x, z), dirty);
+      }
+      this.lastTrees = trees;
+    }
+    return dirty.size ? dirty : null;
   }
 
   // 蜂箱攒蜂蜜：返回要重建的区块，没变就是 null

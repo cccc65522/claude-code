@@ -4,7 +4,7 @@ import { panelBox } from './building.js';
 import { CHUNK } from './world.js';
 
 export const ATLAS_COLS = 4;
-export const ATLAS_ROWS = 19; // 4×19 = 76 格；TILE 编号要小于这个数（有测试检查）
+export const ATLAS_ROWS = 20; // 4×20 = 80 格；TILE 编号要小于这个数（有测试检查）
 
 // 每个面的四个角。三角形用 (0,1,2)(2,1,3)，从外面看是逆时针。
 // uv 的 v=1 是贴图上方，所以侧面的草在上面。

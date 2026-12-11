@@ -722,6 +722,23 @@ painters[TILE.emptyJar] = jar(null);
 painters[TILE.fireflyJar] = jar('glow');
 painters[TILE.honeyJar] = jar('honey');
 
+// 树苗：细细的棕色小茎，上面几片嫩绿的叶子
+painters[TILE.sapling] = (put, rand) => {
+  transparent(put);
+  for (let y = 7; y < 16; y++) put(7 + (y < 11 ? 0 : y % 2), y, 110, 78, 44);
+  const leaf = (cx, cy, r) => {
+    for (let y = -r; y <= r; y++) for (let x = -r; x <= r; x++) {
+      if (x * x + y * y > r * r + 1) continue;
+      const v = 1 + (rand() - 0.5) * 0.25 - (y > 0 ? 0.12 : 0);
+      put(cx + x, cy + y, Math.round(86 * v), Math.round(168 * v), Math.round(64 * v));
+    }
+  };
+  leaf(7, 4, 3);
+  leaf(4, 8, 2);
+  leaf(11, 7, 2);
+  leaf(10, 2, 1);
+};
+
 // 蜂箱：浅色木板一层层叠起来，中间一道黑色的门缝；装满时从缝里淌出蜂蜜
 const HIVE_WOOD = [222, 184, 112];
 function hiveSide(full) {

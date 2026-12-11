@@ -1,4 +1,4 @@
-import { AIR, DIRT, FARMLAND, GRASS, WHEAT_BASE, WHEAT_STAGES, cropStage, flowerSoil, isCrop, isFlower, isLiquid } from './blocks.js';
+import { AIR, DIRT, FARMLAND, GRASS, LEAVES, SNOW, WHEAT_BASE, WHEAT_STAGES, cropStage, flowerSoil, isCrop, isFlower, isLiquid, isSapling, saplingSoil } from './blocks.js';
 import { SEEDS, WHEAT } from './items.js';
 
 // 耕种：种子种在耕地上，一步步长大；附近有水长得快。
@@ -12,6 +12,7 @@ export const GROW_CHANCE_WET = 1 / 12;
 export function supportedBy(plant, below) {
   if (isCrop(plant)) return below === FARMLAND;
   if (isFlower(plant)) return flowerSoil(below);
+  if (isSapling(plant)) return saplingSoil(below);
   return true;
 }
 
@@ -69,4 +70,52 @@ export function cropDrops(id, rand = Math.random) {
   if (!isCrop(id)) return [];
   if (cropStage(id) < WHEAT_STAGES - 1) return [[SEEDS, 1]];
   return [[WHEAT, 1], [SEEDS, rand() < 0.5 ? 1 : 2]];
+}
+
+// ---------- 树苗 ----------
+export const SAPLING_CHANCE = 1 / 90; // 每秒长成树的几率（平均一分半钟）
+export const SAPLING_ROOM = 7; // 树苗上面要空出几格（树叶不算挡）
+
+// 树苗 (x,y,z) 上面有没有地方长树
+export function saplingRoom(world, x, y, z) {
+  if (y + SAPLING_ROOM + 3 >= world.sizeY) return false;
+  for (let dy = 1; dy <= SAPLING_ROOM; dy++) {
+    const id = world.get(x, y + dy, z);
+    if (id !== AIR && id !== LEAVES) return false;
+  }
+  return true;
+}
+
+// 雪地上或者雪原里的树苗长成雪松，别的地方长成圆圆的阔叶树
+export function treeKind(world, x, y, z) {
+  return world.get(x, y - 1, z) === SNOW || world.biomeAt?.(x, z) === 'snow' ? 'spruce' : 'tree';
+}
+
+/**
+ * 让一批树苗按概率长成树。saplings 是树苗所在格子的下标集合（会顺手去掉已经不是树苗的）。
+ * 长树用 world.set（算玩家改动，会存档）。返回 { changed: 改了的格子下标, trees: 长成的树的位置 [x,y,z] }。
+ */
+export function growSaplings(world, saplings, rand = Math.random) {
+  const changed = [];
+  const trees = [];
+  for (const i of [...saplings]) {
+    if (!isSapling(world.data[i])) {
+      saplings.delete(i);
+      continue;
+    }
+    if (rand() >= SAPLING_CHANCE) continue;
+    const [x, y, z] = world.coords(i);
+    if (!saplingRoom(world, x, y, z)) continue;
+    const put = (px, py, pz, id) => {
+      if (world.set(px, py, pz, id)) changed.push(world.index(px, py, pz));
+    };
+    const kind = treeKind(world, x, y, z);
+    world.set(x, y, z, AIR); // 树干从树苗这一格长起
+    changed.push(i);
+    if (kind === 'spruce') world.growSpruce(x, y, z, rand, put);
+    else world.growTree(x, y, z, rand, put);
+    saplings.delete(i);
+    trees.push([x, y, z]);
+  }
+  return { changed, trees };
 }

@@ -6,7 +6,7 @@ import { lightBrightness } from '../game/light.js';
 import { sound, soundMaterial, stepFootsteps } from '../game/sound.js';
 import { raycast } from '../game/raycast.js';
 import { EYE_HEIGHT, eyeInWater, overlapsBlock, stepPlayer, touchesBlock } from '../game/player.js';
-import { AIR, BLOCKS, CACTUS, CHEST, EGG, FARMLAND, ICE, TORCH, WATER, WHEAT_BASE, FIREFLY_JAR, HIVE_BASE, flowerSoil, isCrop, isFlower, isHive, isLiquid } from '../game/blocks.js';
+import { AIR, BLOCKS, CACTUS, CHEST, EGG, FARMLAND, ICE, TORCH, WATER, WHEAT_BASE, FIREFLY_JAR, HIVE_BASE, flowerSoil, isCrop, isFlower, isHive, isLiquid, isSapling, saplingSoil } from '../game/blocks.js';
 import { BIOMES } from '../game/biomes.js';
 import { WEATHER, precipitationAt, sheltered, stepWeather } from '../game/weather.js';
 import { chestKey, emptyChestInto } from '../game/home.js';
@@ -650,6 +650,9 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
     } else if (isFlower(id)) {
       if (here !== AIR) return onMessage('花不能种在水里');
       if (!flowerSoil(world.get(x, y - 1, z))) return onMessage('花要种在草地、泥土或耕地上');
+    } else if (isSapling(id)) {
+      if (here !== AIR) return onMessage('树苗不能种在水里');
+      if (!saplingSoil(world.get(x, y - 1, z))) return onMessage('树苗要种在草地、泥土或雪地上');
     } else if (!BLOCKS[id]?.passable && overlapsBlock(playerRef.current, x, y, z)) {
       return;
     }

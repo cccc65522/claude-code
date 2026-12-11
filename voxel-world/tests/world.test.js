@@ -2332,3 +2332,83 @@ test('蜜蜂：白天从蜂箱飞到花上再飞回来，晚上和下雨都回�
   for (let i = 0; i < 30; i++) beesMod.updateBees(w, bees, [], player, 0.5, false, 0.05, rand);
   assert.equal(bees.length, 0);
 });
+
+// ---------- 树苗 ----------
+import { SAPLING as SAP, LOG as LOG_S, LEAVES as LEAVES_S, SNOW as SNOW_S, DIRT as DIRT_S, SAND as SAND_S, isPlant as plantS, isSapling as sapQ } from '../src/game/blocks.js';
+import * as farmS from '../src/game/farming.js';
+import { bonusDrop as bonusS, APPLE as APPLE_S, ITEM_ORDER as ORDER_S } from '../src/game/items.js';
+import { canUseCustomSlot as customS } from '../src/game/home.js';
+import { digInfo as digS } from '../src/game/tools.js';
+
+function saplingField(ground = GRASS) {
+  const w = new World({ seed: 1, chunks: 3, generate: false });
+  for (let x = 0; x < 48; x++) for (let z = 0; z < 48; z++) w.set(x, 10, z, ground);
+  w.edits.clear();
+  return w;
+}
+
+test('树苗：树叶有时掉，种在草地 / 泥土 / 雪地上，一碰就掉；能放快捷栏', () => {
+  assert.equal(bonusS(LEAVES_S, () => 0.05), APPLE_S, '苹果照旧');
+  assert.equal(bonusS(LEAVES_S, () => 0.12), SAP);
+  assert.equal(bonusS(LEAVES_S, () => 0.5), null);
+  assert.ok(plantS(SAP) && sapQ(SAP));
+  assert.equal(digS(SAP, {}).time, 0);
+  assert.ok(customS(SAP));
+  assert.ok(ORDER_S.includes(SAP));
+  for (const soil of [GRASS, DIRT_S, SNOW_S]) assert.ok(farmS.supportedBy(SAP, soil));
+  assert.ok(!farmS.supportedBy(SAP, SAND_S));
+  // 底下的土挖掉，树苗也掉
+  const w = saplingField();
+  const sim = new Sim(w);
+  sim.edit(20, 11, 20, SAP);
+  assert.equal(sim.saplings.size, 1);
+  sim.edit(20, 10, 20, AIR);
+  assert.equal(w.get(20, 11, 20), AIR);
+  assert.deepEqual(sim.lastRemoved, [SAP]);
+  // topY 不算树苗
+  w.set(30, 11, 30, SAP);
+  assert.equal(w.topY(30, 30), 10);
+});
+
+test('树苗：过一阵长成树（存档里记着），雪地上长成雪松，头顶没地方就不长', () => {
+  const w = saplingField();
+  const sim = new Sim(w);
+  sim.edit(20, 11, 20, SAP);
+  w.edits.clear();
+  let dirty = null;
+  for (let s = 0; s < 3000 && w.get(20, 11, 20) === SAP; s++) dirty = sim.grow(Math.random) ?? dirty;
+  assert.equal(w.get(20, 11, 20), LOG_S, '树干从树苗那格长起');
+  assert.equal(w.get(20, 10, 20), DIRT_S, '树底下变成泥土');
+  let logs = 0;
+  let leaves = 0;
+  for (const [, id] of w.edits) {
+    if (id === LOG_S) logs++;
+    if (id === LEAVES_S) leaves++;
+  }
+  assert.ok(logs >= 4 && leaves > 10, `${logs} 根木头、${leaves} 片树叶都记作改动`);
+  assert.ok(dirty && dirty.size > 0);
+  assert.equal(sim.saplings.size, 0);
+  assert.ok(w.skyAt(20, 10, 20) < 15, '树下面变暗了');
+
+  // 雪地：雪松（树冠窄，最高处只有一格叶子）
+  const snow = saplingField(SNOW_S);
+  const sim2 = new Sim(snow);
+  sim2.edit(20, 11, 20, SAP);
+  for (let s = 0; s < 3000 && snow.get(20, 11, 20) === SAP; s++) sim2.grow(Math.random);
+  assert.equal(snow.get(20, 11, 20), LOG_S);
+  let trunk = 0;
+  while (snow.get(20, 11 + trunk, 20) === LOG_S) trunk++;
+  assert.ok(trunk >= 6, `雪松树干 ${trunk} 格`);
+
+  // 头顶有方块：不长
+  const roof = saplingField();
+  const sim3 = new Sim(roof);
+  sim3.edit(20, 11, 20, SAP);
+  roof.set(20, 15, 20, STONE);
+  assert.equal(farmS.saplingRoom(roof, 20, 11, 20), false);
+  for (let s = 0; s < 2000; s++) sim3.grow(() => 0);
+  assert.equal(roof.get(20, 11, 20), SAP);
+  // 树叶不算挡
+  roof.set(20, 15, 20, LEAVES_S);
+  assert.equal(farmS.saplingRoom(roof, 20, 11, 20), true);
+});

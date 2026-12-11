@@ -1,5 +1,5 @@
 import {
-  AIR, BED, BLOCKS, FIREFLY_JAR, HIVE_BASE, isHive, FLOWER_RED, FLOWER_BLUE, FLOWER_YELLOW, STAINED_RED, STAINED_BLUE, STAINED_YELLOW, BRICK, CHEST, COAL_ORE, DIRT, EGG, FARMLAND, ICE, isDoor, isLadder, GLASS, GRASS, IRON_ORE, LEAVES, LOG, PLANKS, SAND, SNOW, STONE, TILE, TORCH, isCrop,
+  AIR, BED, BLOCKS, FIREFLY_JAR, HIVE_BASE, SAPLING, isHive, FLOWER_RED, FLOWER_BLUE, FLOWER_YELLOW, STAINED_RED, STAINED_BLUE, STAINED_YELLOW, BRICK, CHEST, COAL_ORE, DIRT, EGG, FARMLAND, ICE, isDoor, isLadder, GLASS, GRASS, IRON_ORE, LEAVES, LOG, PLANKS, SAND, SNOW, STONE, TILE, TORCH, isCrop,
 } from './blocks.js';
 
 // 物品 = 方块（id < 100）+ 不能放的材料（id >= 100）
@@ -113,7 +113,7 @@ export const ITEM_ORDER = [
   SEEDS, WHEAT, APPLE, BERRIES, BREAD, PIE, RAW_MEAT, COOKED_MEAT, DUCK_EGG, EGG_PANCAKE, BED, CHEST, DOOR_ITEM, LADDER_ITEM, SCALE, SCALE_ARMOR, IRON_ARMOR,
   FISHING_ROD, RAW_FISH, GOLDFIN, COOKED_FISH, BOAT,
   FLOWER_RED, FLOWER_BLUE, FLOWER_YELLOW, STAINED_RED, STAINED_BLUE, STAINED_YELLOW,
-  EMPTY_JAR, FIREFLY_JAR, HIVE_BASE, HONEY_JAR,
+  EMPTY_JAR, FIREFLY_JAR, HIVE_BASE, HONEY_JAR, SAPLING,
 ];
 
 // ---------- 食物 ----------
@@ -123,9 +123,14 @@ export function foodValue(id) {
   return ITEMS[id]?.food ?? 0;
 }
 
-// 挖方块时额外掉的东西（有几率）：树叶掉苹果，草方块里挖出野莓或麦种
+// 挖方块时额外掉的东西（有几率）：树叶掉苹果或树苗，草方块里挖出野莓或麦种
 export function bonusDrop(blockId, rand = Math.random) {
-  if (blockId === LEAVES) return rand() < 0.1 ? APPLE : null;
+  if (blockId === LEAVES) {
+    const r = rand();
+    if (r < 0.1) return APPLE;
+    if (r < 0.16) return SAPLING; // 种下去能长成新树
+    return null;
+  }
   if (blockId === GRASS) {
     const r = rand();
     if (r < 0.15) return BERRIES;

@@ -1,5 +1,5 @@
 import {
-  AIR, GRASS, DIRT, STONE, SAND, LOG, LEAVES, SNOW, BEDROCK, WATER, COAL_ORE, IRON_ORE, CACTUS, ICE, SANDSTONE, FLOWERS, isFlower, isPassable,
+  AIR, GRASS, DIRT, STONE, SAND, LOG, LEAVES, SNOW, BEDROCK, WATER, COAL_ORE, IRON_ORE, CACTUS, ICE, SANDSTONE, FLOWERS, isFlower, isPassable, isSapling,
 } from './blocks.js';
 import { fbm2, hash2, mulberry32 } from './noise.js';
 import { biomeAt } from './biomes.js';
@@ -112,7 +112,7 @@ export class World {
   topY(x, z) {
     for (let y = this.sizeY - 1; y >= 0; y--) {
       const id = this.get(x, y, z);
-      if (id !== AIR && !isFlower(id)) return y;
+      if (id !== AIR && !isFlower(id) && !isSapling(id)) return y;
     }
     return -1;
   }
@@ -250,10 +250,11 @@ export class World {
   }
 
   // 雪松：细高的树干，树冠一层层往上变小，像个尖塔
-  growSpruce(x, y, z, rand) {
+  // put：怎么写方块（生成地形用 rawSet；树苗长大用 set，算玩家改动、会存档）
+  growSpruce(x, y, z, rand, put = (...a) => this.rawSet(...a)) {
     const trunk = 6 + Math.floor(rand() * 3);
     if (y + trunk + 2 >= this.sizeY) return;
-    this.rawSet(x, y - 1, z, DIRT);
+    put(x, y - 1, z, DIRT);
     for (let i = 1; i <= trunk + 1; i++) {
       const fromTop = trunk + 1 - i;
       const r = i <= 2 ? 0 : fromTop <= 1 ? 0 : fromTop <= 3 ? 1 : 2 - ((fromTop % 2) === 0 ? 0 : 1);
@@ -261,17 +262,17 @@ export class World {
         for (let dx = -r; dx <= r; dx++) {
           if (r > 0 && Math.abs(dx) === r && Math.abs(dz) === r) continue;
           const ly = y + i;
-          if (this.get(x + dx, ly, z + dz) === AIR) this.rawSet(x + dx, ly, z + dz, LEAVES);
+          if (this.get(x + dx, ly, z + dz) === AIR) put(x + dx, ly, z + dz, LEAVES);
         }
       }
     }
-    for (let i = 0; i < trunk; i++) this.rawSet(x, y + i, z, LOG);
+    for (let i = 0; i < trunk; i++) put(x, y + i, z, LOG);
   }
 
-  growTree(x, y, z, rand) {
+  growTree(x, y, z, rand, put = (...a) => this.rawSet(...a)) {
     const trunk = 4 + Math.floor(rand() * 3);
     if (y + trunk + 2 >= this.sizeY) return;
-    this.rawSet(x, y - 1, z, DIRT);
+    put(x, y - 1, z, DIRT);
     const top = y + trunk;
     for (let dy = -2; dy <= 1; dy++) {
       const r = dy >= 0 ? 1 : 2;
@@ -282,11 +283,11 @@ export class World {
           const lx = x + dx;
           const ly = top + dy;
           const lz = z + dz;
-          if (this.get(lx, ly, lz) === AIR) this.rawSet(lx, ly, lz, LEAVES);
+          if (this.get(lx, ly, lz) === AIR) put(lx, ly, lz, LEAVES);
         }
       }
     }
-    for (let i = 0; i < trunk; i++) this.rawSet(x, y + i, z, LOG);
+    for (let i = 0; i < trunk; i++) put(x, y + i, z, LOG);
   }
 
   // 出生点：离地图中间最近的、不在水里的地面
