@@ -2,7 +2,7 @@
 # Assemble the GitHub Pages site (the content of the gh-pages branch) into OUTDIR.
 #
 #   复习本 (review-app)        site root
-#   格算, 弈, 造物              sheet/, xiangqi/, physics/   (static apps: runtime files only)
+#   格算, 弈, 造物, 律动        sheet/, xiangqi/, physics/, groove/   (static apps: runtime files only)
 #   方块小镇, 门道              voxel-world/, logic-lab/     (Vite apps: npm run build)
 #
 # Usage: scripts/build-site.sh OUTDIR
@@ -23,7 +23,7 @@ copy_static() {
 }
 
 copy_static review-app "$out"
-for app in sheet xiangqi physics; do
+for app in sheet xiangqi physics groove; do
   copy_static "$app" "$out/$app"
 done
 
@@ -34,4 +34,8 @@ done
 
 # Serve the files as they are (no Jekyll processing).
 touch "$out/.nojekyll"
+
+# A fingerprint of everything published. CI compares it with the live site's copy to know when
+# GitHub Pages serves this build; it only changes when some published file does.
+(cd "$out" && find . -type f ! -name version.txt -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1) > "$out/version.txt"
 echo "Site assembled in $out"

@@ -68,9 +68,12 @@ class RangeIndex {
     }
   }
   query(r, c, fn) {
+    this.queryEntries(r, c, e => fn(e.owner));
+  }
+  queryEntries(r, c, fn) {
     const set = this.buckets.get(r >> BLOCK_SHIFT);
-    if (set) for (const e of set) if (r >= e.r1 && r <= e.r2 && c >= e.c1 && c <= e.c2) fn(e.owner);
-    for (const e of this.wide) if (r >= e.r1 && r <= e.r2 && c >= e.c1 && c <= e.c2) fn(e.owner);
+    if (set) for (const e of set) if (r >= e.r1 && r <= e.r2 && c >= e.c1 && c <= e.c2) fn(e);
+    for (const e of this.wide) if (r >= e.r1 && r <= e.r2 && c >= e.c1 && c <= e.c2) fn(e);
   }
 }
 
@@ -129,7 +132,9 @@ const INHERIT_FORMAT = new Set(['SUM', 'MIN', 'MAX', 'AVERAGE', 'MEDIAN', 'ROUND
 // ---------- workbook ----------
 
 export class Workbook {
-  constructor({ now, random } = {}) {
+  // indexes: false turns off the per-recalculation lookup indexes (tests compare both ways).
+  constructor({ now, random, indexes = true } = {}) {
+    this.useIndexes = indexes;
     this.sheets = [];
     this.byId = new Map();
     this.nextSheetId = 1;
@@ -138,9 +143,10 @@ export class Workbook {
     this.volatile = new Set();
     this.now = now || (() => serialFromJsDate(new Date()));
     this.random = random || Math.random;
-    this.stats = { evaluated: 0, recalcs: 0 };
+    this.stats = { evaluated: 0, recalcs: 0, indexBuilds: 0 };
     this.version = 0;
     this._pending = null;
+    this.lookupCache = null; // a Map while _recalc runs: indexes shared by lookups in one pass
     this._evaluating = new Set();
     this._rec = null;
   }
@@ -504,7 +510,7 @@ export class Workbook {
   // ----- recalculation -----
 
   _recalc(changed) {
-    this.stats.recalcs++;
+    const pass = ++this.stats.recalcs;
     const dirty = new Set();
     const adj = new Map();
     const stack = [];
@@ -522,10 +528,24 @@ export class Workbook {
       const k = stack.pop();
       if (seen.has(k)) continue;
       seen.add(k);
-      const out = new Set();
-      this._dependents(k, d => out.add(d));
-      for (const d of out) markDirty(d);
-      if (dirty.has(k)) adj.set(k, out);
+      if (dirty.has(k)) {
+        // Formula cells need their dependents as graph edges for the evaluation order.
+        const out = new Set();
+        this._dependents(k, d => out.add(d));
+        for (const d of out) markDirty(d);
+        adj.set(k, out);
+      } else {
+        // A changed value cell only has to mark its dependents dirty, and a range reference
+        // only once per pass however many of its cells changed. That matters when many formulas
+        // read one big range: 4000 cells under 2000 VLOOKUP ranges would otherwise mean
+        // 8 million dependents to mark.
+        const set = this.cellDeps.get(k);
+        if (set) for (const o of set) markDirty(o);
+        const { sheetId, r, c } = unpackNode(k);
+        this.rangeIdx.get(sheetId)?.queryEntries(r, c, e => {
+          if (e.firedIn !== pass) { e.firedIn = pass; markDirty(e.owner); }
+        });
+      }
     }
     if (!dirty.size) return;
 
@@ -534,6 +554,8 @@ export class Workbook {
     for (const out of adj.values()) for (const d of out) indeg.set(d, indeg.get(d) + 1);
 
     this._pending = new Set(dirty);
+    // Indexes that lookup and criteria functions share for this pass (see functions.js).
+    this.lookupCache = this.useIndexes ? new Map() : null;
     const queue = [];
     for (const [k, n] of indeg) if (n === 0) queue.push(k);
     const done = new Set();
@@ -570,6 +592,8 @@ export class Workbook {
           this._pending.delete(k);
           done.add(k);
         }
+        // Those cells may have been read (and indexed) before they turned into #CIRC!.
+        this.lookupCache?.clear();
         for (const k of cyclic) {
           for (const d of adj.get(k) || []) {
             if (done.has(d)) continue;
@@ -581,6 +605,7 @@ export class Workbook {
       }
     } finally {
       this._pending = null;
+      this.lookupCache = null;
     }
   }
 

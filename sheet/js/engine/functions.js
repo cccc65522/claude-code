@@ -97,6 +97,126 @@ function wildcardRegex(pattern) {
 }
 const hasWildcard = s => /[*?]/.test(s);
 
+// ---------- per-recalculation indexes ----------
+//
+// A sheet with a VLOOKUP or SUMIF in every row would rescan the same range once per formula:
+// 2000 rows of =VLOOKUP(..., $A$1:$B$2000, 2, FALSE) is 4 million comparisons per edit. While a
+// recalculation runs, the workbook exposes `lookupCache` (a Map, null otherwise). Formulas are
+// evaluated after everything they reference, so once a formula has read a range its values stay
+// put for the rest of the pass and an index built from them can be shared. Anything the indexes
+// don't model exactly (wildcards, blanks, comparisons, circular references) takes the plain scan.
+
+const BUILDING = Symbol('building');
+
+function passCache(M) {
+  return M instanceof RangeMatrix ? M.source.lookupCache || null : null;
+}
+
+const isCirc = v => isError(v) && v.code === ERR.CIRC.code;
+
+// Look up (or build) an index for range M. build() returns the index, or null to refuse;
+// a refused or re-entrant build is never stored, and the caller falls back to scanning.
+function cachedIndex(M, kind, build) {
+  const cache = passCache(M);
+  if (!cache) return null;
+  const key = `${kind}:${M.sheetId}:${M.r1}:${M.c1}:${M.r2}:${M.c2}`;
+  const hit = cache.get(key);
+  if (hit === BUILDING) return null;
+  if (hit !== undefined) return hit;
+  cache.set(key, BUILDING);
+  let index = null;
+  try {
+    index = build();
+    if (index) M.source.stats.indexBuilds++;
+  } finally {
+    if (index) cache.set(key, index);
+    else cache.delete(key);
+  }
+  return index;
+}
+
+// Exact-match lookups (VLOOKUP/HLOOKUP/MATCH with FALSE or 0, XLOOKUP's default) compare with
+// valuesEqual: same type, text case-insensitively. Key that way.
+const lookupKey = v =>
+  typeof v === 'number' ? v : typeof v === 'string' ? 's' + v.toLowerCase() : typeof v === 'boolean' ? (v ? 'T' : 'F') : null;
+
+// Position of the first (or last) item of vector M equal to x, -1 if none, or null when the
+// index can't answer (x is blank, a wildcard pattern or an error; no recalculation running).
+function indexedLookup(M, x, last = false) {
+  if (x === null || isError(x) || (typeof x === 'string' && hasWildcard(x))) return null;
+  const index = cachedIndex(M, 'lookup', () => {
+    const first = new Map(), lastSeen = new Map();
+    const n = M.rows === 1 ? M.cols : M.rows;
+    for (let i = 0; i < n; i++) {
+      const v = M.rows === 1 ? M.get(0, i) : M.get(i, 0);
+      if (isCirc(v)) return null;
+      if (v === null || isError(v)) continue;
+      const k = lookupKey(v);
+      if (!first.has(k)) first.set(k, i);
+      lastSeen.set(k, i);
+    }
+    return { first, last: lastSeen };
+  });
+  if (!index) return null;
+  const i = (last ? index.last : index.first).get(lookupKey(x));
+  return i === undefined ? -1 : i;
+}
+
+// The regular expressions made by wildcardRegex match case-insensitively without the u flag,
+// which folds each UTF-16 unit with toUpperCase, except where that gives several units or turns
+// a non-ASCII unit into ASCII (ECMAScript Canonicalize). Folding the same way makes "equal
+// folded text" mean exactly "the criterion's regex matches".
+function foldCase(s) {
+  let out = '';
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    const up = ch.toUpperCase();
+    out += up.length !== 1 || (ch.charCodeAt(0) >= 128 && up.charCodeAt(0) < 128) ? ch : up;
+  }
+  return out;
+}
+
+// For an "equals" criterion (10, "10", "苹果", "=2026-01-05"), the cells of range R that
+// makeCriteria would accept, in the same row-major order; null when the criterion is anything
+// else (blank, comparison, wildcard, TRUE/FALSE) and the caller should scan.
+function indexedCriteriaHits(R, crit) {
+  let num = null, text = null;
+  if (typeof crit === 'number') num = crit;
+  else if (typeof crit === 'string') {
+    // Split the operator off exactly as makeCriteria does; only "=" (or none) is indexed.
+    const m = /^(<=|>=|<>|<|>|=)?([\s\S]*)$/.exec(crit);
+    const rest = m[2];
+    if ((m[1] || '=') !== '=' || rest === '') return null;
+    num = textToNumber(rest);
+    if (num === null) {
+      const d = parseDateText(rest);
+      if (d) num = d.serial;
+    }
+    if (num === null) {
+      const upper = rest.toUpperCase();
+      if (upper === 'TRUE' || upper === 'FALSE' || hasWildcard(rest) || rest.includes('~')) return null;
+      text = foldCase(rest);
+    }
+  } else return null;
+  const index = cachedIndex(R, 'criteria', () => {
+    const nums = new Map(), texts = new Map();
+    let circular = false;
+    const add = (map, k, hit) => { const list = map.get(k); if (list) list.push(hit); else map.set(k, [hit]); };
+    R.forEachValue((v, i, j) => {
+      if (isCirc(v)) circular = true;
+      if (typeof v === 'number') add(nums, v, [i, j]);
+      else if (typeof v === 'string') {
+        add(texts, foldCase(v), [i, j]);
+        const n = textToNumber(v);
+        if (n !== null) add(nums, n, [i, j]);
+      }
+    });
+    return circular ? null : { nums, texts };
+  });
+  if (!index) return null;
+  return (num !== null ? index.nums.get(num) : index.texts.get(text)) || [];
+}
+
 // COUNTIF-style criteria: 5, ">5", "<>apple", "a*", "", "<>", ">=2026-01-01".
 export function makeCriteria(crit) {
   if (isError(crit)) throw crit;
@@ -169,6 +289,17 @@ function conditionalCells(range, criteria, extra = []) {
     tests.push([M, makeCriteria(toScalar(extra[k + 1]))]);
   }
   const hits = [];
+  // An "equals" first criterion over a range can use the pass's index: the candidates come out in
+  // scan order, and the remaining criteria (SUMIFS, COUNTIFS) are still tested one by one.
+  const indexed = R instanceof RangeMatrix ? indexedCriteriaHits(R, toScalar(criteria)) : null;
+  if (indexed) {
+    for (const [i, j] of indexed) {
+      let ok = true;
+      for (let t = 1; t < tests.length && ok; t++) ok = tests[t][1](tests[t][0].get(i, j));
+      if (ok) hits.push([i, j]);
+    }
+    return hits;
+  }
   // When the first criterion can't match blanks, only non-blank cells need visiting.
   const blankMatches = tests[0][1](null);
   const visit = (i, j) => {
@@ -737,11 +868,12 @@ def('VLOOKUP', 'v r n b?', ([x, table, col, approx = true]) => {
   col = Math.trunc(col);
   if (col < 1) throw ERR.VALUE;
   if (col > T.cols) throw ERR.REF;
-  const keys = [];
-  for (let i = 0; i < T.rows; i++) keys.push(T.get(i, 0));
-  let row;
-  if (approx) row = approxIndex(keys, x);
-  else { const eq = lookupEquals(x); row = keys.findIndex(eq); }
+  let row = !approx && T instanceof RangeMatrix ? indexedLookup(T.sub(0, 0, T.rows, 1), x) : null;
+  if (row === null) {
+    const keys = [];
+    for (let i = 0; i < T.rows; i++) keys.push(T.get(i, 0));
+    row = approx ? approxIndex(keys, x) : keys.findIndex(lookupEquals(x));
+  }
   if (row < 0) throw ERR.NA;
   return T.get(row, col - 1);
 }, '查找', 'VLOOKUP(查找值, 表格区域, 列序号, [近似匹配])', '在表格第一列查找，返回同一行指定列的值；精确查找第四个参数写 FALSE 或 0');
@@ -750,20 +882,23 @@ def('HLOOKUP', 'v r n b?', ([x, table, row, approx = true]) => {
   row = Math.trunc(row);
   if (row < 1) throw ERR.VALUE;
   if (row > T.rows) throw ERR.REF;
-  const keys = [];
-  for (let j = 0; j < T.cols; j++) keys.push(T.get(0, j));
-  let col;
-  if (approx) col = approxIndex(keys, x);
-  else col = keys.findIndex(lookupEquals(x));
+  let col = !approx && T instanceof RangeMatrix ? indexedLookup(T.sub(0, 0, 1, T.cols), x) : null;
+  if (col === null) {
+    const keys = [];
+    for (let j = 0; j < T.cols; j++) keys.push(T.get(0, j));
+    col = approx ? approxIndex(keys, x) : keys.findIndex(lookupEquals(x));
+  }
   if (col < 0) throw ERR.NA;
   return T.get(row - 1, col);
 }, '查找', 'HLOOKUP(查找值, 表格区域, 行序号, [近似匹配])', '在表格第一行查找');
 def('MATCH', 'v r n?', ([x, arr, type = 1]) => {
-  const list = vector(arr);
-  if (!list) throw ERR.NA;
-  let i;
-  if (type === 0) i = list.findIndex(lookupEquals(x));
-  else i = approxIndex(list, x, type < 0);
+  const M = asMatrix(arr);
+  if (M.rows !== 1 && M.cols !== 1) throw ERR.NA;
+  let i = type === 0 && M instanceof RangeMatrix ? indexedLookup(M, x) : null;
+  if (i === null) {
+    const list = vector(arr);
+    i = type === 0 ? list.findIndex(lookupEquals(x)) : approxIndex(list, x, type < 0);
+  }
   if (i < 0) throw ERR.NA;
   return i + 1;
 }, '查找', 'MATCH(查找值, 区域, [匹配方式])', '返回位置；匹配方式 0 为精确');
@@ -784,17 +919,27 @@ def('INDEX', 'r n? n?', ([ref, row, col]) => {
   return new ArrayValue(r === 0 ? data.map(rw => [rw[c - 1]]) : [data[r - 1]]);
 }, '查找', 'INDEX(区域, 行号, [列号])', '返回区域中指定行列的值');
 def('XLOOKUP', 'v r r v? n? n?', ([x, look, ret, notFound, mode = 0, search = 1]) => {
-  const list = vector(look);
-  if (!list) throw ERR.VALUE;
   const L = asMatrix(look), R = asMatrix(ret);
+  if (L.rows !== 1 && L.cols !== 1) throw ERR.VALUE;
   const vertical = L.cols === 1 && L.rows > 1 || (L.rows === 1 && L.cols === 1 && R.rows >= 1 && R.cols === 1);
   if (vertical ? R.rows !== L.rows : R.cols !== L.cols) throw ERR.VALUE;
-  const order = [...list.keys()];
-  if (search < 0) order.reverse();
-  let hit = -1;
-  const eq = mode === 2 ? lookupEquals(x) : (v => v !== null && !isError(v) && sameKind(v, x) && valuesEqual(v, x));
-  for (const i of order) if (eq(list[i])) { hit = i; break; }
+  // The whole lookup vector is only read when the pass's index can't answer.
+  let list = null, order = null;
+  const scan = () => {
+    if (list) return;
+    list = vector(look);
+    order = [...list.keys()];
+    if (search < 0) order.reverse();
+  };
+  let hit = mode !== 2 && L instanceof RangeMatrix ? indexedLookup(L, x, search < 0) : null;
+  if (hit === null) {
+    scan();
+    hit = -1;
+    const eq = mode === 2 ? lookupEquals(x) : (v => v !== null && !isError(v) && sameKind(v, x) && valuesEqual(v, x));
+    for (const i of order) if (eq(list[i])) { hit = i; break; }
+  }
   if (hit < 0 && (mode === -1 || mode === 1)) {
+    scan();
     let best = -1;
     for (const i of order) {
       const v = list[i];

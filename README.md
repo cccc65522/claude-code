@@ -14,12 +14,13 @@
 | 方块小镇 | [打开](https://cccc65522.github.io/claude-code/voxel-world/) | 3D 方块世界，挖、放、合成、种地，有生存和创造模式 | 是 |
 | 造物 | [打开](https://cccc65522.github.io/claude-code/physics/) | 2D 物理沙盒，画东西、连机关、倒水、砸玻璃、捏果冻、玩激光、放火化冰、摆弄磁铁、爆破拆楼，还能闯关 | 是 |
 | 门道 | [打开](https://cccc65522.github.io/claude-code/logic-lab/) | 数字电路实验台：逻辑门、触发器、自定义芯片、真值表、波形 | 是 |
+| 律动 | [打开](https://cccc65522.github.io/claude-code/groove/) | 音乐工作室：鼓机、钢琴卷帘、合成器、编曲混音，声音全由代码合成，能导出 WAV | 是 |
 
 “离线可用”指打开过一次以后，没有网络也能再打开。
 
 所有应用在同一个网址下，但各自的数据是分开存的，互不影响。数据存在浏览器里，换浏览器或清除网站数据就没了；复习本、格算等有导出功能，重要的数据记得导出备份。
 
-github.io 在国内打不开或很慢时，可以用 [cf-proxy](cf-proxy/) 把整个网站反向代理到自己的域名下，上面所有应用都能通过它访问（地址后面加 `/sheet/`、`/xiangqi/` 等）。
+github.io 在国内打不开或很慢时，可以用 [cf-proxy](cf-proxy/) 把整个网站反向代理到自己的域名下，上面所有应用都能通过它访问（地址后面加 `/sheet/`、`/xiangqi/`、`/groove/` 等）。
 
 ## 所有项目
 
@@ -31,6 +32,7 @@ github.io 在国内打不开或很慢时，可以用 [cf-proxy](cf-proxy/) 把�
 | [voxel-world](voxel-world/) | 方块小镇：3D 方块世界 | React + three.js，Vite |
 | [physics](physics/) | 造物：2D 物理沙盒 | 原生 JavaScript，零依赖 |
 | [logic-lab](logic-lab/) | 门道：数字电路实验台 | React + TypeScript，Vite |
+| [groove](groove/) | 律动：浏览器音乐工作室 | 原生 JavaScript，Web Audio，AudioWorklet，零依赖 |
 | [food-site](food-site/) | 禾序食品官网前端（示例品牌和数据） | 单个 HTML 文件 |
 | [red-heels-mv](red-heels-mv/) | 《红色高跟鞋》Claude 风格 MV，需要自己选音频文件 | 单个 HTML 文件，canvas |
 | [trending-repos](trending-repos/) | 2026 年 10 月 GitHub 热门项目收藏清单 | 文档 |
@@ -50,9 +52,9 @@ npm test           # 单元测试
 npm run test:e2e   # 浏览器端到端测试（需要 Playwright 的 Chromium）
 ```
 
-原生 JavaScript 的项目（复习本、格算、弈、造物）不用构建，`npm start` 启动一个本地静态服务器就能打开。
+原生 JavaScript 的项目（复习本、格算、弈、造物、律动）不用构建，`npm start` 启动一个本地静态服务器就能打开。
 
-各应用自己的测试在 Chromium 里跑。[`smoke/`](smoke/) 是一个 Safari 冒烟测试：把整个网站按发布时的样子构建好，用 WebKit（Safari 的内核）模拟 iPhone 13 逐个打开六个应用，检查能正常启动、点得动、不横向溢出、没有报错；另外还检查造物的物理模拟在 Safari 内核里和在 Node 里逐位相同：
+各应用自己的测试在 Chromium 里跑。[`smoke/`](smoke/) 是一个 Safari 冒烟测试：把整个网站按发布时的样子构建好，用 WebKit（Safari 的内核）模拟 iPhone 13 逐个打开七个应用，检查能正常启动、点得动、不横向溢出、没有报错；另外还检查造物的物理模拟在 Safari 内核里和在 Node 里逐位相同：
 
 ```bash
 scripts/build-site.sh .site/claude-code
@@ -62,5 +64,7 @@ cd smoke && npm install && npx playwright install webkit && npx playwright test
 ## 发布
 
 合并到默认分支后，GitHub Actions 先跑完所有应用的测试和 Safari 冒烟测试，全部通过就自动发布：[`scripts/build-site.sh`](scripts/build-site.sh) 把整个网站组装好，放进 `gh-pages` 分支，GitHub Pages 再把它发布出去，一般几分钟内就能在线上看到。
+
+发布之后还会确认线上真的能用：网站根目录的 `version.txt` 是所有发布文件的指纹，CI 等到线上的 `version.txt` 变成这次构建的指纹（说明 GitHub Pages 已经换上新版本），再用 WebKit 把线上的每个应用打开检查一遍。另外每天还会定时检查一次线上网站（[`live.yml`](.github/workflows/live.yml)），这段时间没人改代码也一样，出问题会在 GitHub Actions 里显示失败。
 
 `gh-pages` 分支的结构：根目录是复习本，其他应用各占一个子文件夹。原生 JavaScript 的项目只复制运行需要的文件（`index.html`、`css/`、`js/`、`icons/`、`manifest.webmanifest`、`sw.js`），Vite 项目复制 `npm run build` 生成的 `dist/`。想在本地看看发布出去会是什么样，运行 `scripts/build-site.sh 某个目录`。

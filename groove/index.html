@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#14131a">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="律动">
+  <meta name="description" content="律动：浏览器里的音乐工作室。鼓机、钢琴卷帘、合成器、编曲和混音，所有声音由代码实时合成，可导出 WAV。电脑和 iPhone 都能用。">
+  <title>律动 · 音乐工作室</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body data-view="arrange">
+  <header class="topbar">
+    <div class="brand" aria-hidden="true"><span class="logo"></span><span class="brand-name">律动</span></div>
+    <div class="transport">
+      <button id="play" class="tbtn play" aria-label="播放" title="播放 / 停止（空格）"><svg viewBox="0 0 24 24"><path class="i-play" d="M8 5v14l11-7z"/><path class="i-stop" d="M6 6h12v12H6z"/></svg></button>
+      <button id="rewind" class="tbtn" aria-label="回到开头" title="回到开头"><svg viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg></button>
+      <button id="record" class="tbtn rec" aria-label="录制" aria-pressed="false" title="录制：播放时用键盘弹奏会写入当前片段"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="6"/></svg></button>
+      <button id="loop" class="tbtn" aria-label="循环" aria-pressed="true" title="循环播放选定小节"><svg viewBox="0 0 24 24"><path d="M7 7h10v3l4-4-4-4v3H5v6h2zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2z"/></svg></button>
+      <output id="position" class="position" aria-label="播放位置">1.1.1</output>
+    </div>
+    <div class="tempo">
+      <label class="field"><span>速度</span><input id="bpm" type="number" min="40" max="240" step="1" inputmode="numeric" aria-label="速度 BPM"></label>
+      <label class="field swing"><span>摇摆</span><input id="swing" type="range" min="0" max="0.6" step="0.01" aria-label="摇摆"></label>
+    </div>
+    <canvas id="scope" class="scope" width="160" height="36" aria-hidden="true"></canvas>
+    <div class="tools">
+      <button id="keys-btn" class="tbtn desk" aria-label="琴键" aria-pressed="false" title="显示琴键（也可以直接用电脑键盘弹）"><svg viewBox="0 0 24 24"><path d="M2 5h20v14H2zm2 2v10h3v-4h1.5V7zm5.5 0v6H11v4h2v-4h1.5V7zm7 0v6H18v4h2V7z"/></svg></button>
+      <button id="undo" class="tbtn" aria-label="撤销" title="撤销（Ctrl/⌘+Z）"><svg viewBox="0 0 24 24"><path d="M12.5 8c-2.65 0-5.05 1-6.9 2.6L2 7v9h9l-3.6-3.6A8 8 0 0 1 20.1 16l2.4-.8A10.5 10.5 0 0 0 12.5 8z"/></svg></button>
+      <button id="redo" class="tbtn" aria-label="重做" title="重做（Ctrl/⌘+Shift+Z）"><svg viewBox="0 0 24 24"><path d="M18.4 10.6A10.5 10.5 0 0 0 1.5 15.2l2.4.8A8 8 0 0 1 16.6 12.4L13 16h9V7z"/></svg></button>
+      <button id="menu-btn" class="tbtn" aria-label="菜单" aria-haspopup="true" aria-expanded="false"><svg viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg></button>
+    </div>
+    <div id="menu" class="menu" role="menu" hidden>
+      <div class="menu-title"><input id="title" maxlength="60" aria-label="曲名"></div>
+      <button role="menuitem" data-act="new">新建空白工程</button>
+      <div class="menu-sub">示例曲目</div>
+      <div id="demo-list"></div>
+      <hr>
+      <button role="menuitem" data-act="export-wav">导出 WAV 音频</button>
+      <button role="menuitem" data-act="export-loop">导出循环段 WAV</button>
+      <button role="menuitem" data-act="save-file">保存工程文件</button>
+      <button role="menuitem" data-act="open-file">打开工程文件…</button>
+      <button role="menuitem" data-act="midi">连接 MIDI 键盘</button>
+      <hr>
+      <button role="menuitem" data-act="help">使用说明</button>
+      <input id="file-input" type="file" accept=".json,application/json" hidden>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <section class="arrange" aria-label="编曲">
+      <div id="arrange-body" class="arrange-body"></div>
+    </section>
+
+    <section class="panel" aria-label="编辑面板">
+      <nav class="panel-tabs" role="tablist">
+        <button role="tab" data-tab="edit" aria-selected="true">编辑</button>
+        <button role="tab" data-tab="sound" aria-selected="false">音色</button>
+        <button role="tab" data-tab="mix" aria-selected="false">混音</button>
+      </nav>
+      <div id="view-edit" class="view view-edit" role="tabpanel"></div>
+      <div id="view-sound" class="view view-sound" role="tabpanel"></div>
+      <div id="view-mix" class="view view-mix" role="tabpanel"></div>
+    </section>
+  </main>
+
+  <div id="keys" class="keys" hidden>
+    <div class="keys-bar">
+      <span id="keys-target" class="keys-target"></span>
+      <button id="oct-down" class="chip" aria-label="降八度">− 八度</button>
+      <output id="oct" class="oct">C4</output>
+      <button id="oct-up" class="chip" aria-label="升八度">＋ 八度</button>
+      <span class="keys-hint">电脑键盘：A–K 白键 · W E T Y U 黑键 · Z / X 换八度</span>
+    </div>
+    <div id="keyboard" class="keyboard" aria-label="琴键"></div>
+  </div>
+
+  <nav class="bottom-nav" aria-label="视图">
+    <button data-view="arrange" aria-current="page"><svg viewBox="0 0 24 24"><path d="M3 5h8v4H3zm10 0h8v4h-8zM3 11h5v4H3zm7 0h11v4H10zM3 17h12v3H3z"/></svg>编曲</button>
+    <button data-view="edit"><svg viewBox="0 0 24 24"><path d="M3 4h4v4H3zm6 0h4v4H9zm6 6h4v4h-4zM3 16h4v4H3zm6-6h4v4H9zm6 6h4v4h-4z"/></svg>编辑</button>
+    <button data-view="sound"><svg viewBox="0 0 24 24"><path d="M2 12c2-6 4-6 6 0s4 6 6 0 4-6 6 0l2 .3c-2.5 7.5-6 7.5-8.5 0-1.6-4.8-2.4-4.8-4 0C7 19.5 3.5 19.5 1 12z"/></svg>音色</button>
+    <button data-view="mix"><svg viewBox="0 0 24 24"><path d="M5 3h2v8h2v3H7v7H5v-7H3v-3h2zm6 0h2v3h2v3h-2v12h-2V9H9V6h2zm6 0h2v11h2v3h-2v4h-2v-4h-2v-3h2z"/></svg>混音</button>
+    <button id="keys-toggle" class="keys-toggle" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M2 5h20v14H2zm2 2v10h3v-4h1.5V7zm5.5 0v6H11v4h2v-4h1.5V7zm7 0v6H18v4h2V7z"/></svg>琴键</button>
+  </nav>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <dialog id="help" class="help">
+    <h2>律动 · 使用说明</h2>
+    <p>所有声音都由代码实时合成，没有使用任何录音素材。</p>
+    <ul>
+      <li><b>编曲</b>：每条音轨上排列「片段」。点空白格放入当前片段，点片段选中并编辑，长按或双击片段删除。点标尺定位，在标尺上拖动设置循环区。</li>
+      <li><b>鼓机</b>：点格子开关；长按或 Shift+点击设为重音（更响）。</li>
+      <li><b>钢琴卷帘</b>：点空白处加音符（电脑上可拖出长度），点音符删除；拖动音符移动，拖右边缘改时值。手机上长按音符再拖动。打开「音阶吸附」后只会放在调内音上。</li>
+      <li><b>音色</b>：两个振荡器（可做 FM 调制）、噪声、滤波器、包络和 LFO；「拨弦/古筝」用 Karplus-Strong 物理模型实时计算。</li>
+      <li><b>混音</b>：音量、声像、混响与延迟发送、静音/独奏和电平表。</li>
+      <li><b>弹奏与录制</b>：打开琴键，或用电脑键盘 A–K 弹奏，也可连接 MIDI 键盘。按下录制再播放，弹的音会量化写入当前片段。</li>
+      <li><b>快捷键</b>：空格播放/停止，Ctrl/⌘+Z 撤销，Ctrl/⌘+Shift+Z 重做。</li>
+      <li>工程自动保存在本机浏览器里；可以导出 WAV 音频或保存工程文件。</li>
+    </ul>
+    <form method="dialog"><button class="primary">知道了</button></form>
+  </dialog>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

@@ -14,11 +14,27 @@ export function toast(message, kind = 'info', ms = 2600) {
   toastTimer = setTimeout(() => { el.className = 'toast'; }, ms);
 }
 
+let dialogSeq = 0;
+
 function dialog(build) {
   return new Promise(resolve => {
     const wrap = document.createElement('div');
     wrap.className = 'dialog-backdrop';
     wrap.innerHTML = `<div class="dialog" role="dialog" aria-modal="true">${build.html}</div>`;
+    // Screen readers announce a dialog by its title and message, and its input by the title.
+    const box = wrap.firstElementChild;
+    const heading = box.querySelector('h2');
+    if (heading) {
+      heading.id = `dialog-title-${++dialogSeq}`;
+      box.setAttribute('aria-labelledby', heading.id);
+      const input = box.querySelector('input');
+      if (input) input.setAttribute('aria-labelledby', heading.id);
+    }
+    const message = box.querySelector('h2 + p');
+    if (message) {
+      message.id = `dialog-message-${dialogSeq}`;
+      box.setAttribute('aria-describedby', message.id);
+    }
     document.body.appendChild(wrap);
     const close = value => { wrap.remove(); resolve(value); };
     wrap.addEventListener('click', e => {
