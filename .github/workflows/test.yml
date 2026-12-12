@@ -37,6 +37,9 @@ jobs:
           - app: physics
             check: npm test
             e2e: true
+          - app: groove
+            check: npm test
+            e2e: true
           - app: voxel-world
             check: npm test
             e2e: true

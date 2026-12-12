@@ -228,6 +228,9 @@ test('bank management: rename, delete a question, delete the bank', async ({ pag
   await page.goto('/#/banks');
   await page.getByTestId('bank-list').locator('a').first().tap();
   await page.getByRole('button', { name: '重命名' }).tap();
+  // Dialogs are named by their title, and the rename box is labelled by it too.
+  await expect(page.getByRole('dialog', { name: '重命名题库' })).toBeVisible();
+  await expect(page.getByRole('textbox', { name: '重命名题库' })).toBeVisible();
   await page.locator('#dialog-input').fill('常识题');
   await page.getByRole('button', { name: '保存' }).tap();
   await expect(page.getByTestId('bank-title')).toHaveText('常识题');
@@ -236,6 +239,7 @@ test('bank management: rename, delete a question, delete the bank', async ({ pag
   await expect(page.locator('.q-list > li')).toHaveCount(1);
   await page.locator('.q-list summary').first().tap();
   await page.getByRole('button', { name: '删除这道题' }).tap();
+  await expect(page.getByRole('dialog', { name: '删除这道题？' })).toHaveAccessibleDescription('它的错题记录也会删除，答题历史保留。');
   await page.getByRole('button', { name: '删除', exact: true }).tap();
   await expect(page.getByTestId('bank-count')).toHaveText('11');
 
