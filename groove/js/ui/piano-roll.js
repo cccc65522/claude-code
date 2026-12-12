@@ -6,7 +6,8 @@
 
 import { h } from './dom.js';
 import { STEPS_PER_BAR, PITCH_MIN, PITCH_MAX, noteAt, addNote, moveNote, resizeNote, removeNote } from '../core/song.js';
-import { noteName, isBlackKey, inScale, snapToScale } from '../core/theory.js';
+import { noteName, isBlackKey, inScale, snapToScale, chordInScale } from '../core/theory.js';
+import { arpeggiate } from '../core/arp.js';
 
 const KEYS_W = 52;
 const ROWS = PITCH_MAX - PITCH_MIN + 1;
@@ -106,10 +107,11 @@ export class PianoRoll {
       g.fillStyle = s % 16 === 0 ? '#5a5768' : s % 4 === 0 ? '#36343f' : '#25242e';
       g.fillRect(s * SW - (s % 16 === 0 ? 1 : 0), 0, s % 16 === 0 ? 2 : 1, hgt);
     }
+    const arp = track.arp?.on;
     for (const n of pattern.notes) {
       const x = n.step * SW + 1, y = (PITCH_MAX - n.pitch) * RH + 1;
       const nw = n.len * SW - 2, nh = RH - 2;
-      g.globalAlpha = 0.55 + 0.45 * n.vel;
+      g.globalAlpha = (arp ? 0.3 : 0.55) + (arp ? 0.25 : 0.45) * n.vel;
       g.fillStyle = track.color;
       roundRect(g, x, y, nw, nh, 3);
       g.fill();
@@ -123,6 +125,15 @@ export class PianoRoll {
         g.textBaseline = 'middle';
         g.fillText(noteName(n.pitch), x + 4, y + nh / 2);
       }
+    }
+    // With the arpeggiator on, the chords are only "held keys": show what actually plays.
+    if (arp && pattern.notes.length) {
+      g.fillStyle = '#fff';
+      g.globalAlpha = 0.9;
+      for (const n of arpeggiate(pattern.notes, this.steps, track.arp)) {
+        g.fillRect(n.step * SW + 1, (PITCH_MAX - n.pitch) * RH + RH / 2 - 2, Math.max(3, n.len * SW - 2), 4);
+      }
+      g.globalAlpha = 1;
     }
     if (this.now >= 0) {
       g.fillStyle = '#ff7a59';
@@ -160,11 +171,16 @@ export class PianoRoll {
       this.draw();
     };
 
+    // One note, or a whole chord with the chord brush; returns the notes (root first).
     const create = at => {
-      const pitch = this.snapPitch(at.pitch);
-      const note = addNote(this.pattern, { step: at.step, len: this.app.noteLen, pitch, vel: 0.8 });
-      this.app.audition(this.track, pitch);
-      return note;
+      const k = this.app.song.key;
+      const brush = this.app.brush || 'single';
+      const pitches = brush === 'single'
+        ? [this.snapPitch(at.pitch)]
+        : chordInScale(at.pitch, k.root, k.scale, brush).filter(p => p <= PITCH_MAX);
+      const notes = pitches.map(pitch => addNote(this.pattern, { step: at.step, len: this.app.noteLen, pitch, vel: 0.8 }));
+      for (const p of pitches) this.app.audition(this.track, p);
+      return notes;
     };
 
     cv.addEventListener('pointerdown', e => {
@@ -176,8 +192,9 @@ export class PianoRoll {
         if (idx >= 0) {
           startDrag(e, this.pattern.notes[idx], at);
         } else {
-          const note = create(at);
-          this.drag = { note, mode: 'resize', grab: 0, moved: true, pitch: note.pitch, created: true, from: note.step };
+          const chord = create(at);
+          const note = chord[0];
+          this.drag = { note, chord, mode: 'resize', grab: 0, moved: true, pitch: note.pitch, created: true, from: note.step };
           this.draw();
         }
         return;
@@ -220,7 +237,11 @@ export class PianoRoll {
         if (d.created && !d.resized && at.step === d.from) return; // a click's jitter isn't a resize
         d.resized = true;
         const len = Math.max(1, Math.min(this.steps - n.step, at.step - n.step + 1));
-        if (len !== n.len) { d.moved = true; n.len = len; this.draw(); }
+        if (len !== n.len) {
+          d.moved = true;
+          for (const c of d.chord || [n]) c.len = len;
+          this.draw();
+        }
       }
     });
 
@@ -231,7 +252,7 @@ export class PianoRoll {
         touchState = null;
         if (e.type === 'pointercancel') return;
         if (idx >= 0) removeNote(this.pattern, idx);
-        else { const note = create(at); this.app.noteLen = note.len; }
+        else this.app.noteLen = create(at)[0].len;
         this.draw();
         this.app.commit({ skip: 'edit' });
         return;
@@ -246,7 +267,7 @@ export class PianoRoll {
       } else if (d.mode === 'move') {
         moveNote(this.pattern, d.note, d.note.step, d.note.pitch);
       } else {
-        resizeNote(this.pattern, d.note, d.note.len);
+        for (const c of d.chord || [d.note]) resizeNote(this.pattern, c, c.len);
         this.app.noteLen = d.note.len;
       }
       this.draw();

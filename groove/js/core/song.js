@@ -5,6 +5,7 @@
 // placed on a track's timeline as clips; a clip is as long as its pattern.
 
 import { normalizePatch, presetPatch } from './patches.js';
+import { defaultArp, normalizeArp } from './arp.js';
 
 export const STEPS_PER_BAR = 16;
 export const MAX_BARS = 64;
@@ -70,7 +71,8 @@ export function makeTrack(kind, opts = {}) {
     solo: false,
     sends: { reverb: opts.reverb ?? 0.15, delay: opts.delay ?? 0 },
     patterns: [pattern],
-    clips: opts.clips || []
+    clips: opts.clips || [],
+    ...(kind === 'synth' ? { arp: opts.arp || defaultArp() } : {})
   };
 }
 
@@ -391,6 +393,7 @@ function normalizeTrack(t, i) {
     track.instrument = { type: 'drums', kit };
   } else {
     track.instrument = normalizePatch(t.instrument);
+    track.arp = normalizeArp(t.arp);
   }
   const patterns = Array.isArray(t.patterns) ? t.patterns : [];
   track.patterns = patterns.slice(0, 64).map((p, j) => normalizePattern(kind, p, j));

@@ -7,7 +7,7 @@ import {
   findPattern, addPattern, duplicatePattern, deletePattern, setPatternBars, doublePattern, clearPattern,
   transposePattern, resolveClipOverlaps, MAX_PATTERN_BARS
 } from '../core/song.js';
-import { SCALES, NOTE_NAMES } from '../core/theory.js';
+import { SCALES, NOTE_NAMES, BRUSHES } from '../core/theory.js';
 
 const LENS = [[1, '1/16'], [2, '1/8'], [4, '1/4'], [8, '1/2'], [16, '全']];
 
@@ -64,6 +64,10 @@ export class EditView {
           'aria-pressed': String(app.noteLen === n),
           onclick: e => { app.noteLen = n; for (const b of e.target.parentElement.children) b.setAttribute('aria-pressed', String(b === e.target)); }
         }, label))),
+        h('select', {
+          'aria-label': '画笔', title: '点一下放一个音，还是一整个和弦（按当前调的音阶搭建）',
+          onchange: e => { app.brush = e.target.value; }
+        }, Object.entries(BRUSHES).map(([k, name]) => h('option', { value: k, selected: app.brush === k }, `笔：${name}`))),
         h('button.chip', {
           'aria-pressed': String(app.snap),
           title: '只把音符放在调内音上',

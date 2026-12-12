@@ -115,3 +115,36 @@ test('sound and mixer views are usable at phone width', async ({ page }) => {
   const vw = await page.evaluate(() => innerWidth);
   expect(strip.x + strip.width).toBeLessThanOrEqual(vw);
 });
+
+test('share dialog and arpeggiator fit the phone; the chord brush works by tap', async ({ page }) => {
+  const problems = trackErrors(page);
+  await open(page);
+  await page.locator('#menu-btn').tap();
+  await page.getByRole('menuitem', { name: '分享链接…' }).tap();
+  const dialog = page.locator('#share');
+  await expect(dialog).toBeVisible();
+  const box = await dialog.boundingBox();
+  const vw = await page.evaluate(() => innerWidth);
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(vw);
+  await expect(page.locator('#share-copy')).toBeInViewport();
+  await page.getByRole('button', { name: '关闭' }).tap();
+
+  await page.locator('.thead .tname', { hasText: '电钢' }).tap();
+  await page.locator('.bottom-nav [data-view="sound"]').tap();
+  const card = page.locator('.card.arp');
+  await expect(card).toBeVisible();
+  await card.getByRole('button', { name: '打开琶音器' }).tap();
+  await expect(card.getByRole('button', { name: '关闭琶音器' })).toBeVisible();
+  expect(await noSideScroll(page)).toBeLessThanOrEqual(0);
+
+  await page.locator('.bottom-nav [data-view="edit"]').tap();
+  await page.getByRole('button', { name: '新建', exact: true }).tap();
+  await page.getByLabel('画笔').selectOption('triad');
+  await revealRoll(page, 1, 57);
+  const p = await rollPoint(page, 1, 57); // A in A minor -> A C E
+  await page.touchscreen.tap(p.x, p.y);
+  expect((await selected(page)).pattern.notes.map(n => n.pitch)).toEqual([57, 60, 64]);
+  expect(await noSideScroll(page)).toBeLessThanOrEqual(0);
+  expectNoProblems(problems);
+});

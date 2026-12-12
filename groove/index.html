@@ -38,6 +38,7 @@
     <div id="menu" class="menu" role="menu" hidden>
       <div class="menu-title"><input id="title" maxlength="60" aria-label="曲名"></div>
       <button role="menuitem" data-act="new">新建空白工程</button>
+      <button role="menuitem" data-act="share">分享链接…</button>
       <div class="menu-sub">示例曲目</div>
       <div id="demo-list"></div>
       <hr>
@@ -45,10 +46,13 @@
       <button role="menuitem" data-act="export-loop">导出循环段 WAV</button>
       <button role="menuitem" data-act="save-file">保存工程文件</button>
       <button role="menuitem" data-act="open-file">打开工程文件…</button>
+      <button role="menuitem" data-act="export-midi">导出 MIDI 文件</button>
+      <button role="menuitem" data-act="open-midi">导入 MIDI 文件…</button>
       <button role="menuitem" data-act="midi">连接 MIDI 键盘</button>
       <hr>
       <button role="menuitem" data-act="help">使用说明</button>
       <input id="file-input" type="file" accept=".json,application/json" hidden>
+      <input id="midi-input" type="file" accept=".mid,.midi,.kar,.rmi,audio/midi,audio/x-midi" hidden>
     </div>
   </header>
 
@@ -99,11 +103,27 @@
       <li><b>钢琴卷帘</b>：点空白处加音符（电脑上可拖出长度），点音符删除；拖动音符移动，拖右边缘改时值。手机上长按音符再拖动。打开「音阶吸附」后只会放在调内音上。</li>
       <li><b>音色</b>：两个振荡器（可做 FM 调制）、噪声、滤波器、包络和 LFO；「拨弦/古筝」用 Karplus-Strong 物理模型实时计算。</li>
       <li><b>混音</b>：音量、声像、混响与延迟发送、静音/独奏和电平表。</li>
+      <li><b>和弦笔</b>：在钢琴卷帘上方把「笔：单音」换成三和弦、七和弦或强力和弦，点一下就按当前调的音阶放下一整个和弦。</li>
+      <li><b>琶音器</b>：在「音色」里打开，片段里同时按住的音会被一个个依次弹出（上行、下行、往返、随机……），钢琴卷帘里的白线就是实际弹出的音。</li>
       <li><b>弹奏与录制</b>：打开琴键，或用电脑键盘 A–K 弹奏，也可连接 MIDI 键盘。按下录制再播放，弹的音会量化写入当前片段。</li>
       <li><b>快捷键</b>：空格播放/停止，Ctrl/⌘+Z 撤销，Ctrl/⌘+Shift+Z 重做。</li>
       <li>工程自动保存在本机浏览器里；可以导出 WAV 音频或保存工程文件。</li>
+      <li><b>MIDI 文件</b>：菜单里可以导出 .mid（库乐队、Logic、FL Studio、MuseScore 都能打开），也能导入别人的 MIDI 文件，重复的小节会自动合并成同一个片段。电脑上直接把文件拖进页面也行。</li>
+      <li><b>分享链接</b>：整首曲子压缩进一个链接，发给朋友，点开就能听、能接着改。</li>
     </ul>
     <form method="dialog"><button class="primary">知道了</button></form>
+  </dialog>
+
+  <dialog id="share" class="help share">
+    <h2>分享这首曲子</h2>
+    <p>整首曲子都压缩在这个链接里：对方点开就能听、能接着改。不经过任何服务器。</p>
+    <textarea id="share-url" readonly rows="4" aria-label="分享链接"></textarea>
+    <p id="share-size" class="share-size"></p>
+    <div class="share-actions">
+      <button id="share-copy" class="primary" type="button" autofocus>复制链接</button>
+      <button id="share-native" type="button" hidden>系统分享…</button>
+      <form method="dialog"><button>关闭</button></form>
+    </div>
   </dialog>
 
   <script type="module" src="js/app.js"></script>
