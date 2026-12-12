@@ -1,7 +1,7 @@
 // 弈 · 中国象棋 — app controller.
 
 import { Position, START_FEN, RED, BLACK, sideOf, typeOf, src, dst, sideTag } from './engine/board.js';
-import { Game, SIDE_NAME } from './engine/game.js';
+import { Game, SIDE_NAME, parseMovetext } from './engine/game.js';
 import { toChinese, fromChinese, fromIccs, toIccs, pieceName } from './engine/notation.js';
 import { LEVELS, MATE, WIN } from './engine/search.js';
 import { bookMoves } from './engine/book.js';
@@ -576,6 +576,7 @@ function moreMenu(anchor) {
   menu([
     { label: '复制棋谱', action: copyRecord },
     { label: '复制局面（FEN）', action: () => copyText(app.game.pos.toFen(), '已复制局面') },
+    { label: '导入棋谱…', action: importRecord },
     { label: '从局面开始…', action: importFen },
     { label: '全盘分析', action: analyzeGame },
     '-',
@@ -616,6 +617,35 @@ async function importFen() {
     return;
   }
   startGame({ mode: app.mode === 'puzzle' ? 'ai' : app.mode, fen: res });
+}
+
+async function importRecord() {
+  const text = await dialog({
+    title: '导入棋谱',
+    body: `<p class="note">粘贴棋谱，例如 <code>1. 炮二平五 马8进7 2. 马二进三 车9平8</code>。支持中文记谱和 h2e2 这种坐标；从局面开始的棋谱在最前面写 <code>[FEN "…"]</code>（“复制棋谱”就是这个格式）。</p><textarea class="copybox" id="record-in" spellcheck="false" autocapitalize="off"></textarea>`,
+    buttons: [{ label: '取消', value: null }, { label: '导入', primary: true, value: b => b.querySelector('textarea').value }],
+    onOpen: el => setTimeout(() => el.querySelector('textarea').focus(), 0)
+  });
+  if (!text || !text.trim()) return;
+  const { game, error } = parseMovetext(text);
+  if (error) {
+    if (!game.records.length) { toast(error, 4000); return; }
+    const ok = await dialog({
+      title: '棋谱没有读完',
+      body: `<p>${esc(error)}。</p><p>要导入能读到的前 ${game.records.length} 手吗？</p>`,
+      buttons: [{ label: '取消', value: false }, { label: '导入', value: true, primary: true }]
+    });
+    if (!ok) return;
+  }
+  stopEngine();
+  app.demo = false;
+  Object.assign(app, { mode: 'pvp', puzzleId: null, reviewIndex: null, selected: null, hint: 0, info: null, manualFlip: false });
+  app.game = game;
+  recomputeOpening();
+  board.setPosition(game.pos, { animate: false });
+  save();
+  render();
+  toast(`已导入 ${game.records.length} 手，可以复盘，或在菜单里点“全盘分析”`, 3500);
 }
 
 function help() {

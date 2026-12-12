@@ -11,7 +11,7 @@
 //   双方无进攻子力 no rooks/knights/cannons/pawns left → draw
 
 import { Position, START_FEN, RED, BLACK, sideOf, src, dst } from './board.js';
-import { toChinese, toIccs } from './notation.js';
+import { toChinese, toIccs, fromChinese, fromIccs } from './notation.js';
 
 export const SIDE_NAME = ['红方', '黑方'];
 
@@ -131,6 +131,45 @@ export class Game {
     if (data.result && !g.result && (data.result.reason === '认输' || data.result.reason === '议和')) g.result = data.result;
     return g;
   }
+}
+
+// Read a pasted game record: Chinese notation or ICCS coordinates, with or without move
+// numbers, optionally headed by [FEN "..."] (as 复制棋谱 writes it). Text after the moves
+// such as a result line is ignored. Returns { game } or { game, error } where `game`
+// holds the moves read before the first one that failed.
+export function parseMovetext(text) {
+  let fen = START_FEN;
+  const m = text.match(/\[FEN\s+"([^"]+)"\]/i);
+  if (m) fen = m[1];
+  let game;
+  try {
+    game = new Game(fen);
+  } catch (e) {
+    return { game: new Game(), error: `局面有误：${e.message}` };
+  }
+  const body = text
+    .replace(/\[[^\]]*\]/g, ' ')                 // headers
+    .replace(/\{[^}]*\}|（[^）]*）|\([^)]*\)/g, ' ')  // comments
+    .replace(/\d+\s*[.、．:：]/g, ' ')              // move numbers "1." "1、"
+    .replace(/……|\.\.\.|…/g, ' ');
+  const tokens = [];
+  for (const raw of body.split(/[\s,，;；。]+/)) {
+    if (!raw) continue;
+    if (/[胜负和]|^[*]$|^(1-0|0-1|1\/2-1\/2)$/.test(raw)) break; // result: stop
+    if (/^[a-i]\d-?[a-i]\d$/i.test(raw)) { tokens.push(raw); continue; }
+    // "炮二平五马8进7" without spaces: Chinese moves are four characters each.
+    const chars = [...raw];
+    if (chars.length > 4 && chars.length % 4 === 0) for (let i = 0; i < chars.length; i += 4) tokens.push(chars.slice(i, i + 4).join(''));
+    else tokens.push(raw);
+  }
+  for (const [i, t] of tokens.entries()) {
+    if (game.result) return { game, error: `第 ${i + 1} 手“${t}”之前对局已经结束（${game.result.text}）` };
+    const mv = /^[a-i]\d-?[a-i]\d$/i.test(t) ? fromIccs(t) : fromChinese(game.pos, t);
+    if (mv === null || !game.legalMoves().includes(mv)) return { game, error: `第 ${i + 1} 手“${t}”不是合法着法` };
+    game.play(mv);
+  }
+  if (!tokens.length) return { game, error: '没有读到着法' };
+  return { game };
 }
 
 export { sideOf, src, dst };

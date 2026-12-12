@@ -204,3 +204,29 @@ test('whole-game analysis marks a blunder, suggests the better move, and the gra
   await expect(page.locator('#moves .mv[data-grade]')).toHaveCount(0);
   expectNoProblems(problems);
 });
+
+test('import a pasted record, then analyse it', async ({ page }) => {
+  const problems = trackErrors(page);
+  await open(page);
+  await start(page, { mode: 'ai', humanSide: 0, levelId: 'novice' });
+  await page.click('[data-cmd=menu]');
+  await page.getByRole('menuitem', { name: '导入棋谱…' }).click();
+  await page.locator('#record-in').fill('1. 炮二平五 马8进7\n2. 马二进三 车9平8\n3. 车一平二');
+  await page.getByRole('button', { name: '导入' }).click();
+  expect(await movetext(page)).toBe('1. 炮二平五 马8进7\n2. 马二进三 车9平8\n3. 车一平二');
+  await expect(page.locator('#toast')).toContainText('已导入 5 手');
+  // Imported games are two-player: the computer does not jump in.
+  expect(await page.evaluate(() => window.__xq.app.mode)).toBe('pvp');
+  // A record with a bad move offers to keep what was read.
+  await page.click('[data-cmd=menu]');
+  await page.getByRole('menuitem', { name: '导入棋谱…' }).click();
+  await page.locator('#record-in').fill('炮二平五 马8进7 车一进九');
+  await page.getByRole('button', { name: '导入' }).click();
+  await expect(page.locator('.modal')).toContainText('第 3 手“车一进九”不是合法着法');
+  await page.locator('.modal').getByRole('button', { name: '导入' }).click();
+  expect(await plies(page)).toBe(2);
+  await page.click('[data-cmd=menu]');
+  await page.getByRole('menuitem', { name: '全盘分析' }).click();
+  await expect(page.locator('#report .sum')).toBeVisible({ timeout: 15000 });
+  expectNoProblems(problems);
+});
