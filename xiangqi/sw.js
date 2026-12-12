@@ -4,7 +4,7 @@ const CACHE = 'yi-xiangqi-v2';
 const CORE = [
   './', 'index.html', 'css/app.css', 'manifest.webmanifest', 'icons/icon.svg', 'icons/apple-touch-icon.png',
   'js/app.js', 'js/engine/board.js', 'js/engine/eval.js', 'js/engine/notation.js', 'js/engine/game.js',
-  'js/engine/book.js', 'js/engine/search.js', 'js/engine/puzzles.js', 'js/engine/worker.js', 'js/engine/analysis.js',
+  'js/engine/book.js', 'js/engine/search.js', 'js/engine/puzzles.js', 'js/engine/worker.js', 'js/engine/analysis.js', 'js/engine/clock.js',
   'js/ui/board-view.js', 'js/ui/engine-client.js', 'js/ui/ui.js', 'js/ui/sound.js'
 ];
 

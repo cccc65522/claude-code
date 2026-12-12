@@ -230,3 +230,32 @@ test('import a pasted record, then analyse it', async ({ page }) => {
   await expect(page.locator('#report .sum')).toBeVisible({ timeout: 15000 });
   expectNoProblems(problems);
 });
+
+test('timed game: clocks run, the increment is added, and a flag fall ends the game', async ({ page }) => {
+  const problems = trackErrors(page);
+  await open(page);
+  // Choose the time control in the new-game dialog.
+  await page.click('[data-cmd=new]');
+  await page.locator('.modal [name=mode][value=pvp]').check();
+  await page.locator('.modal [name=time][value="3+2"]').check();
+  await page.getByRole('button', { name: '开始' }).click();
+  const red = page.locator('.player .clock[data-side="0"]');
+  const black = page.locator('.player .clock[data-side="1"]');
+  await expect(red).toBeVisible();
+  await expect(black).toHaveText('3:00');
+  await expect(red).toHaveClass(/running/);
+  await page.locator('#move-text').fill('炮二平五');
+  await page.locator('#move-text').press('Enter');
+  await expect(black).toHaveClass(/running/);
+  await expect(red).not.toHaveClass(/running/);
+  await expect(red).toHaveText('3:02'); // three minutes, minus a moment, plus 2 s
+  // Black is nearly out of time.
+  await page.evaluate(() => { const c = window.__xq.app.clock; c.remaining[1] = 600; c.since = performance.now(); });
+  await expect(page.locator('.modal')).toContainText('红方胜（黑方超时）', { timeout: 5000 });
+  await expect(black).toHaveText('0:00.0');
+  // The result and the stopped clocks survive a reload.
+  await page.reload();
+  await page.waitForFunction(() => window.__xq);
+  expect(await page.evaluate(() => window.__xq.app.game.result.reason)).toBe('超时');
+  expectNoProblems(problems);
+});

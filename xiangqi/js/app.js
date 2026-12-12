@@ -7,6 +7,7 @@ import { LEVELS, MATE, WIN } from './engine/search.js';
 import { bookMoves } from './engine/book.js';
 import { PUZZLES } from './engine/puzzles.js';
 import { GRADES } from './engine/analysis.js';
+import { Clock, TIME_CONTROLS, formatClock } from './engine/clock.js';
 import { BoardView } from './ui/board-view.js';
 import { EngineClient } from './ui/engine-client.js';
 import { dialog, menu, toast, esc } from './ui/ui.js';
@@ -24,6 +25,8 @@ const app = {
   mode: 'ai',          // 'ai' | 'pvp' | 'puzzle'
   humanSide: RED,
   levelId: 'medium',
+  timeId: 'none',
+  clock: null,        // Clock while a timed game is on
   puzzleId: null,
   solved: [],
   manualFlip: false,
@@ -49,6 +52,7 @@ const board = new BoardView($('board'), {
   onDragCancel: () => render()
 });
 
+const now = () => performance.now();
 const level = () => LEVELS.find(l => l.id === app.levelId) || LEVELS[2];
 const puzzle = () => PUZZLES.find(p => p.id === app.puzzleId) || null;
 const engineSide = () => (app.mode === 'pvp' ? null : app.humanSide ^ 1);
@@ -61,7 +65,7 @@ function save() {
       game: app.game.toJSON(), mode: app.mode, humanSide: app.humanSide, levelId: app.levelId,
       puzzleId: app.puzzleId, solved: app.solved, manualFlip: app.manualFlip,
       showAnalysis: app.showAnalysis, sound: sound.enabled,
-      analysis: currentAnalysis()
+      analysis: currentAnalysis(), timeId: app.timeId, clock: app.clock ? app.clock.toJSON(now()) : null
     }));
   } catch { /* private mode: fine */ }
 }
@@ -75,8 +79,9 @@ function load() {
       mode: s.mode || 'ai', humanSide: s.humanSide ?? RED, levelId: s.levelId || 'medium',
       puzzleId: s.puzzleId || null, solved: s.solved || [], manualFlip: !!s.manualFlip,
       showAnalysis: s.showAnalysis !== false,
-      analysis: s.analysis || null
+      analysis: s.analysis || null, timeId: s.timeId || 'none'
     });
+    app.clock = s.clock && !app.game.result ? new Clock(s.clock) : null;
     sound.enabled = s.sound !== false;
   } catch {
     app.game = new Game();
@@ -136,6 +141,7 @@ function playMove(mv) {
   if (book) app.opening = book.name;
   const rec = g.play(mv);
   if (!rec) return null;
+  if (app.clock) { if (g.result) app.clock.stop(now()); else app.clock.press(now()); }
   board.setPosition(g.pos, { mv });
   playSound(g.result ? 'check' : rec.check ? 'check' : rec.captured ? 'capture' : 'move');
   app.selected = null;
@@ -170,7 +176,12 @@ async function engineMove() {
   app.thinking = true;
   app.info = null;
   render();
-  const lvl = app.mode === 'puzzle' ? DEFENSE_LEVEL : level();
+  let lvl = app.mode === 'puzzle' ? DEFENSE_LEVEL : level();
+  if (app.clock) {
+    // Don't let a long think lose on time: spend about 1/25 of what's left plus half the increment.
+    const left = app.clock.left(g.side, now());
+    lvl = { ...lvl, timeMs: Math.max(100, Math.min(lvl.timeMs, left / 25 + app.clock.inc / 2)), book: lvl.book && left > 5000 };
+  }
   try {
     const started = performance.now();
     const res = await engine.think({
@@ -214,6 +225,7 @@ function undo() {
   if (app.mode !== 'pvp') while (g.records.length && g.side !== app.humanSide) g.undo();
   recomputeOpening();
   board.setPosition(g.pos, { animate: false });
+  resumeClock();
   save();
   render();
   maybeEngine();
@@ -275,10 +287,12 @@ async function resign() {
   gameOver();
 }
 
-function startGame({ mode = app.mode, humanSide = app.humanSide, levelId = app.levelId, fen = START_FEN, puzzleId = null } = {}) {
+function startGame({ mode = app.mode, humanSide = app.humanSide, levelId = app.levelId, fen = START_FEN, puzzleId = null, timeId = app.timeId } = {}) {
   stopEngine();
   app.demo = false;
-  Object.assign(app, { mode, humanSide, levelId, puzzleId, reviewIndex: null, selected: null, hint: 0, info: null, opening: '' });
+  Object.assign(app, { mode, humanSide, levelId, puzzleId, timeId, reviewIndex: null, selected: null, hint: 0, info: null, opening: '' });
+  const tc = TIME_CONTROLS.find(t => t.id === timeId);
+  app.clock = mode !== 'puzzle' && tc && tc.base ? new Clock(tc) : null;
   app.manualFlip = false;
   try {
     app.game = new Game(fen);
@@ -287,10 +301,56 @@ function startGame({ mode = app.mode, humanSide = app.humanSide, levelId = app.l
     app.game = new Game();
   }
   board.setPosition(app.game.pos, { animate: false });
+  resumeClock();
   save();
   render();
   maybeEngine();
 }
+
+// ---------- clock ----------
+
+// Run the clock for the side to move, unless the game is over or paused for analysis.
+function resumeClock() {
+  const c = app.clock;
+  if (!c) return;
+  if (app.game.result || app.analyzing || app.demo) { c.stop(now()); return; }
+  if (c.side !== app.game.side) c.start(app.game.side, now());
+}
+
+function renderClocks() {
+  const c = app.clock;
+  document.querySelectorAll('.player .clock').forEach(el => {
+    if (!c) { el.hidden = true; return; }
+    const side = Number(el.dataset.side);
+    const left = c.left(side, now());
+    el.hidden = false;
+    el.textContent = formatClock(left);
+    el.classList.toggle('running', c.side === side);
+    el.classList.toggle('low', left < 30000);
+  });
+}
+
+setInterval(() => {
+  const c = app.clock;
+  if (!c || c.side === null) return;
+  const flag = c.flagged(now());
+  if (flag !== null && !app.game.result) {
+    stopEngine();
+    c.stop(now());
+    app.game.timeout(flag);
+    app.reviewIndex = null;
+    app.selected = null;
+    board.setPosition(app.game.pos, { animate: false });
+    playSound('check');
+    save();
+    gameOver();
+    return;
+  }
+  renderClocks();
+}, 100);
+
+// Leaving the page saves the clock; coming back doesn't charge the time away.
+addEventListener('pagehide', () => save());
 
 async function newGameDialog() {
   const body = document.createElement('div');
@@ -304,7 +364,10 @@ async function newGameDialog() {
       <label class="chip"><input type="radio" name="side" value="1"> 黑方</label></fieldset>
     <fieldset class="ai-only"><legend>难度</legend>
       ${LEVELS.map(l => `<label class="chip"><input type="radio" name="level" value="${l.id}"> ${l.name}</label>`).join('')}
-      <p class="note" id="level-note"></p></fieldset>`;
+      <p class="note" id="level-note"></p></fieldset>
+    <fieldset><legend>计时</legend>
+      ${TIME_CONTROLS.map(t => `<label class="chip"><input type="radio" name="time" value="${t.id}"> ${t.name}</label>`).join('')}
+      <p class="note">时间用完判负；对方没有进攻子力时判和。</p></fieldset>`;
   const notes = {
     novice: '只看两步，还会犯错，适合刚学会规则。', easy: '看四步左右，会用开局库。', medium: '每步约 1 秒，业余爱好者水平。',
     hard: '每步约 3 秒，会主动找杀。', master: '每步约 8 秒，全力计算。'
@@ -317,6 +380,7 @@ async function newGameDialog() {
   body.querySelector(`[name=mode][value=${app.mode === 'pvp' ? 'pvp' : 'ai'}]`).checked = true;
   body.querySelector(`[name=side][value="${app.humanSide}"]`).checked = true;
   body.querySelector(`[name=level][value=${app.levelId}]`).checked = true;
+  (body.querySelector(`[name=time][value="${app.timeId}"]`) || body.querySelector('[name=time]')).checked = true;
   body.addEventListener('change', sync);
   sync();
   const res = await dialog({
@@ -327,7 +391,8 @@ async function newGameDialog() {
       value: b => ({
         mode: b.querySelector('[name=mode]:checked').value,
         humanSide: Number(b.querySelector('[name=side]:checked').value),
-        levelId: b.querySelector('[name=level]:checked').value
+        levelId: b.querySelector('[name=level]:checked').value,
+        timeId: b.querySelector('[name=time]:checked').value
       })
     }]
   });
@@ -397,6 +462,8 @@ async function showSolution(pz) {
 async function gameOver() {
   const g = app.game;
   const r = g.result;
+  app.clock?.stop(now());
+  save();
   render();
   if (app.mode === 'puzzle') {
     const pz = puzzle();
@@ -479,6 +546,7 @@ async function analyzeGame() {
   const token = app.busyToken;
   const key = gameKey();
   app.analyzing = { done: 0, total: g.records.length + 1 };
+  resumeClock(); // pauses it: analysing mid-game shouldn't cost anyone time
   render();
   $('report').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   try {
@@ -488,6 +556,7 @@ async function analyzeGame() {
     });
     if (token !== app.busyToken) return;
     app.analyzing = null;
+    resumeClock();
     app.analysis = { key, ...res };
     save();
     const s = res.summary;
@@ -499,6 +568,7 @@ async function analyzeGame() {
   } catch (e) {
     if (token !== app.busyToken) return;
     app.analyzing = null;
+    resumeClock();
     if (!e.cancelled) toast(`分析出错：${e.message}`);
     render();
   }
@@ -506,6 +576,7 @@ async function analyzeGame() {
 
 function cancelAnalysis() {
   stopEngine();
+  resumeClock();
   render();
   maybeEngine();
 }
@@ -641,6 +712,7 @@ async function importRecord() {
   app.demo = false;
   Object.assign(app, { mode: 'pvp', puzzleId: null, reviewIndex: null, selected: null, hint: 0, info: null, manualFlip: false });
   app.game = game;
+  app.clock = null;
   recomputeOpening();
   board.setPosition(game.pos, { animate: false });
   save();
@@ -709,8 +781,10 @@ function renderPlayers() {
     }
     if (g.result && isLive() && g.result.winner === side) status = '<span class="status win">胜</span>';
     el.innerHTML = `<span class="dot ${side === RED ? 'red' : 'black'}"></span><span class="name">${esc(playerLabel(side))}</span>${status}
-      <span class="caps">${caps.map(pc => `<span class="cap ${sideOf(pc) === RED ? 'red' : 'black'}">${pieceName(pc)}</span>`).join('')}</span>`;
+      <span class="caps">${caps.map(pc => `<span class="cap ${sideOf(pc) === RED ? 'red' : 'black'}">${pieceName(pc)}</span>`).join('')}</span>
+      <span class="clock" data-side="${side}" role="timer" aria-label="${SIDE_NAME[side]}剩余时间" hidden></span>`;
   }
+  renderClocks();
 }
 
 function renderMoves() {
@@ -909,6 +983,7 @@ document.addEventListener('keydown', e => {
 
 load();
 recomputeOpening();
+resumeClock();
 board.setPosition(app.game.pos, { animate: false });
 render();
 maybeEngine();

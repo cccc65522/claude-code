@@ -9,6 +9,7 @@
 //   重复局面 any other repetition    → draw
 //   60 回合自然限着 120 plies without a capture → draw
 //   双方无进攻子力 no rooks/knights/cannons/pawns left → draw
+//   超时 flag fall                 → loses, or a draw if the opponent has no attacking pieces
 
 import { Position, START_FEN, RED, BLACK, sideOf, src, dst } from './board.js';
 import { toChinese, toIccs, fromChinese, fromIccs } from './notation.js';
@@ -96,6 +97,14 @@ export class Game {
     this.result = { winner: side ^ 1, reason: '认输', text: `${SIDE_NAME[side ^ 1]}胜（${SIDE_NAME[side]}认输）` };
   }
 
+  // `side` ran out of time. It loses, unless the opponent has nothing left to mate with.
+  timeout(side) {
+    if (this.result) return;
+    this.result = this.pos.attackers(side ^ 1) === 0
+      ? { winner: null, reason: '超时', text: `和棋（${SIDE_NAME[side]}超时，但${SIDE_NAME[side ^ 1]}没有进攻子力）` }
+      : { winner: side ^ 1, reason: '超时', text: `${SIDE_NAME[side ^ 1]}胜（${SIDE_NAME[side]}超时）` };
+  }
+
   agreeDraw() {
     if (!this.result) this.result = { winner: null, reason: '议和', text: '和棋（双方议和）' };
   }
@@ -128,7 +137,7 @@ export class Game {
       const mv = g.legalMoves().find(m => toIccs(m) === iccs);
       if (mv === undefined || !g.play(mv)) break;
     }
-    if (data.result && !g.result && (data.result.reason === '认输' || data.result.reason === '议和')) g.result = data.result;
+    if (data.result && !g.result && ['认输', '议和', '超时'].includes(data.result.reason)) g.result = data.result;
     return g;
   }
 }
