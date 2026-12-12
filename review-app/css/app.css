@@ -18,6 +18,10 @@
   --bad: #D70015;
   --bad-bg: #FDECEC;
   --bad-line: #FF3B30;
+  /* Behind white text (danger and success buttons, right/wrong answer keys): the iOS red and green
+     lines are only 3.5:1 and 2.2:1 with white, these are 5.4:1 and 5.3:1. Same in dark mode. */
+  --bad-fill: #D70015;
+  --ok-fill: #1E7B34;
   --warn: #9A5B00;
   --warn-bg: #FFF4E0;
   --shadow: 0 1px 2px rgba(0, 0, 0, .04);
@@ -146,8 +150,8 @@ h1, h2, p { margin: 0; }
 .btn:disabled { opacity: .4; cursor: default; }
 .btn.block { display: flex; width: 100%; }
 .btn.primary { background: var(--accent-fill); color: #fff; }
-.btn.danger { background: var(--bad-line); color: #fff; }
-.btn.success { background: var(--ok-line); color: #fff; }
+.btn.danger { background: var(--bad-fill); color: #fff; }
+.btn.success { background: var(--ok-fill); color: #fff; }
 .btn.danger-text { color: var(--bad); }
 .btn.small { min-height: 36px; padding: 6px 12px; font-size: 14px; border-radius: 10px; }
 .btn.big { min-height: 54px; font-size: 18px; }
@@ -335,9 +339,9 @@ body.immersive .view { padding-bottom: 0; }
 .option.picked { border-color: var(--accent); background: var(--accent-soft); }
 .option.picked .opt-key { background: var(--accent-fill); color: #fff; }
 .option.right { border-color: var(--ok-line); background: var(--ok-bg); }
-.option.right .opt-key { background: var(--ok-line); color: #fff; }
+.option.right .opt-key { background: var(--ok-fill); color: #fff; }
 .option.wrong { border-color: var(--bad-line); background: var(--bad-bg); }
-.option.wrong .opt-key { background: var(--bad-line); color: #fff; }
+.option.wrong .opt-key { background: var(--bad-fill); color: #fff; }
 .option.dim { opacity: .6; }
 .options.judge { grid-template-columns: 1fr 1fr; }
 .options.judge .option { justify-content: center; align-items: center; min-height: 64px; }
