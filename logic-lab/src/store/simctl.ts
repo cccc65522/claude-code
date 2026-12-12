@@ -6,7 +6,7 @@ import { compile, findCircuit, type Netlist } from '../engine/compile.ts';
 import { KIND_NAME, partSpec } from '../engine/parts.ts';
 import { Simulator } from '../engine/sim.ts';
 import type { PartKind, Project } from '../engine/types.ts';
-import { VZ, type Val } from '../engine/values.ts';
+import { busNumber, VZ, type Val } from '../engine/values.ts';
 
 export interface WaveSignal {
   id: string;
@@ -15,6 +15,8 @@ export interface WaveSignal {
   pin: string;
   /** Probe on a wire rather than a part. */
   wire?: string;
+  /** Bits of a bus signal (number inputs and displays); absent for one-bit signals. */
+  width?: number;
 }
 
 export interface WaveSample {
@@ -23,6 +25,8 @@ export interface WaveSample {
   /** Delta step within the tick (only in step-by-step mode). */
   d: number;
   v: Record<string, Val>;
+  /** Bus signals: the number on the bus, or -1 when some bit is not a clean 0/1. */
+  n: Record<string, number>;
 }
 
 export const MAX_SAMPLES = 400;
@@ -30,8 +34,8 @@ export const SPEEDS = [1, 2, 4, 8, 16, 32, 64, 128, 512, 2048];
 
 type Listener = () => void;
 
-const SOURCE_KINDS: PartKind[] = ['in', 'button', 'clock'];
-const SINK_KINDS: PartKind[] = ['out', 'led'];
+const SOURCE_KINDS: PartKind[] = ['in', 'button', 'clock', 'bin'];
+const SINK_KINDS: PartKind[] = ['out', 'led', 'num'];
 
 class SimController {
   sim: Simulator;
@@ -55,6 +59,10 @@ class SimController {
   private carryTicks = 0;
   /** Called when the simulation itself wants the inputs persisted (e.g. after toggles). */
   onInputsChanged: (() => void) | null = null;
+  /** Checked after every tick while running; returning true pauses (breakpoints). */
+  breakIf: ((sim: Simulator) => boolean) | null = null;
+  /** Set when a breakpoint paused the run, until the next start. */
+  stoppedAtBreak = false;
 
   constructor() {
     this.nl = compile({ version: 1, main: { id: 'main', name: '', parts: [], wires: [] }, chips: [] });
@@ -98,12 +106,16 @@ class SimController {
     const pos = (a: (typeof roots)[number], b: (typeof roots)[number]) => a.part.y - b.part.y || a.part.x - b.part.x;
     const sources = roots.filter((c) => SOURCE_KINDS.includes(c.kind)).sort(pos);
     const sinks = roots.filter((c) => SINK_KINDS.includes(c.kind)).sort(pos);
-    this.signals = [...sources, ...sinks].map((c) => ({
-      id: c.part.id,
-      kind: c.kind,
-      label: c.part.label?.trim() || KIND_NAME[c.kind],
-      pin: SOURCE_KINDS.includes(c.kind) ? 'o' : 'i'
-    }));
+    this.signals = [...sources, ...sinks].map((c) => {
+      const width = c.kind === 'bin' ? c.outs.length : c.kind === 'num' ? c.ins.length : 1;
+      return {
+        id: c.part.id,
+        kind: c.kind,
+        label: c.part.label?.trim() || KIND_NAME[c.kind],
+        pin: SOURCE_KINDS.includes(c.kind) ? 'o' : 'i',
+        ...(width > 1 ? { width } : {})
+      };
+    });
     const circuit = this.project ? findCircuit(this.project, this.editing) : undefined;
     const probes = this.probes.get(this.editing);
     if (!circuit || !probes) return;
@@ -135,10 +147,15 @@ class SimController {
 
   private sample(): void {
     const v: Record<string, Val> = {};
-    for (const s of this.signals) v[s.id] = s.wire ? this.wireValue(s.wire) : this.sim.pinValue(s.id, s.pin);
+    const n: Record<string, number> = {};
+    for (const s of this.signals) {
+      if (s.width) n[s.id] = busNumber(this.sim.busValue(s.id, s.pin, s.width)) ?? -1;
+      else v[s.id] = s.wire ? this.wireValue(s.wire) : this.sim.pinValue(s.id, s.pin);
+    }
     const last = this.samples[this.samples.length - 1];
-    if (last && last.t === this.sim.time && last.d === this.deltaInTick && this.signals.every((s) => last.v[s.id] === v[s.id])) return;
-    this.samples.push({ t: this.sim.time, d: this.deltaInTick, v });
+    const same = (smp: WaveSample) => this.signals.every((s) => (s.width ? smp.n[s.id] === n[s.id] : smp.v[s.id] === v[s.id]));
+    if (last && last.t === this.sim.time && last.d === this.deltaInTick && same(last)) return;
+    this.samples.push({ t: this.sim.time, d: this.deltaInTick, v, n });
     if (this.samples.length > MAX_SAMPLES) this.samples.splice(0, this.samples.length - MAX_SAMPLES);
   }
 
@@ -176,6 +193,20 @@ class SimController {
     this.onInputsChanged?.();
   }
 
+  /** Set a number input (masked to its width). */
+  setNumber(partId: string, value: number): void {
+    if (!this.sim.setInput(partId, Math.max(0, Math.floor(value)))) return;
+    this.deltaInTick = 0;
+    this.settleNow();
+    this.notify();
+    this.onInputsChanged?.();
+  }
+
+  /** Bits of a pin of the circuit on screen: one value for a plain pin, one per bit for a bus. */
+  pinBits(path: string, pin: string, width: number): Val[] {
+    return width === 1 ? [this.sim.pinValue(path, pin)] : this.sim.busValue(path, pin, width);
+  }
+
   setButton(partId: string, down: boolean): void {
     if (!this.sim.setInput(partId, down ? 1 : 0)) return;
     this.deltaInTick = 0;
@@ -183,7 +214,7 @@ class SimController {
     this.notify();
   }
 
-  inputValues(): Record<string, 0 | 1> {
+  inputValues(): Record<string, number> {
     return this.sim.inputValues();
   }
 
@@ -228,8 +259,31 @@ class SimController {
     this.notify();
   }
 
+  /** Type characters into a keyboard part. */
+  typeKeys(path: string, text: string): void {
+    if (!this.sim.typeKeys(path, text)) return;
+    this.settleNow();
+    this.notify();
+  }
+
+  /** Run exactly one cycle of the given clock (until it has risen and fallen again). */
+  stepCycle(clockPath: string): void {
+    let rose = false;
+    for (let i = 0; i < 256; i++) {
+      const before = this.sim.pinValue(clockPath, 'o');
+      this.sim.tick();
+      this.deltaInTick = 0;
+      this.sample();
+      const after = this.sim.pinValue(clockPath, 'o');
+      if (before !== 1 && after === 1) rose = true;
+      if (rose && after === 0) break;
+    }
+    this.notify();
+  }
+
   setRunning(on: boolean): void {
     this.running = on;
+    if (on) this.stoppedAtBreak = false;
     if (on) this.ensureLoop();
     this.notify();
   }
@@ -282,6 +336,11 @@ class SimController {
           this.sim.tick();
           this.sample();
           changed = true;
+          if (this.breakIf?.(this.sim)) {
+            this.running = false;
+            this.stoppedAtBreak = true;
+            break;
+          }
         }
       }
       if (changed) this.notify();

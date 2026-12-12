@@ -37,6 +37,10 @@ export class Simulator {
   readonly cnt: Int32Array;
   /** Storage of registers (one value per bit) and RAMs (word-major), by component index. */
   readonly mem = new Map<number, Uint8Array>();
+  /** Text written to each terminal, by component index (character codes). */
+  readonly screens = new Map<number, number[]>();
+  /** Characters typed and not yet read, per keyboard. */
+  readonly keyQueues = new Map<number, number[]>();
   time = 0;
   /** True when the last settle hit the step limit. */
   oscillating = false;
@@ -67,12 +71,19 @@ export class Simulator {
 
     nl.comps.forEach((c, i) => {
       if (c.kind === 'in') this.q[i] = c.part.value === 1 ? 1 : 0;
+      if (c.kind === 'bin') this.q[i] = (c.part.num ?? 0) & ((1 << c.outs.length) - 1);
       if (c.kind === 'reg' || c.kind === 'ram') this.mem.set(i, new Uint8Array(memSize(c)));
+      if (c.kind === 'term') this.screens.set(i, []);
+      if (c.kind === 'kbd') this.keyQueues.set(i, []);
       const old = carry ? carry.nl.compByPath.get(c.path) : undefined;
       if (carry && old !== undefined && carry.nl.comps[old].kind === c.kind) {
         this.q[i] = carry.q[old];
         this.prevClk[i] = carry.prevClk[old];
         this.cnt[i] = carry.cnt[old];
+        const oldQueue = carry.keyQueues.get(old);
+        if (oldQueue && c.kind === 'kbd') this.keyQueues.set(i, oldQueue.slice());
+        const oldScreen = carry.screens.get(old);
+        if (oldScreen && c.kind === 'term') this.screens.set(i, oldScreen.slice());
         const oldMem = carry.mem.get(old);
         if (oldMem && oldMem.length === memSize(c)) this.mem.set(i, oldMem.slice());
         const oc = carry.nl.comps[old];
@@ -88,11 +99,13 @@ export class Simulator {
   /** Clear all state: flip-flops to 0, clocks to the start of their cycle, gates unknown. */
   reset(): void {
     this.nl.comps.forEach((c, i) => {
-      if (c.kind !== 'in') this.q[i] = 0;
+      if (c.kind !== 'in' && c.kind !== 'bin') this.q[i] = 0;
       this.prevClk[i] = VX;
       this.cnt[i] = 0;
     });
     for (const m of this.mem.values()) m.fill(0);
+    for (const s of this.screens.values()) s.length = 0;
+    for (const q of this.keyQueues.values()) q.length = 0;
     this.slotVal.fill(VX);
     this.primeSources();
     for (let n = 0; n < this.nl.netCount; n++) this.netVal[n] = this.resolveNet(n);
@@ -107,6 +120,7 @@ export class Simulator {
     this.nl.comps.forEach((c, i) => {
       if (c.kind === 'in' || c.kind === 'button' || c.kind === 'clock') this.slotVal[c.outBase] = this.q[i];
       else if (c.kind === 'const') this.slotVal[c.outBase] = c.part.value === 1 ? V1 : V0;
+      else if (c.kind === 'bin') for (let k = 0; k < c.outs.length; k++) this.slotVal[c.outBase + k] = (this.q[i] >> k) & 1;
     });
   }
 
@@ -136,12 +150,13 @@ export class Simulator {
     return this.nl.compByPath.get(path);
   }
 
-  /** Set an input switch (or press/release a button). Does not settle. */
-  setInput(path: string, v: 0 | 1): boolean {
+  /** Set an input switch, press/release a button, or set a number input. Does not settle. */
+  setInput(path: string, value: number): boolean {
     const i = this.nl.compByPath.get(path);
     if (i === undefined) return false;
     const c = this.nl.comps[i];
-    if (c.kind !== 'in' && c.kind !== 'button') return false;
+    if (c.kind !== 'in' && c.kind !== 'button' && c.kind !== 'bin') return false;
+    const v = c.kind === 'bin' ? value & ((1 << c.outs.length) - 1) : value ? 1 : 0;
     if (this.q[i] !== v) {
       this.q[i] = v;
       this.schedule(i);
@@ -149,16 +164,16 @@ export class Simulator {
     return true;
   }
 
-  getInput(path: string): 0 | 1 | undefined {
+  getInput(path: string): number | undefined {
     const i = this.nl.compByPath.get(path);
-    return i === undefined ? undefined : (this.q[i] as 0 | 1);
+    return i === undefined ? undefined : this.q[i];
   }
 
-  /** Values of all root-level input switches, keyed by part id. */
-  inputValues(): Record<string, 0 | 1> {
-    const out: Record<string, 0 | 1> = {};
+  /** Values of all root-level input switches and number inputs, keyed by part id. */
+  inputValues(): Record<string, number> {
+    const out: Record<string, number> = {};
     this.nl.comps.forEach((c, i) => {
-      if (c.root && c.kind === 'in') out[c.part.id] = this.q[i] as 0 | 1;
+      if (c.root && (c.kind === 'in' || c.kind === 'bin')) out[c.part.id] = this.q[i];
     });
     return out;
   }
@@ -166,6 +181,14 @@ export class Simulator {
   pinValue(partId: string, pin: string): Val {
     const n = this.nl.pinNet.get(`${partId}:${pin}`);
     return n === undefined ? VZ : (this.netVal[n] as Val);
+  }
+
+  /** Values of the bits of a bus pin, bit 0 first. */
+  busValue(partId: string, pin: string, width: number): Val[] {
+    return Array.from({ length: width }, (_, i) => {
+      const n = this.nl.pinNet.get(`${partId}:${pin}#${i}`);
+      return n === undefined ? VZ : (this.netVal[n] as Val);
+    });
   }
 
   // -------------------------------------------------------------------------
@@ -180,7 +203,7 @@ export class Simulator {
     for (const i of batch) {
       this.queued[i] = 0;
       const c = nl.comps[i];
-      if (c.outs.length === 0) continue;
+      if (c.outs.length === 0 && c.kind !== 'term') continue; // sinks have nothing to compute (a terminal has state)
       this.evaluate(i, c, touched);
     }
     let changed = 0;
@@ -352,6 +375,34 @@ export class Simulator {
         for (let k = 0; k < d; k++) this.out(c, k, m[k] as Val, touched);
         return;
       }
+      case 'kbd': {
+        // Pins in: ack, c. Out: d0..d7, rdy. The first queued key is on D; ACK at a rising edge consumes it.
+        const queue = this.keyQueues.get(i)!;
+        const clk = asLogic(this.inVal(c, 1));
+        const rising = this.prevClk[i] === 0 && clk === 1;
+        this.prevClk[i] = clk;
+        if (rising && asLogic(this.inVal(c, 0)) === 1) queue.shift();
+        const key = queue[0] ?? 0;
+        for (let k = 0; k < 8; k++) this.out(c, k, ((key >> k) & 1) as Val, touched);
+        this.out(c, 8, queue.length ? V1 : V0, touched);
+        return;
+      }
+      case 'term': {
+        // Pins: d0..d7, we, c, clr. Writes on the rising clock edge when WE = 1.
+        const screen = this.screens.get(i)!;
+        const clk = asLogic(this.inVal(c, 9));
+        const rising = this.prevClk[i] === 0 && clk === 1;
+        this.prevClk[i] = clk;
+        if (this.inVal(c, 10) === V1) screen.length = 0;
+        else if (rising && asLogic(this.inVal(c, 8)) === 1) {
+          const code = this.address(c, 0, 8);
+          if (code === 12) screen.length = 0; // form feed: clear the screen
+          else if (code === 8) screen.pop(); // backspace
+          else if (code >= 0) screen.push(code);
+          if (screen.length > 1000) screen.splice(0, screen.length - 1000);
+        }
+        return;
+      }
       case 'ram': {
         // Pins: a0..a(A-1), i0..i(D-1), we, c
         const { a, d } = memBits(c.part);
@@ -367,10 +418,14 @@ export class Simulator {
         for (let k = 0; k < d; k++) this.out(c, k, addr < 0 ? VX : (m[addr * d + k] as Val), touched);
         return;
       }
+      case 'bin':
+        for (let k = 0; k < c.outs.length; k++) this.out(c, k, ((this.q[i] >> k) & 1) as Val, touched);
+        return;
       case 'out':
       case 'led':
       case 'hex':
       case 'seg7':
+      case 'num':
         return;
     }
   }
@@ -384,6 +439,34 @@ export class Simulator {
       addr |= v << k;
     }
     return addr;
+  }
+
+  /** Type characters into a keyboard (by netlist path). Does not settle. */
+  typeKeys(path: string, text: string): boolean {
+    const i = this.nl.compByPath.get(path);
+    const queue = i === undefined ? undefined : this.keyQueues.get(i);
+    if (!queue || i === undefined) return false;
+    for (const ch of text) {
+      const code = ch === '\n' ? 10 : ch.charCodeAt(0);
+      if (code < 256) queue.push(code);
+    }
+    if (queue.length > 256) queue.splice(0, queue.length - 256);
+    this.schedule(i);
+    return true;
+  }
+
+  /** Characters waiting in a keyboard. */
+  keysWaiting(path: string): string {
+    const i = this.nl.compByPath.get(path);
+    const queue = i === undefined ? undefined : this.keyQueues.get(i);
+    return queue ? String.fromCharCode(...queue) : '';
+  }
+
+  /** Text on a terminal (by netlist path), with unknown characters as '?'. */
+  terminalText(path: string): string | undefined {
+    const i = this.nl.compByPath.get(path);
+    const s = i === undefined ? undefined : this.screens.get(i);
+    return s?.map((ch) => (ch === 10 || (ch >= 32 && ch < 127) ? String.fromCharCode(ch) : '?')).join('');
   }
 
   /** Current contents of a register or RAM (by part id at the top level), for display. */

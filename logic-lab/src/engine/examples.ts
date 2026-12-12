@@ -1,5 +1,6 @@
 // Built-in example projects.
 import { CircuitBuilder, emptyProject } from './builder.ts';
+import { cpu8Project } from './cpu8.ts';
 import { parseEquations, synthesize } from './expr.ts';
 import { minimize, sopToText } from './qm.ts';
 import type { Circuit, Project } from './types.ts';
@@ -71,6 +72,55 @@ function adder4(): Project {
   for (let i = 0; i < 4; i++) b.wire(`F${i}.S`, `sum.d${i}`, i === 0 ? undefined : 24 + 2 * i);
   b.add('led', 32, 32, { id: 'cout', label: '进位', color: 'amber' });
   b.wire('F3.Co', 'cout.i');
+  p.main = b.build();
+  return p;
+}
+
+function adderBus(): Project {
+  const fa = fullAdderChip();
+  const p = emptyProject();
+  p.chips = [fa];
+  const b = new CircuitBuilder('main', '4 位加法器（总线版）', { project: p });
+  b.add('text', 0, -7, { text: '用总线代替一根根导线：两个“数值输入”各是一根 4 位总线，分线器把它拆成 4 根线送进全加器，\n再把 4 位和与进位合成一根 5 位总线送到“数值显示”。点一下数值输入就加 1，也可以在属性里直接输入数值。' });
+  b.add('bin', 0, 2, { id: 'A', label: 'A', dbits: 4, num: 5 });
+  b.add('bin', 0, 12, { id: 'B', label: 'B', dbits: 4, num: 3 });
+  b.add('split', 8, 2, { id: 'sA', dbits: 4 });
+  b.add('split', 8, 12, { id: 'sB', dbits: 4 });
+  b.add('const', 14, -2, { id: 'zero', value: 0 });
+  for (let i = 0; i < 4; i++) b.add('chip', 18, i * 9, { id: `F${i}`, chip: 'fa' });
+  b.add('split', 36, 8, { id: 'sS', dbits: 5, rot: 2 });
+  b.add('num', 42, 12, { id: 'S', label: 'A+B', dbits: 5 });
+  b.wire('A.o', 'sA.bus').wire('B.o', 'sB.bus').wire('zero', 'F0.Ci');
+  // Each bit wire gets its own vertical run, ordered so that runs cross but never overlap.
+  const bendA = [15, 14.5, 14, 13.5];
+  const bendB = [15.5, 16, 17, 16.5];
+  const bendS = [33.5, 32, 30, 34.5];
+  for (let i = 0; i < 4; i++) b.wire(`sA.b${i}`, `F${i}.A`, bendA[i]).wire(`sB.b${i}`, `F${i}.B`, bendB[i]).wire(`F${i}.S`, `sS.b${i}`, bendS[i]);
+  for (let i = 0; i < 3; i++) b.wire(`F${i}.Co`, `F${i + 1}.Ci`);
+  b.wire('F3.Co', 'sS.b4', 29).wire('sS.bus', 'S.i');
+  p.main = b.build();
+  return p;
+}
+
+function busChip(): Project {
+  // The bus adder above becomes a chip: its number inputs A, B and its number display
+  // "A+B" turn into 4-bit input pins and a 5-bit output pin.
+  const inner = adderBus();
+  const add4: Circuit = { ...inner.main, id: 'add4', name: '4 位加法器', parts: inner.main.parts.filter((x) => x.kind !== 'text') };
+  const p = emptyProject();
+  p.chips = [...inner.chips, add4];
+  const b = new CircuitBuilder('main', '总线接口的芯片', { project: p });
+  b.add('text', 0, -7, { text: '芯片里的“数值输入”“数值显示”就是芯片的总线引脚：这个 4 位加法器芯片有两根 4 位输入总线、\n一根 5 位输出总线。同一个芯片用了两次，分别算 X+Y 和 X+Z。双击芯片可以实时查看内部。' });
+  // X, Y, Z sit level with the pins they feed; X's two branches share one trunk.
+  b.add('bin', 0, 0, { id: 'X', label: 'X', dbits: 4, num: 9 });
+  b.add('bin', 0, 6, { id: 'Y', label: 'Y', dbits: 4, num: 4 });
+  b.add('bin', 0, 16, { id: 'Z', label: 'Z', dbits: 4, num: 12 });
+  b.add('chip', 10, 0, { id: 'add1', chip: 'add4' });
+  b.add('chip', 10, 14, { id: 'add2', chip: 'add4' });
+  b.add('num', 24, 0, { id: 'XY', label: 'X+Y', dbits: 5 });
+  b.add('num', 24, 14, { id: 'XZ', label: 'X+Z', dbits: 5 });
+  b.wire('X.o', 'add1.A').wire('Y.o', 'add1.B', 8).wire('X.o', 'add2.A', 6).wire('Z.o', 'add2.B');
+  b.wire('add1.S', 'XY.i').wire('add2.S', 'XZ.i');
   p.main = b.build();
   return p;
 }
@@ -313,11 +363,14 @@ function hazard(): Project {
 export const EXAMPLES: Example[] = [
   { id: 'half-adder', title: '半加器', desc: '异或门和与门：最简单的加法电路', build: halfAdder },
   { id: 'adder4', title: '4 位加法器', desc: '自定义芯片：四个全加器串成行波进位加法器', build: adder4 },
+  { id: 'adder-bus', title: '4 位加法器（总线版）', desc: '数值输入、分线器、数值显示：用总线连线', build: adderBus },
+  { id: 'bus-chip', title: '总线接口的芯片', desc: '芯片的引脚也可以是总线：同一个加法器芯片用两次', build: busChip },
   { id: 'sr-latch', title: 'SR 锁存器', desc: '交叉耦合的或非门，电路有了记忆', build: srLatch },
   { id: 'counter4', title: '4 位计数器', desc: 'T 触发器 + 时钟 + 十六进制显示 + 波形图', build: counter4 },
   { id: 'decimal', title: '十进制计数器', desc: '异步清零 + 自动生成的 BCD 七段译码器', build: decimalCounter },
   { id: 'rom7', title: 'ROM 查表显示', desc: 'ROM 存着 0–F 的七段字形，计数器扫过地址', build: romDisplay },
   { id: 'cpu', title: '简易 CPU', desc: 'PC + 程序 ROM + 自动生成的 ALU + 累加器寄存器', build: tinyCpu },
+  { id: 'cpu8', title: '门道-8 处理器', desc: '8 位 CPU：程序 ROM、控制器、ALU、累加器、内存，可以用汇编写程序', build: () => cpu8Project() },
   { id: 'traffic', title: '交通灯状态机', desc: '三个 D 触发器 + 由表达式生成的状态转移逻辑', build: trafficLight },
   { id: 'tristate', title: '三态总线', desc: '高阻态 Z 与短路 E', build: tristateBus },
   { id: 'ring', title: '环形振荡器', desc: '没有稳定状态的电路，演示振荡检测', build: ringOscillator },

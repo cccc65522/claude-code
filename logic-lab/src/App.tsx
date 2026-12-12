@@ -11,6 +11,8 @@ import {
   deleteSelection,
   duplicateSelection,
   enterCircuit,
+  leaveInstance,
+  liveChain,
   loadProject,
   movePartsBy,
   newProject,
@@ -21,6 +23,7 @@ import {
   saveProject,
   saveUI,
   selectAll,
+  simRoot,
   store,
   switchWorkspace,
   toast,
@@ -31,8 +34,10 @@ import {
   type Tab
 } from './store/store.ts';
 import { Canvas } from './ui/Canvas.tsx';
+import { CpuPanel } from './ui/CpuPanel.tsx';
 import { exportPng, exportSvg } from './ui/exportImage.ts';
 import { ChipsPanel } from './ui/ChipsPanel.tsx';
+import { AsmDialog, cpuRoms } from './ui/AsmDialog.tsx';
 import { ExamplesDialog, ExprDialog, HelpDialog } from './ui/Dialogs.tsx';
 import { Inspector } from './ui/Inspector.tsx';
 import { LevelsPanel } from './ui/LevelsPanel.tsx';
@@ -172,7 +177,7 @@ function FileMenu() {
   };
   const exportFile = () => {
     const s = store.get();
-    const p = withInputValues(s.project, s.editing, simctl.inputValues());
+    const p = withInputValues(s.project, simRoot(s), simctl.inputValues());
     const blob = new Blob([JSON.stringify(JSON.parse(projectToJSON(p)), null, 1)], { type: 'application/json' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
@@ -184,7 +189,7 @@ function FileMenu() {
   };
   const share = async () => {
     const s = store.get();
-    const code = await encodeShare(withInputValues(s.project, s.editing, simctl.inputValues()));
+    const code = await encodeShare(withInputValues(s.project, simRoot(s), simctl.inputValues()));
     const url = `${location.origin}${location.pathname}#c=${code}`;
     try {
       await navigator.clipboard.writeText(url);
@@ -208,6 +213,9 @@ function FileMenu() {
           </button>
           <button role="menuitem" disabled={!free} onClick={run(() => store.set({ dialog: 'expr' }))}>
             由表达式或真值表生成电路…
+          </button>
+          <button role="menuitem" disabled={!cpuRoms(currentCircuit())} onClick={run(() => store.set({ dialog: 'asm' }))} title="需要先打开示例“门道-8 处理器”">
+            写程序（门道-8 汇编）…
           </button>
           <hr />
           <button role="menuitem" disabled={!free} onClick={run(() => fileRef.current?.click())}>
@@ -313,7 +321,8 @@ function StatusBar() {
       ))}
       <span className="grow" />
       <span className="dim">
-        {c.parts.length} 个元件 · {c.wires.length} 根导线{simctl.nl.comps.length > c.parts.length ? ` · 展开后 ${simctl.nl.comps.length} 个` : ''}
+        {c.parts.length} 个元件 · {c.wires.length} 根导线
+        {!store.get().live && simctl.nl.comps.length > c.parts.length ? ` · 展开后 ${simctl.nl.comps.length} 个` : ''}
       </span>
     </div>
   );
@@ -322,6 +331,35 @@ function StatusBar() {
 function Breadcrumb() {
   const editing = useEditor((s) => s.editing);
   const project = useEditor((s) => s.project);
+  const live = useEditor((s) => s.live);
+  if (live) {
+    const chain = liveChain(store.get()) ?? [];
+    const root = project.chips.find((c) => c.id === live.root)?.name ?? (live.root === MAIN_ID ? '主电路' : '电路');
+    return (
+      <div className="breadcrumb live" data-testid="breadcrumb">
+        <span className="live-dot" aria-hidden />
+        <button className="link" onClick={() => leaveInstance(0)}>
+          {root}
+        </button>
+        {chain.map((step, i) => (
+          <span key={step.id} className="crumb">
+            <span>›</span>
+            {i === chain.length - 1 ? (
+              <b>{step.label}</b>
+            ) : (
+              <button className="link" onClick={() => leaveInstance(i + 1)}>
+                {step.label}
+              </button>
+            )}
+          </span>
+        ))}
+        <span className="tip">实时查看这个实例的内部信号；修改会作用到芯片定义，所有实例一起变</span>
+        <button className="btn small" onClick={() => leaveInstance(chain.length - 1)}>
+          ← 返回上一层
+        </button>
+      </div>
+    );
+  }
   if (editing === MAIN_ID) return null;
   const chip = project.chips.find((c) => c.id === editing);
   return (
@@ -343,13 +381,19 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'props', label: '属性' },
   { id: 'table', label: '真值表' },
   { id: 'chips', label: '芯片' },
-  { id: 'levels', label: '闯关' }
+  { id: 'levels', label: '闯关' },
+  { id: 'cpu', label: 'CPU' }
 ];
 
 function SidePanel() {
   const tab = useEditor((s) => s.tab);
   const workspace = useEditor((s) => s.workspace);
-  const tabs = TABS.filter((t) => !(t.id === 'chips' && workspace.mode === 'level'));
+  // The CPU tab only exists while looking at a circuit with a 门道-8 in it.
+  const editing = useEditor((s) => s.editing);
+  const live = useEditor((s) => s.live);
+  useEditor((s) => s.project);
+  const hasCpu = editing === MAIN_ID && !live && !!cpuRoms(currentCircuit());
+  const tabs = TABS.filter((t) => !(t.id === 'chips' && workspace.mode === 'level') && (t.id !== 'cpu' || hasCpu));
   const active = tabs.some((t) => t.id === tab) ? tab : 'props';
   return (
     <>
@@ -374,6 +418,7 @@ function SidePanel() {
         {active === 'table' && <AnalysisPanel />}
         {active === 'chips' && <ChipsPanel />}
         {active === 'levels' && <LevelsPanel />}
+        {active === 'cpu' && <CpuPanel />}
       </div>
     </>
   );
@@ -538,6 +583,7 @@ export function App() {
       {dialog === 'examples' && <ExamplesDialog />}
       {dialog === 'expr' && <ExprDialog />}
       {dialog === 'help' && <HelpDialog />}
+      {dialog === 'asm' && <AsmDialog />}
       {toastMsg && (
         <div key={toastMsg.id} className={`toast ${toastMsg.kind}`} role="status" data-testid="toast">
           {toastMsg.text}

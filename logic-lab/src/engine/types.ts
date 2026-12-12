@@ -24,6 +24,12 @@ export type PartKind =
   | 'rom' // read-only memory, contents edited in the inspector
   | 'ram' // read/write memory, written on the rising clock edge
   | 'reg' // n-bit register
+  | 'tunnel' // named connection: tunnels with the same label in a circuit are joined
+  | 'bin' // multi-bit number input (drives a bus)
+  | 'num' // multi-bit number display (reads a bus)
+  | 'split' // splitter: one bus pin ↔ one pin per bit
+  | 'term' // text terminal: appends the character on its data bus at each enabled clock edge
+  | 'kbd' // keyboard: a queue of typed characters, the first one on its data bus
   | 'chip' // instance of a user-defined circuit
   | 'text'; // annotation
 
@@ -57,6 +63,10 @@ export interface Part {
   dbits?: number;
   /** ROM contents, one word per address. */
   data?: number[];
+  /** Number input: current value. */
+  num?: number;
+  /** Registers and memories: one bus pin per group (address, data) instead of one pin per bit. */
+  bus?: boolean;
 }
 
 export interface PinRef {
