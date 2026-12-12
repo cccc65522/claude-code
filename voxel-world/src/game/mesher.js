@@ -1,10 +1,10 @@
-import { AIR, BLOCKS, isLiquid, isOpaque, isTransparent, waterLevel } from './blocks.js';
+import { AIR, BLOCKS, TILE, isLiquid, isOpaque, isTransparent, waterLevel } from './blocks.js';
 import { lightBrightness } from './light.js';
 import { panelBox } from './building.js';
 import { CHUNK } from './world.js';
 
 export const ATLAS_COLS = 4;
-export const ATLAS_ROWS = 16; // 4×16 = 64 格；TILE 编号要小于这个数（有测试检查）
+export const ATLAS_ROWS = 20; // 4×20 = 80 格；TILE 编号要小于这个数（有测试检查）
 
 // 每个面的四个角。三角形用 (0,1,2)(2,1,3)，从外面看是逆时针。
 // uv 的 v=1 是贴图上方，所以侧面的草在上面。
@@ -239,6 +239,25 @@ export function buildChunkGeometry(world, cx, cz) {
           // 比一格稍细一点
           const e = 1 / 16;
           addBox(solid, def.tiles, x, y, z, [e, 0, e], [1 - e, 1, 1 - e], lightBrightness(world.lightAt(x, y, z)), lightBrightness(world.skyAt(x, y, z)));
+          continue;
+        }
+
+        if (def.shape === 'jar') {
+          // 萤火虫瓶：小玻璃瓶加一个木盖子；瓶子自己发光，不受周围明暗影响
+          const jarSky = lightBrightness(world.skyAt(x, y, z));
+          addBox(solid, def.tiles.side, x, y, z, [0.3, 0, 0.3], [0.7, 0.55, 0.7], 1, jarSky);
+          addBox(solid, TILE.planks, x, y, z, [0.33, 0.55, 0.33], [0.67, 0.63, 0.67], lightBrightness(world.lightAt(x, y, z)), jarSky);
+          continue;
+        }
+
+        if (def.shape === 'campfire') {
+          // 篝火：两根交叉的原木，上面一簇交叉的火苗（火苗自己发光）
+          const fireSky = lightBrightness(world.skyAt(x, y, z));
+          const logLight = lightBrightness(world.lightAt(x, y, z));
+          const log = { top: TILE.logTop, side: TILE.logSide, bottom: TILE.logTop };
+          addBox(solid, log, x, y, z, [0.08, 0, 0.36], [0.92, 0.2, 0.64], logLight, fireSky);
+          addBox(solid, log, x, y, z, [0.36, 0.14, 0.08], [0.64, 0.34, 0.92], logLight, fireSky);
+          addCross(solid, TILE.campfireFlame, x, y + 0.12, z, 1, fireSky);
           continue;
         }
 

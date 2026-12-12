@@ -15,12 +15,14 @@ import { HOTBAR, HOTBAR_KEYS } from './game/blocks.js';
 import { SEEDS, SURVIVAL_HOTBAR, armorOf, bestFood, eat, itemName, sanitizeInventory } from './game/items.js';
 import { craft } from './game/crafting.js';
 import { deserializeAnimals, serializeAnimals } from './game/animals.js';
+import { deserializeBoats, serializeBoats } from './game/boats.js';
 import {
   canUseCustomSlot, chestKey, deserializeChests, respawnPoint, serializeChests, sleepCheck, transfer,
 } from './game/home.js';
 import { MAX_AIR, MAX_HEALTH, MAX_HUNGER, sanitizeHealth, sanitizeHunger } from './game/health.js';
 import { Sim } from './game/sim.js';
 import { MORNING, NIGHT, clockText, skyAt, wrapTime } from './game/daynight.js';
+import { deserializeCampfires, serializeCampfires } from './game/campfire.js';
 import { clampVolume, sound } from './game/sound.js';
 
 const SAVE_KEY = 'voxel-world:v1';
@@ -118,12 +120,14 @@ function buildSession(save) {
   const inventory = sanitizeInventory(save?.inventory);
   const monsters = []; // 怪物不存档，会重新出现
   const animals = deserializeAnimals(save?.animals, world); // 动物存档
+  const boats = deserializeBoats(save?.boats, world); // 小船
   const chests = deserializeChests(save?.chests, world); // 箱子里的东西
+  const campfires = deserializeCampfires(save?.campfires, world); // 篝火上烤着的东西
   const custom = canUseCustomSlot(save?.custom) ? save.custom : SEEDS; // 快捷栏最后一格
   const map = new MapData(world, unpackExplored(save?.explored, world.sizeX * world.sizeZ)); // 地图和探索记录
   map.explore(player.pos[0], player.pos[2]);
   const weather = sanitizeWeather(save?.weather); // 天气
-  return { world, sim, player, time, mode, inventory, monsters, animals, chests, custom, map, weather, id: Math.random().toString(36).slice(2) };
+  return { world, sim, player, time, mode, inventory, monsters, animals, boats, chests, campfires, custom, map, weather, id: Math.random().toString(36).slice(2) };
 }
 
 export default function App() {
@@ -132,6 +136,7 @@ export default function App() {
   const [paused, setPaused] = useState(true);
   const [selected, setSelected] = useState(0);
   const [flying, setFlying] = useState(session.player.flying);
+  const [riding, setRiding] = useState(false);
   const [toast, setToast] = useState(null);
   const [mode, setMode] = useState(session.mode);
   const [peaceful, setPeaceful] = useState(loadPeaceful);
@@ -196,10 +201,11 @@ export default function App() {
   playerRef.current = session.player;
 
   // 只在开发服务器里暴露，方便调试和浏览器测试；打包后的版本里没有
-  if (import.meta.env.DEV) window.__voxel = Object.assign(window.__voxel || {}, { session });
+  if (import.meta.env.DEV) window.__voxel = Object.assign(window.__voxel || {}, { session, timeRef });
 
   useEffect(() => {
     setFlying(session.player.flying);
+    setRiding(false);
     setHealth(session.player.health);
     setHunger(session.player.hunger);
     setAir(MAX_AIR);
@@ -239,7 +245,9 @@ export default function App() {
       mode: modeRef.current,
       inventory: session.inventory,
       animals: serializeAnimals(session.animals),
+      boats: serializeBoats(session.boats),
       chests: serializeChests(session.chests),
+      campfires: serializeCampfires(session.campfires),
       explored: packExplored(session.map.explored),
       weather: session.weather,
       custom: session.custom,
@@ -355,6 +363,7 @@ export default function App() {
     }
     p.vel = [0, 0, 0];
     p.flying = false;
+    p.riding = null;
     p.fallStartY = null;
     p.health = MAX_HEALTH;
     p.sinceHurt = 99;
@@ -440,6 +449,7 @@ export default function App() {
 
   const toggleFly = useCallback(() => {
     const p = playerRef.current;
+    if (p.riding) return showToast('坐在船上不能飞，先按 C 下船');
     p.flying = !p.flying;
     p.vel[1] = 0;
     setFlying(p.flying);
@@ -604,12 +614,15 @@ export default function App() {
         onAir={setAir}
         onHunger={setHunger}
         chests={session.chests}
+        campfires={session.campfires}
         onOpenChest={openChest}
         onSleep={onSleep}
         map={session.map}
         weatherRef={weatherRef}
         monsters={session.monsters}
         animals={session.animals}
+        boats={session.boats}
+        onRidingChange={setRiding}
         onEdit={onEdit}
         onFlyingChange={setFlying}
         onCanvas={(c) => (canvasRef.current = c)}
@@ -638,6 +651,7 @@ export default function App() {
         <TouchControls
           input={input}
           flying={flying}
+          riding={riding}
           onToggleFly={toggleFly}
           onPause={() => setPaused(true)}
           onBag={openBag}

@@ -1,6 +1,6 @@
 import {
-  BED, BEDROCK, BRICK, CACTUS, CHEST, COAL_ORE, DIRT, EGG, FARMLAND, GLASS, GRASS, ICE, IRON_ORE, LEAVES, LOG, PLANKS, SAND,
-  SANDSTONE, SNOW, STONE, TORCH, isCrop, isDoor, isLadder, isLiquid,
+  BED, BEDROCK, BRICK, CACTUS, CAMPFIRE, CHEST, COAL_ORE, DIRT, EGG, FARMLAND, GLASS, GRASS, ICE, IRON_ORE, LEAVES, LOG, PLANKS, SAND,
+  SANDSTONE, SNOW, STONE, TORCH, STAINED_RED, STAINED_BLUE, STAINED_YELLOW, isCrop, isDoor, isFlower, isHive, isLadder, isLiquid, isSapling,
 } from './blocks.js';
 
 // 音效：全部用 Web Audio 当场合成（噪声加滤波、振荡器加包络），没有音频文件。
@@ -11,13 +11,13 @@ import {
 // 方块听起来像什么材质
 export function soundMaterial(id) {
   if (id === STONE || id === COAL_ORE || id === IRON_ORE || id === BRICK || id === BEDROCK || id === SANDSTONE) return 'stone';
-  if (id === LOG || id === PLANKS || id === CHEST || id === BED || id === TORCH || isDoor(id) || isLadder(id)) return 'wood';
+  if (id === LOG || id === PLANKS || id === CHEST || id === BED || id === TORCH || isDoor(id) || isLadder(id) || isHive(id) || id === CAMPFIRE) return 'wood';
   if (id === ICE) return 'glass';
   if (id === CACTUS) return 'leaves';
   if (id === SAND) return 'sand';
   if (id === SNOW) return 'snow';
-  if (id === LEAVES || isCrop(id)) return 'leaves';
-  if (id === GLASS) return 'glass';
+  if (id === LEAVES || isCrop(id) || isFlower(id) || isSapling(id)) return 'leaves';
+  if (id === GLASS || id === STAINED_RED || id === STAINED_BLUE || id === STAINED_YELLOW) return 'glass';
   if (id === EGG) return 'egg';
   if (isLiquid(id)) return 'water';
   if (id === DIRT || id === GRASS || id === FARMLAND) return 'dirt';
@@ -308,6 +308,19 @@ class SoundEngine {
       this.tone(d, { type: 'triangle', from: 150, to: 90, gain: 0.45, decay: 0.15 });
       this.burst(d, { type: 'lowpass', freq: 600, gain: 0.4, decay: 0.1 });
     }
+  }
+
+  // 钓鱼：抛竿时“嗖”一声，收竿时线轮转一下
+  cast() {
+    const d = this.out(null, 0.6);
+    if (!d) return;
+    this.burst(d, { type: 'bandpass', freq: 2200, q: 0.7, gain: 0.25, attack: 0.04, decay: 0.18 });
+  }
+
+  reel() {
+    const d = this.out(null, 0.6);
+    if (!d) return;
+    for (let i = 0; i < 6; i++) this.burst(d, { type: 'highpass', freq: 4000, q: 1, gain: 0.12, decay: 0.02, delay: i * 0.04 });
   }
 
   pickup() {

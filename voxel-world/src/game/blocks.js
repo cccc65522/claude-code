@@ -26,6 +26,24 @@ export const LADDER_BASE = 48;
 export const CACTUS = 52;
 export const ICE = 53;
 export const SANDSTONE = 54;
+// 野花：55–57（红铃花、蓝星花、黄绒菊），长在草地上，一碰就掉
+export const FLOWER_RED = 55;
+export const FLOWER_BLUE = 56;
+export const FLOWER_YELLOW = 57;
+export const FLOWERS = [FLOWER_RED, FLOWER_BLUE, FLOWER_YELLOW];
+// 彩色玻璃：58–60（红、蓝、黄），玻璃 ×4 + 一朵花
+export const STAINED_RED = 58;
+export const STAINED_BLUE = 59;
+export const STAINED_YELLOW = 60;
+// 萤火虫瓶：装着萤火虫的玻璃瓶，放在方块上面，会发光
+export const FIREFLY_JAR = 61;
+// 蜂箱：62–65，存的蜂蜜 0–3 格（65 装满，侧面淌着蜂蜜）。附近有花，白天蜜蜂会采蜜慢慢装满
+export const HIVE_BASE = 62;
+export const HIVE_STAGES = 4;
+// 树苗：树叶里有时掉出来，种在草地、泥土或雪地上，过一阵长成一棵树（雪地上长成雪松）
+export const SAPLING = 66;
+// 篝火：放在方块上，发光、冒烟，右键烤东西（见 campfire.js）
+export const CAMPFIRE = 67;
 // 朝向：0 = 北（-z），1 = 东（+x），2 = 南（+z），3 = 西（-x）
 export const SIDES = [[0, -1], [1, 0], [0, 1], [-1, 0]];
 // 小麦：27–30，四个生长阶段（30 成熟）
@@ -96,6 +114,26 @@ export const TILE = {
   scale: 56,
   scaleArmor: 57,
   ironArmor: 58,
+  fishingRod: 59,
+  rawFish: 60,
+  goldfin: 61,
+  cookedFish: 62,
+  boat: 63,
+  flowerRed: 64,
+  flowerBlue: 65,
+  flowerYellow: 66,
+  stainedRed: 67,
+  stainedBlue: 68,
+  stainedYellow: 69,
+  fireflyJar: 70,
+  emptyJar: 71,
+  hiveTop: 72,
+  hiveSide: 73,
+  hiveFull: 74,
+  honeyJar: 75,
+  sapling: 76,
+  campfire: 77,
+  campfireFlame: 78,
 };
 
 const all = (t) => ({ top: t, side: t, bottom: t });
@@ -123,6 +161,17 @@ export const BLOCKS = {
   // 冰：雪原里的湖面结的冰，上面很滑；挖开会变回水
   [ICE]: { name: '冰', tiles: all(TILE.ice), slippery: true },
   [SANDSTONE]: { name: '砂岩', tiles: { top: TILE.sandstoneTop, side: TILE.sandstoneSide, bottom: TILE.sandstoneTop } },
+  // 野花：交叉的两片贴图，能穿过，要长在草地、泥土或耕地上
+  [FLOWER_RED]: { name: '红铃花', tiles: all(TILE.flowerRed), transparent: true, passable: true, shape: 'crop', flower: true },
+  [FLOWER_BLUE]: { name: '蓝星花', tiles: all(TILE.flowerBlue), transparent: true, passable: true, shape: 'crop', flower: true },
+  [FLOWER_YELLOW]: { name: '黄绒菊', tiles: all(TILE.flowerYellow), transparent: true, passable: true, shape: 'crop', flower: true },
+  // 彩色玻璃：和玻璃一样透光，只是带颜色
+  [STAINED_RED]: { name: '红玻璃', tiles: all(TILE.stainedRed), transparent: true },
+  [STAINED_BLUE]: { name: '蓝玻璃', tiles: all(TILE.stainedBlue), transparent: true },
+  [STAINED_YELLOW]: { name: '黄玻璃', tiles: all(TILE.stainedYellow), transparent: true },
+  [CAMPFIRE]: { name: '篝火', tiles: all(TILE.campfire), transparent: true, passable: true, shape: 'campfire', light: 13, interact: 'campfire' },
+  [SAPLING]: { name: '树苗', tiles: all(TILE.sapling), transparent: true, passable: true, shape: 'crop', sapling: true },
+  [FIREFLY_JAR]: { name: '萤火虫瓶', tiles: all(TILE.fireflyJar), transparent: true, passable: true, shape: 'jar', light: 11 },
   [EGG]: { name: '鸭蛋', tiles: all(TILE.eggBlock), transparent: true, passable: true, shape: 'egg' },
   [FARMLAND]: { name: '耕地', tiles: { top: TILE.farmland, side: TILE.dirt, bottom: TILE.dirt } },
   // 水源：半透明、能穿过、能游泳；会往低处和四周流
@@ -130,6 +179,14 @@ export const BLOCKS = {
   // 火把：只能立在实心方块上，会发光
   [TORCH]: { name: '火把', tiles: all(TILE.torch), transparent: true, passable: true, shape: 'torch', light: 14 },
 };
+
+for (let honey = 0; honey < HIVE_STAGES; honey++) {
+  BLOCKS[HIVE_BASE + honey] = {
+    name: honey === HIVE_STAGES - 1 ? '装满蜂蜜的蜂箱' : '蜂箱',
+    tiles: { top: TILE.hiveTop, side: honey === HIVE_STAGES - 1 ? TILE.hiveFull : TILE.hiveSide, bottom: TILE.planks },
+    honey,
+  };
+}
 
 // 小麦：交叉的两片贴图，能穿过，一碰就掉，只能长在耕地上
 // 门：一块薄木板，关着挡路、开着能过；上下两半各是一个方块
@@ -212,6 +269,37 @@ export function isDoor(id) {
 
 export function isLadder(id) {
   return id >= LADDER_BASE && id < LADDER_BASE + 4;
+}
+
+export function isFlower(id) {
+  return BLOCKS[id]?.flower === true;
+}
+
+// 花能长在什么上面
+export function flowerSoil(below) {
+  return below === GRASS || below === DIRT || below === FARMLAND;
+}
+
+export function isSapling(id) {
+  return id === SAPLING;
+}
+
+// 树苗能种在什么上面
+export function saplingSoil(below) {
+  return below === GRASS || below === DIRT || below === SNOW;
+}
+
+// 小麦、野花、树苗这种一碰就掉、会被水冲走的植物
+export function isPlant(id) {
+  return isCrop(id) || isFlower(id) || isSapling(id);
+}
+
+export function isHive(id) {
+  return id >= HIVE_BASE && id < HIVE_BASE + HIVE_STAGES;
+}
+
+export function hiveHoney(id) {
+  return isHive(id) ? id - HIVE_BASE : -1;
 }
 
 export function isCrop(id) {

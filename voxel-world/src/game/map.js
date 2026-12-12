@@ -1,6 +1,6 @@
 import {
   AIR, BED, BRICK, CHEST, COAL_ORE, DIRT, EGG, FARMLAND, GLASS, GRASS, IRON_ORE, LEAVES, LOG, PLANKS, SAND, SNOW,
-  STONE, TORCH, isCrop, isLiquid,
+  STONE, TORCH, FLOWER_RED, FLOWER_BLUE, FLOWER_YELLOW, STAINED_RED, STAINED_BLUE, STAINED_YELLOW, isCrop, isLiquid,
 } from './blocks.js';
 import { CHUNK } from './world.js';
 
@@ -11,6 +11,12 @@ export const EXPLORE_RADIUS = 40;
 const UNEXPLORED = [222, 214, 190]; // 像旧纸一样的底色
 
 const BASE = {
+  [FLOWER_RED]: [214, 70, 80],
+  [FLOWER_BLUE]: [96, 128, 226],
+  [FLOWER_YELLOW]: [236, 206, 70],
+  [STAINED_RED]: [200, 90, 96],
+  [STAINED_BLUE]: [110, 140, 220],
+  [STAINED_YELLOW]: [226, 206, 110],
   [GRASS]: [104, 168, 76],
   [DIRT]: [134, 98, 66],
   [FARMLAND]: [110, 76, 48],
@@ -32,6 +38,9 @@ const BASE = {
 for (let id = 32; id < 52; id++) BASE[id] = [160, 112, 64]; // 门和梯子：木头色
 BASE[52] = [70, 140, 60]; // 仙人掌
 BASE[53] = [168, 206, 236]; // 冰
+for (let id = 62; id < 66; id++) BASE[id] = [214, 168, 70]; // 蜂箱
+BASE[66] = [80, 150, 60]; // 树苗
+BASE[67] = [240, 130, 40]; // 篝火
 BASE[54] = [214, 192, 132]; // 砂岩
 
 // 这一列地图上显示的方块和高度（跳过空气；水显示成水，记下水有多深）

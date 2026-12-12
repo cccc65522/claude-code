@@ -600,6 +600,220 @@ function armor(base, dark) {
 painters[TILE.scaleArmor] = armor([206, 172, 104], [140, 108, 60]);
 painters[TILE.ironArmor] = armor([196, 200, 208], [110, 114, 124]);
 
+// 钓竿：斜着的竹竿，竿尖垂下一根线和红白浮漂
+painters[TILE.fishingRod] = (put, rand) => {
+  transparent(put);
+  for (let i = 1; i < 13; i++) {
+    const k = 1 + (rand() - 0.5) * 0.2;
+    const knot = i % 4 === 0;
+    put(i, 14 - i, (knot ? 120 : 176) * k, (knot ? 96 : 140) * k, (knot ? 50 : 72) * k);
+    put(i + 1, 14 - i, 128 * k, 96 * k, 50 * k);
+  }
+  for (let y = 3; y < 11; y++) put(13, y, 230, 230, 230);
+  put(12, 11, 220, 40, 40); put(13, 11, 220, 40, 40); put(14, 11, 220, 40, 40);
+  put(12, 12, 245, 245, 245); put(13, 12, 245, 245, 245); put(14, 12, 245, 245, 245);
+};
+// 鱼：侧面的鱼身、尾巴和眼睛
+function fish(body, belly, fin) {
+  return (put, rand) => {
+    transparent(put);
+    for (let y = 4; y < 13; y++) for (let x = 1; x < 12; x++) {
+      const d = Math.hypot((x - 6.5) / 5.2, (y - 8.2) / 3.6);
+      if (d > 1) continue;
+      const k = 1 + (rand() - 0.5) * 0.1;
+      const c = y > 9 ? belly : body;
+      put(x, y, c[0] * k, c[1] * k, c[2] * k);
+    }
+    for (let y = 5; y < 12; y++) {
+      const w = Math.abs(y - 8.2) < 1 ? 1 : 3;
+      for (let x = 12; x < 12 + w && x < 16; x++) put(x, y, fin[0], fin[1], fin[2]);
+    }
+    for (let x = 5; x < 9; x++) put(x, 4, fin[0], fin[1], fin[2]);
+    put(3, 7, 20, 20, 30);
+  };
+}
+painters[TILE.rawFish] = fish([120, 150, 170], [210, 222, 226], [90, 116, 136]);
+painters[TILE.goldfin] = fish([226, 170, 60], [246, 224, 160], [230, 110, 40]);
+painters[TILE.cookedFish] = fish([170, 108, 56], [206, 150, 86], [130, 80, 40]);
+
+// 小船：侧面看的木船，船舷深一点
+painters[TILE.boat] = (put, rand) => {
+  transparent(put);
+  for (let y = 7; y < 13; y++) {
+    const inset = y - 7 > 2 ? y - 9 : 0;
+    for (let x = 1 + inset; x < 15 - inset; x++) {
+      const k = 1 + (rand() - 0.5) * 0.15;
+      const rim = y === 7;
+      const plank = y % 2 === 0;
+      put(x, y, (rim ? 120 : plank ? 170 : 186) * k, (rim ? 82 : plank ? 124 : 138) * k, (rim ? 44 : plank ? 70 : 80) * k);
+    }
+  }
+  for (let y = 4; y < 7; y++) { put(4, y, 110, 76, 40); put(11, y, 110, 76, 40); } // 船桨
+};
+
+// 野花：细茎、两片叶子，顶上一朵花（透明底，交叉贴图）
+function flower(petal, center, shape) {
+  return (put, rand) => {
+    transparent(put);
+    for (let y = 7; y < 16; y++) put(8, y, 70, 140, 60);
+    for (const [x, y] of [[6, 12], [7, 11], [9, 10], [10, 9]]) put(x, y, 86, 160, 70);
+    for (let y = 1; y < 9; y++) for (let x = 3; x < 14; x++) {
+      const dx = x - 8;
+      const dy = y - 4.5;
+      if (!shape(dx, dy)) continue;
+      const k = 1 + (rand() - 0.5) * 0.15;
+      const c = Math.hypot(dx, dy) < 1.3 ? center : petal;
+      put(x, y, c[0] * k, c[1] * k, c[2] * k);
+    }
+  };
+}
+// 红铃花：倒挂的铃铛
+painters[TILE.flowerRed] = flower([214, 52, 66], [250, 210, 120], (dx, dy) => dy > -3 && Math.abs(dx) <= 2 + (dy > 1 ? 1 : 0) && dy < 3);
+// 蓝星花：五角星一样的尖花瓣
+painters[TILE.flowerBlue] = flower([86, 116, 232], [246, 246, 250], (dx, dy) => Math.abs(dx) + Math.abs(dy) <= 3.2 || (Math.abs(dx) <= 0.5 && Math.abs(dy) <= 4));
+// 黄绒菊：圆圆的绒球
+painters[TILE.flowerYellow] = flower([246, 204, 52], [196, 120, 30], (dx, dy) => Math.hypot(dx, dy * 1.1) <= 3.4);
+
+// 彩色玻璃：带颜色的边框，中间大多透明，几道斜的色带
+function stained(rgb) {
+  return (put) => {
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+      const edge = x === 0 || y === 0 || x === 15 || y === 15;
+      const streak = (x + y) % 7 === 0 || (x - y + 16) % 11 === 0;
+      if (edge) put(x, y, rgb[0] * 0.75, rgb[1] * 0.75, rgb[2] * 0.75);
+      else if (streak) put(x, y, rgb[0], rgb[1], rgb[2]);
+      else put(x, y, 0, 0, 0, 0);
+    }
+  };
+}
+painters[TILE.stainedRed] = stained([226, 70, 80]);
+painters[TILE.stainedBlue] = stained([90, 130, 236]);
+painters[TILE.stainedYellow] = stained([246, 210, 70]);
+
+// 玻璃瓶：淡蓝的瓶身，亮边；萤火虫瓶里有几个黄绿色的亮点，蜂蜜瓶里是金黄的蜜
+function jar(content) {
+  return (put, rand) => {
+    transparent(put);
+    for (let y = 3; y < 16; y++) for (let x = 2; x < 14; x++) {
+      const edge = x === 2 || x === 13 || y === 15 || y === 3;
+      const neck = y < 5 && (x < 4 || x > 11);
+      if (neck) continue;
+      if (edge) put(x, y, 200, 226, 236);
+      else if (content === 'glow') put(x, y, 40, 52, 40); // 深色的瓶子里面，衬得亮点更亮
+      else if (content === 'honey' && y >= 6) {
+        const shine = x === 4 && y < 12;
+        const v = 1 - (y - 6) * 0.035 + (rand() - 0.5) * 0.08;
+        if (shine) put(x, y, 255, 236, 160);
+        else put(x, y, Math.round(232 * v), Math.round(156 * v), Math.round(36 * v));
+      } else put(x, y, 170, 206, 222, 110);
+    }
+    if (content === 'glow') {
+      for (let i = 0; i < 6; i++) {
+        const x = 4 + Math.floor(rand() * 8);
+        const y = 6 + Math.floor(rand() * 8);
+        put(x, y, 236, 255, 120);
+        put(x + 1, y, 190, 230, 90);
+      }
+    }
+    for (let x = 4; x < 12; x++) for (let y = 0; y < 3; y++) put(x, y, 150, 110, 64); // 木盖子
+  };
+}
+painters[TILE.emptyJar] = jar(null);
+painters[TILE.fireflyJar] = jar('glow');
+painters[TILE.honeyJar] = jar('honey');
+
+// 篝火的火苗：下面黄白、往上变橙红，几簇尖尖的火舌（贴在交叉的两片上）
+painters[TILE.campfireFlame] = (put, rand) => {
+  transparent(put);
+  const tongues = [[4, 9], [8, 13], [11, 10], [6, 7]]; // [中心 x, 高度]
+  for (const [cx, h] of tongues) {
+    for (let y = 0; y < h; y++) {
+      const py = 15 - y;
+      const w = Math.max(0, Math.round((1 - y / h) * 2.6));
+      for (let x = cx - w; x <= cx + w; x++) {
+        const k = y / h;
+        const core = Math.abs(x - cx) < w * 0.5 && k < 0.5;
+        if (core) put(x, py, 255, 244, 170);
+        else put(x, py, 250, Math.round(190 - k * 120), Math.round(50 - k * 40));
+      }
+    }
+  }
+  for (let i = 0; i < 4; i++) put(3 + Math.floor(rand() * 10), 2 + Math.floor(rand() * 4), 255, 200, 90); // 火星
+};
+// 篝火图标：两根交叉的木头上一团火
+painters[TILE.campfire] = (put, rand) => {
+  transparent(put);
+  for (let i = 0; i < 12; i++) {
+    for (let t = 0; t < 3; t++) {
+      put(2 + i, 11 + Math.floor(i / 4) + t, 120, 84, 48);
+      put(13 - i, 11 + Math.floor(i / 4) + t, 98, 70, 40);
+    }
+  }
+  painters[TILE.campfireFlame]((x, y, r, g, b, a) => {
+    if (a === 0) return;
+    const ny = Math.round(y * 0.7) - 1;
+    if (ny >= 0 && ny < 12) put(x, ny, r, g, b, a);
+  }, rand);
+};
+
+// 树苗：细细的棕色小茎，上面几片嫩绿的叶子
+painters[TILE.sapling] = (put, rand) => {
+  transparent(put);
+  for (let y = 7; y < 16; y++) put(7 + (y < 11 ? 0 : y % 2), y, 110, 78, 44);
+  const leaf = (cx, cy, r) => {
+    for (let y = -r; y <= r; y++) for (let x = -r; x <= r; x++) {
+      if (x * x + y * y > r * r + 1) continue;
+      const v = 1 + (rand() - 0.5) * 0.25 - (y > 0 ? 0.12 : 0);
+      put(cx + x, cy + y, Math.round(86 * v), Math.round(168 * v), Math.round(64 * v));
+    }
+  };
+  leaf(7, 4, 3);
+  leaf(4, 8, 2);
+  leaf(11, 7, 2);
+  leaf(10, 2, 1);
+};
+
+// 蜂箱：浅色木板一层层叠起来，中间一道黑色的门缝；装满时从缝里淌出蜂蜜
+const HIVE_WOOD = [222, 184, 112];
+function hiveSide(full) {
+  return (put, rand) => {
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+      const seam = y % 4 === 3;
+      const v = (seam ? 0.72 : 1) * (1 + (rand() - 0.5) * 0.12);
+      put(x, y, ...HIVE_WOOD.map((c) => Math.round(c * v)));
+    }
+    for (let x = 5; x < 11; x++) for (let y = 8; y < 10; y++) put(x, y, 40, 28, 16); // 出入口
+    if (full) {
+      // 蜂蜜从门缝上沿往下淌，几道长短不一
+      const drips = [5, 7, 8, 10];
+      for (const x of drips) {
+        const len = 3 + Math.floor(rand() * 5);
+        for (let y = 7; y < 7 + len && y < 16; y++) {
+          if (y === 8 || y === 9) continue;
+          put(x, y, 238, 162, 30);
+        }
+      }
+      for (let x = 4; x < 12; x++) put(x, 7, 246, 180, 48);
+    }
+  };
+}
+painters[TILE.hiveSide] = hiveSide(false);
+painters[TILE.hiveFull] = hiveSide(true);
+painters[TILE.hiveTop] = (put, rand) => {
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    const rim = x === 0 || y === 0 || x === 15 || y === 15;
+    const v = (rim ? 0.75 : 1) * (1 + (rand() - 0.5) * 0.1);
+    put(x, y, ...[206, 166, 96].map((c) => Math.round(c * v)));
+  }
+  // 顶上几块六边形的蜂巢纹
+  for (const [cx, cy] of [[5, 5], [10, 5], [7.5, 9.5], [5, 13], [10, 13]]) {
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+      const d = Math.max(Math.abs(x - cx) * 0.87 + Math.abs(y - cy) * 0.5, Math.abs(y - cy));
+      if (d > 1.4 && d < 2.3) put(x, y, 176, 128, 56);
+    }
+  }
+};
+
 export function createAtlasCanvas(seed = 2024) {
   const canvas = document.createElement('canvas');
   canvas.width = ATLAS_COLS * TILE_PX;
