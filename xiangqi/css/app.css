@@ -393,3 +393,20 @@ button { cursor: pointer; }
   z-index: 120;
 }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+/* game history */
+.history ul { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 6px; }
+.history li { display: flex; gap: 6px; align-items: stretch; }
+.history-item {
+  flex: 1; min-width: 0; text-align: left; display: grid; gap: 2px;
+  border: 1px solid var(--line); background: var(--bg); border-radius: 10px; padding: 8px 12px;
+}
+.history-item:hover { border-color: var(--piece-edge); }
+.history-item .h-top { display: flex; gap: 8px; align-items: baseline; }
+.history-item .h-result { font: 600 15px/1.3 var(--kai); }
+.history-item .h-result.win { color: var(--ok-text, var(--ok)); }
+.history-item .h-result.lose { color: var(--red); }
+.history-item .h-date { margin-left: auto; color: var(--muted); font-size: 12px; white-space: nowrap; }
+.history-item .h-sub { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.history-del { flex: none; width: 40px; border: 1px solid var(--line); background: transparent; border-radius: 10px; color: var(--muted); }
+.history-del:hover { color: var(--red); border-color: var(--red); }

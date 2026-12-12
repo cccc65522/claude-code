@@ -8,12 +8,14 @@ import { bookMoves } from './engine/book.js';
 import { PUZZLES } from './engine/puzzles.js';
 import { GRADES } from './engine/analysis.js';
 import { Clock, TIME_CONTROLS, formatClock } from './engine/clock.js';
+import { addToHistory, updateHistory, removeFromHistory, sanitizeHistory, historyKey } from './engine/history.js';
 import { BoardView } from './ui/board-view.js';
 import { EngineClient } from './ui/engine-client.js';
 import { dialog, menu, toast, esc } from './ui/ui.js';
 import { sound, playSound } from './ui/sound.js';
 
 const STORE = 'yi.state.v1';
+const HISTORY_STORE = 'yi.history.v1';
 const $ = id => document.getElementById(id);
 const HINT_LEVEL = { timeMs: 1500, maxDepth: 64, noise: 0, book: true };
 const DEFENSE_LEVEL = { timeMs: 900, maxDepth: 64, noise: 0, book: false };
@@ -27,6 +29,7 @@ const app = {
   levelId: 'medium',
   timeId: 'none',
   clock: null,        // Clock while a timed game is on
+  history: [],        // finished games, newest first (history.js)
   puzzleId: null,
   solved: [],
   manualFlip: false,
@@ -86,6 +89,14 @@ function load() {
   } catch {
     app.game = new Game();
   }
+}
+
+function saveHistory() {
+  try { localStorage.setItem(HISTORY_STORE, JSON.stringify(app.history)); } catch { /* full or private: fine */ }
+}
+
+function loadHistory() {
+  try { app.history = sanitizeHistory(JSON.parse(localStorage.getItem(HISTORY_STORE) || '[]')); } catch { app.history = []; }
 }
 
 // ---------- helpers ----------
@@ -486,6 +497,7 @@ async function gameOver() {
     }
     return;
   }
+  recordGame();
   const humanWon = app.mode === 'ai' && r.winner === app.humanSide;
   const humanLost = app.mode === 'ai' && r.winner === (app.humanSide ^ 1);
   playSound(humanLost ? 'lose' : 'win');
@@ -498,6 +510,89 @@ async function gameOver() {
   if (choice === 'again') startGame({});
   else if (choice === 'review') enterReview(-1);
   else if (choice === 'analyze') analyzeGame();
+}
+
+// ---------- history ----------
+
+function recordGame() {
+  const g = app.game;
+  if (!g.records.length || app.mode === 'puzzle') return;
+  const key = gameKey();
+  app.history = addToHistory(app.history, {
+    key, date: Date.now(), mode: app.mode, humanSide: app.humanSide, levelId: app.levelId, timeId: app.timeId,
+    startFen: g.startFen, moves: g.records.map(r => r.iccs), result: g.result, opening: app.opening,
+    ...(currentAnalysis() ? { analysis: currentAnalysis() } : {})
+  });
+  saveHistory();
+}
+
+function historyOutcome(e) {
+  if (!e.result) return { text: '未完', cls: '' };
+  if (e.mode !== 'ai' || e.result.winner === null) return { text: e.result.text, cls: '' };
+  return e.result.winner === e.humanSide ? { text: `胜 · ${e.result.text}`, cls: 'win' } : { text: `负 · ${e.result.text}`, cls: 'lose' };
+}
+
+function historyRows() {
+  if (!app.history.length) return '<p class="note">还没有下完的对局。下完的棋会自动存在这里（最近 50 盘）。</p>';
+  const pad = n => String(n).padStart(2, '0');
+  return `<ul>${app.history.map(e => {
+    const d = new Date(e.date);
+    const lvl = LEVELS.find(l => l.id === e.levelId);
+    const who = e.mode === 'ai' ? `执${e.humanSide === RED ? '红' : '黑'} 对 电脑 · ${lvl ? lvl.name : ''}` : '双人对弈';
+    const o = historyOutcome(e);
+    const sub = [who, `${e.moves.length} 手`, e.opening, e.analysis ? '已分析' : ''].filter(Boolean).join(' · ');
+    return `<li><button class="history-item" data-open="${esc(e.key)}"><span class="h-top"><span class="h-result ${o.cls}">${esc(o.text)}</span>
+      <span class="h-date">${d.getMonth() + 1}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}</span></span>
+      <span class="h-sub">${esc(sub)}</span></button><button class="history-del" data-del="${esc(e.key)}" aria-label="删除这盘">✕</button></li>`;
+  }).join('')}</ul>`;
+}
+
+async function historyDialog() {
+  const body = document.createElement('div');
+  body.className = 'history';
+  body.innerHTML = historyRows();
+  const picked = await dialog({
+    title: '历史对局', className: 'wide', body,
+    buttons: [{ label: '清空', value: 'clear' }, { label: '关闭', value: null, primary: true }],
+    onOpen: (el, finish) => el.addEventListener('click', e => {
+      const del = e.target.closest('[data-del]');
+      if (del) {
+        app.history = removeFromHistory(app.history, del.dataset.del);
+        saveHistory();
+        el.innerHTML = historyRows();
+        return;
+      }
+      const b = e.target.closest('[data-open]');
+      if (b) finish({ open: b.dataset.open });
+    })
+  });
+  if (picked === 'clear') {
+    if (!app.history.length) return;
+    const ok = await dialog({
+      title: '清空历史对局', body: `<p>删除全部 ${app.history.length} 盘对局记录？</p>`,
+      buttons: [{ label: '取消', value: false }, { label: '清空', value: true, primary: true }]
+    });
+    if (ok) { app.history = []; saveHistory(); toast('历史对局已清空'); }
+  } else if (picked?.open) openHistory(picked.open);
+}
+
+function openHistory(key) {
+  const e = app.history.find(x => x.key === key);
+  if (!e) return;
+  const game = Game.fromJSON({ startFen: e.startFen, moves: e.moves, result: e.result });
+  if (game.records.length !== e.moves.length) { toast('这盘棋的记录读不完整'); return; }
+  stopEngine();
+  app.demo = false;
+  Object.assign(app, {
+    game, mode: e.mode === 'ai' ? 'ai' : 'pvp', humanSide: e.humanSide ?? RED, levelId: e.levelId || app.levelId,
+    puzzleId: null, clock: null, selected: null, hint: 0, info: null, manualFlip: false,
+    analysis: e.analysis && e.analysis.key === key ? e.analysis : app.analysis
+  });
+  recomputeOpening();
+  board.setPosition(game.pos, { animate: false });
+  save();
+  enterReview(-1);
+  toast(game.result ? '从第一步开始复盘，用 ◀ ▶ 翻看' : '这盘棋没有下完，点“回到对局”可以接着下', 3000);
 }
 
 // ---------- review ----------
@@ -530,7 +625,7 @@ function reviewStep(delta) {
 
 // ---------- whole-game analysis ----------
 
-const gameKey = () => `${app.game.startFen}|${app.game.records.map(r => r.iccs).join(' ')}`;
+const gameKey = () => historyKey(app.game.startFen, app.game.records.map(r => r.iccs));
 
 // The stored analysis, if it was made for exactly the moves on the board now.
 function currentAnalysis() {
@@ -558,6 +653,8 @@ async function analyzeGame() {
     app.analyzing = null;
     resumeClock();
     app.analysis = { key, ...res };
+    app.history = updateHistory(app.history, key, { analysis: app.analysis });
+    saveHistory();
     save();
     const s = res.summary;
     const bad = s.reduce((n, x) => n + x.mistake + x.blunder, 0);
@@ -645,6 +742,8 @@ function renderReport() {
 
 function moreMenu(anchor) {
   menu([
+    { label: '历史对局', action: historyDialog },
+    '-',
     { label: '复制棋谱', action: copyRecord },
     { label: '复制局面（FEN）', action: () => copyText(app.game.pos.toFen(), '已复制局面') },
     { label: '导入棋谱…', action: importRecord },
@@ -982,6 +1081,7 @@ document.addEventListener('keydown', e => {
 // ---------- boot ----------
 
 load();
+loadHistory();
 recomputeOpening();
 resumeClock();
 board.setPosition(app.game.pos, { animate: false });
@@ -992,6 +1092,6 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch(() => {});
 }
 
-window.__xq = { app, board, engine, startGame, startPuzzle, PUZZLES, analyzeGame };
+window.__xq = { app, board, engine, startGame, startPuzzle, PUZZLES, analyzeGame, historyDialog };
 
 export { typeOf, sideTag };

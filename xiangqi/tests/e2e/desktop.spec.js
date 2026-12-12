@@ -259,3 +259,36 @@ test('timed game: clocks run, the increment is added, and a flag fall ends the g
   expect(await page.evaluate(() => window.__xq.app.game.result.reason)).toBe('超时');
   expectNoProblems(problems);
 });
+
+test('finished games are kept in the history and open for review', async ({ page }) => {
+  const problems = trackErrors(page);
+  await open(page);
+  await start(page, { mode: 'pvp' });
+  for (const t of ['炮二平五', '马8进7']) {
+    await page.locator('#move-text').fill(t);
+    await page.locator('#move-text').press('Enter');
+  }
+  await page.click('[data-cmd=resign]');
+  await page.locator('.modal').getByRole('button', { name: '认输' }).click();
+  await page.getByRole('button', { name: '再来一局' }).click();
+  expect(await plies(page)).toBe(0);
+  await page.click('[data-cmd=menu]');
+  await page.getByRole('menuitem', { name: '历史对局' }).click();
+  const items = page.locator('.history-item');
+  await expect(items).toHaveCount(1);
+  await expect(items.first()).toContainText('黑方胜（红方认输）');
+  await expect(items.first()).toContainText('2 手');
+  await items.first().click();
+  await expect(page.locator('#review-label')).toHaveText('开局');
+  expect(await movetext(page)).toBe('1. 炮二平五 马8进7');
+  // The list survives a reload; deleting removes the entry.
+  await page.reload();
+  await page.waitForFunction(() => window.__xq);
+  await page.click('[data-cmd=menu]');
+  await page.getByRole('menuitem', { name: '历史对局' }).click();
+  await expect(page.locator('.history-item')).toHaveCount(1);
+  await page.locator('.history-del').first().click();
+  await expect(page.locator('.history-item')).toHaveCount(0);
+  await expect(page.locator('.modal')).toContainText('还没有下完的对局');
+  expectNoProblems(problems);
+});
