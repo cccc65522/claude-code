@@ -169,3 +169,93 @@ test('perpetual chase is ruled a loss in the game', async ({ page }) => {
   await page.getByRole('menuitem', { name: '规则与帮助' }).click();
   await expect(page.getByRole('dialog', { name: '规则与帮助' })).toContainText('长捉');
 });
+
+test('whole-game analysis marks a blunder, suggests the better move, and the graph navigates', async ({ page }) => {
+  const problems = trackErrors(page);
+  await open(page);
+  await page.evaluate(() => window.__xq.startGame({ mode: 'pvp', fen: '3ak4/4a4/9/p8/9/4n4/P1R6/9/9/4K4 w - - 0 1' }));
+  // Red pushes a pawn and leaves the rook to the horse; Black takes it.
+  for (const t of ['兵九进一', '马5进3']) {
+    await page.locator('#move-text').fill(t);
+    await page.locator('#move-text').press('Enter');
+  }
+  expect(await plies(page)).toBe(2);
+  await page.click('[data-cmd=menu]');
+  await page.getByRole('menuitem', { name: '全盘分析' }).click();
+  await expect(page.locator('#report .progress')).toBeVisible();
+  await expect(page.locator('#report .sum')).toBeVisible({ timeout: 15000 });
+  await expect(page.locator('#moves .mv[data-grade=blunder]')).toHaveCount(1);
+  await expect(page.locator('#moves .mv').first()).toHaveAttribute('data-grade', 'blunder');
+  await expect(page.locator('#report .sum')).toContainText('漏着 1');
+  // Look at the first move: the verdict names a better move.
+  await page.locator('#moves .mv').first().click();
+  await expect(page.locator('#report .verdict')).toContainText('漏着');
+  await expect(page.locator('#report .verdict')).toContainText('更好的是');
+  // Clicking the left edge of the graph goes back to the start position.
+  const g = await page.locator('#graph').boundingBox();
+  await page.mouse.click(g.x + 2, g.y + g.height / 2);
+  await expect(page.locator('#review-label')).toHaveText('开局');
+  // The analysis survives a reload, and is dropped once the game changes.
+  await page.reload();
+  await page.waitForFunction(() => window.__xq);
+  await expect(page.locator('#moves .mv[data-grade=blunder]')).toHaveCount(1);
+  await page.click('[data-cmd=undo]');
+  await expect(page.locator('#report')).toBeHidden();
+  await expect(page.locator('#moves .mv[data-grade]')).toHaveCount(0);
+  expectNoProblems(problems);
+});
+
+test('import a pasted record, then analyse it', async ({ page }) => {
+  const problems = trackErrors(page);
+  await open(page);
+  await start(page, { mode: 'ai', humanSide: 0, levelId: 'novice' });
+  await page.click('[data-cmd=menu]');
+  await page.getByRole('menuitem', { name: '导入棋谱…' }).click();
+  await page.locator('#record-in').fill('1. 炮二平五 马8进7\n2. 马二进三 车9平8\n3. 车一平二');
+  await page.getByRole('button', { name: '导入' }).click();
+  expect(await movetext(page)).toBe('1. 炮二平五 马8进7\n2. 马二进三 车9平8\n3. 车一平二');
+  await expect(page.locator('#toast')).toContainText('已导入 5 手');
+  // Imported games are two-player: the computer does not jump in.
+  expect(await page.evaluate(() => window.__xq.app.mode)).toBe('pvp');
+  // A record with a bad move offers to keep what was read.
+  await page.click('[data-cmd=menu]');
+  await page.getByRole('menuitem', { name: '导入棋谱…' }).click();
+  await page.locator('#record-in').fill('炮二平五 马8进7 车一进九');
+  await page.getByRole('button', { name: '导入' }).click();
+  await expect(page.locator('.modal')).toContainText('第 3 手“车一进九”不是合法着法');
+  await page.locator('.modal').getByRole('button', { name: '导入' }).click();
+  expect(await plies(page)).toBe(2);
+  await page.click('[data-cmd=menu]');
+  await page.getByRole('menuitem', { name: '全盘分析' }).click();
+  await expect(page.locator('#report .sum')).toBeVisible({ timeout: 15000 });
+  expectNoProblems(problems);
+});
+
+test('timed game: clocks run, the increment is added, and a flag fall ends the game', async ({ page }) => {
+  const problems = trackErrors(page);
+  await open(page);
+  // Choose the time control in the new-game dialog.
+  await page.click('[data-cmd=new]');
+  await page.locator('.modal [name=mode][value=pvp]').check();
+  await page.locator('.modal [name=time][value="3+2"]').check();
+  await page.getByRole('button', { name: '开始' }).click();
+  const red = page.locator('.player .clock[data-side="0"]');
+  const black = page.locator('.player .clock[data-side="1"]');
+  await expect(red).toBeVisible();
+  await expect(black).toHaveText('3:00');
+  await expect(red).toHaveClass(/running/);
+  await page.locator('#move-text').fill('炮二平五');
+  await page.locator('#move-text').press('Enter');
+  await expect(black).toHaveClass(/running/);
+  await expect(red).not.toHaveClass(/running/);
+  await expect(red).toHaveText('3:02'); // three minutes, minus a moment, plus 2 s
+  // Black is nearly out of time.
+  await page.evaluate(() => { const c = window.__xq.app.clock; c.remaining[1] = 600; c.since = performance.now(); });
+  await expect(page.locator('.modal')).toContainText('红方胜（黑方超时）', { timeout: 5000 });
+  await expect(black).toHaveText('0:00.0');
+  // The result and the stopped clocks survive a reload.
+  await page.reload();
+  await page.waitForFunction(() => window.__xq);
+  expect(await page.evaluate(() => window.__xq.app.game.result.reason)).toBe('超时');
+  expectNoProblems(problems);
+});

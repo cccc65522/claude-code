@@ -9,9 +9,10 @@
 //   重复局面 any other repetition    → draw
 //   60 回合自然限着 120 plies without a capture → draw
 //   双方无进攻子力 no rooks/knights/cannons/pawns left → draw
+//   超时 flag fall                 → loses, or a draw if the opponent has no attacking pieces
 
 import { Position, START_FEN, RED, BLACK, sideOf, src, dst } from './board.js';
-import { toChinese, toIccs } from './notation.js';
+import { toChinese, toIccs, fromChinese, fromIccs } from './notation.js';
 
 export const SIDE_NAME = ['红方', '黑方'];
 
@@ -96,6 +97,14 @@ export class Game {
     this.result = { winner: side ^ 1, reason: '认输', text: `${SIDE_NAME[side ^ 1]}胜（${SIDE_NAME[side]}认输）` };
   }
 
+  // `side` ran out of time. It loses, unless the opponent has nothing left to mate with.
+  timeout(side) {
+    if (this.result) return;
+    this.result = this.pos.attackers(side ^ 1) === 0
+      ? { winner: null, reason: '超时', text: `和棋（${SIDE_NAME[side]}超时，但${SIDE_NAME[side ^ 1]}没有进攻子力）` }
+      : { winner: side ^ 1, reason: '超时', text: `${SIDE_NAME[side ^ 1]}胜（${SIDE_NAME[side]}超时）` };
+  }
+
   agreeDraw() {
     if (!this.result) this.result = { winner: null, reason: '议和', text: '和棋（双方议和）' };
   }
@@ -128,9 +137,48 @@ export class Game {
       const mv = g.legalMoves().find(m => toIccs(m) === iccs);
       if (mv === undefined || !g.play(mv)) break;
     }
-    if (data.result && !g.result && (data.result.reason === '认输' || data.result.reason === '议和')) g.result = data.result;
+    if (data.result && !g.result && ['认输', '议和', '超时'].includes(data.result.reason)) g.result = data.result;
     return g;
   }
+}
+
+// Read a pasted game record: Chinese notation or ICCS coordinates, with or without move
+// numbers, optionally headed by [FEN "..."] (as 复制棋谱 writes it). Text after the moves
+// such as a result line is ignored. Returns { game } or { game, error } where `game`
+// holds the moves read before the first one that failed.
+export function parseMovetext(text) {
+  let fen = START_FEN;
+  const m = text.match(/\[FEN\s+"([^"]+)"\]/i);
+  if (m) fen = m[1];
+  let game;
+  try {
+    game = new Game(fen);
+  } catch (e) {
+    return { game: new Game(), error: `局面有误：${e.message}` };
+  }
+  const body = text
+    .replace(/\[[^\]]*\]/g, ' ')                 // headers
+    .replace(/\{[^}]*\}|（[^）]*）|\([^)]*\)/g, ' ')  // comments
+    .replace(/\d+\s*[.、．:：]/g, ' ')              // move numbers "1." "1、"
+    .replace(/……|\.\.\.|…/g, ' ');
+  const tokens = [];
+  for (const raw of body.split(/[\s,，;；。]+/)) {
+    if (!raw) continue;
+    if (/[胜负和]|^[*]$|^(1-0|0-1|1\/2-1\/2)$/.test(raw)) break; // result: stop
+    if (/^[a-i]\d-?[a-i]\d$/i.test(raw)) { tokens.push(raw); continue; }
+    // "炮二平五马8进7" without spaces: Chinese moves are four characters each.
+    const chars = [...raw];
+    if (chars.length > 4 && chars.length % 4 === 0) for (let i = 0; i < chars.length; i += 4) tokens.push(chars.slice(i, i + 4).join(''));
+    else tokens.push(raw);
+  }
+  for (const [i, t] of tokens.entries()) {
+    if (game.result) return { game, error: `第 ${i + 1} 手“${t}”之前对局已经结束（${game.result.text}）` };
+    const mv = /^[a-i]\d-?[a-i]\d$/i.test(t) ? fromIccs(t) : fromChinese(game.pos, t);
+    if (mv === null || !game.legalMoves().includes(mv)) return { game, error: `第 ${i + 1} 手“${t}”不是合法着法` };
+    game.play(mv);
+  }
+  if (!tokens.length) return { game, error: '没有读到着法' };
+  return { game };
 }
 
 export { sideOf, src, dst };

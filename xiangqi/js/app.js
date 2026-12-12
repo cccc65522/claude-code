@@ -1,11 +1,13 @@
 // 弈 · 中国象棋 — app controller.
 
 import { Position, START_FEN, RED, BLACK, sideOf, typeOf, src, dst, sideTag } from './engine/board.js';
-import { Game, SIDE_NAME } from './engine/game.js';
+import { Game, SIDE_NAME, parseMovetext } from './engine/game.js';
 import { toChinese, fromChinese, fromIccs, toIccs, pieceName } from './engine/notation.js';
 import { LEVELS, MATE, WIN } from './engine/search.js';
 import { bookMoves } from './engine/book.js';
 import { PUZZLES } from './engine/puzzles.js';
+import { GRADES } from './engine/analysis.js';
+import { Clock, TIME_CONTROLS, formatClock } from './engine/clock.js';
 import { BoardView } from './ui/board-view.js';
 import { EngineClient } from './ui/engine-client.js';
 import { dialog, menu, toast, esc } from './ui/ui.js';
@@ -15,12 +17,16 @@ const STORE = 'yi.state.v1';
 const $ = id => document.getElementById(id);
 const HINT_LEVEL = { timeMs: 1500, maxDepth: 64, noise: 0, book: true };
 const DEFENSE_LEVEL = { timeMs: 900, maxDepth: 64, noise: 0, book: false };
+const ANALYSIS_MS = 300; // per position
+const GRADE = Object.fromEntries(GRADES.map(g => [g.id, g]));
 
 const app = {
   game: new Game(),
   mode: 'ai',          // 'ai' | 'pvp' | 'puzzle'
   humanSide: RED,
   levelId: 'medium',
+  timeId: 'none',
+  clock: null,        // Clock while a timed game is on
   puzzleId: null,
   solved: [],
   manualFlip: false,
@@ -32,7 +38,9 @@ const app = {
   info: null,
   opening: '',
   busyToken: 0,
-  demo: false
+  demo: false,
+  analysis: null,     // { key, ...result from the worker } for the current game
+  analyzing: null     // { done, total } while the whole-game analysis runs
 };
 
 const engine = new EngineClient();
@@ -44,6 +52,7 @@ const board = new BoardView($('board'), {
   onDragCancel: () => render()
 });
 
+const now = () => performance.now();
 const level = () => LEVELS.find(l => l.id === app.levelId) || LEVELS[2];
 const puzzle = () => PUZZLES.find(p => p.id === app.puzzleId) || null;
 const engineSide = () => (app.mode === 'pvp' ? null : app.humanSide ^ 1);
@@ -55,7 +64,8 @@ function save() {
     localStorage.setItem(STORE, JSON.stringify({
       game: app.game.toJSON(), mode: app.mode, humanSide: app.humanSide, levelId: app.levelId,
       puzzleId: app.puzzleId, solved: app.solved, manualFlip: app.manualFlip,
-      showAnalysis: app.showAnalysis, sound: sound.enabled
+      showAnalysis: app.showAnalysis, sound: sound.enabled,
+      analysis: currentAnalysis(), timeId: app.timeId, clock: app.clock ? app.clock.toJSON(now()) : null
     }));
   } catch { /* private mode: fine */ }
 }
@@ -68,8 +78,10 @@ function load() {
     Object.assign(app, {
       mode: s.mode || 'ai', humanSide: s.humanSide ?? RED, levelId: s.levelId || 'medium',
       puzzleId: s.puzzleId || null, solved: s.solved || [], manualFlip: !!s.manualFlip,
-      showAnalysis: s.showAnalysis !== false
+      showAnalysis: s.showAnalysis !== false,
+      analysis: s.analysis || null, timeId: s.timeId || 'none'
     });
+    app.clock = s.clock && !app.game.result ? new Clock(s.clock) : null;
     sound.enabled = s.sound !== false;
   } catch {
     app.game = new Game();
@@ -79,7 +91,7 @@ function load() {
 // ---------- helpers ----------
 
 const isLive = () => app.reviewIndex === null;
-const humanToMove = () => isLive() && !app.game.result && !app.demo && (app.mode === 'pvp' || app.game.side === app.humanSide);
+const humanToMove = () => isLive() && !app.game.result && !app.demo && !app.analyzing && (app.mode === 'pvp' || app.game.side === app.humanSide);
 
 function canMoveFrom(s) {
   if (!humanToMove() || app.thinking) return false;
@@ -100,6 +112,7 @@ function select(s) {
 function onTap(s) {
   if (!isLive()) { toast('正在复盘，点“回到对局”继续下棋'); return; }
   if (app.game.result) { toast(app.game.result.text); return; }
+  if (app.analyzing) { toast('正在分析，可以先点“取消”'); return; }
   if (!humanToMove() || app.thinking) { if (app.thinking) toast('电脑正在思考…'); return; }
   if (app.selected !== null && app.selected !== s && tryMove(app.selected, s)) return;
   if (canMoveFrom(s)) select(app.selected === s ? null : s);
@@ -128,6 +141,7 @@ function playMove(mv) {
   if (book) app.opening = book.name;
   const rec = g.play(mv);
   if (!rec) return null;
+  if (app.clock) { if (g.result) app.clock.stop(now()); else app.clock.press(now()); }
   board.setPosition(g.pos, { mv });
   playSound(g.result ? 'check' : rec.check ? 'check' : rec.captured ? 'capture' : 'move');
   app.selected = null;
@@ -151,7 +165,7 @@ function afterMove() {
 
 function maybeEngine() {
   const g = app.game;
-  if (!isLive() || g.result || app.mode === 'pvp' || app.demo) return;
+  if (!isLive() || g.result || app.mode === 'pvp' || app.demo || app.analyzing) return;
   if (g.side !== engineSide()) return;
   engineMove();
 }
@@ -162,7 +176,12 @@ async function engineMove() {
   app.thinking = true;
   app.info = null;
   render();
-  const lvl = app.mode === 'puzzle' ? DEFENSE_LEVEL : level();
+  let lvl = app.mode === 'puzzle' ? DEFENSE_LEVEL : level();
+  if (app.clock) {
+    // Don't let a long think lose on time: spend about 1/25 of what's left plus half the increment.
+    const left = app.clock.left(g.side, now());
+    lvl = { ...lvl, timeMs: Math.max(100, Math.min(lvl.timeMs, left / 25 + app.clock.inc / 2)), book: lvl.book && left > 5000 };
+  }
   try {
     const started = performance.now();
     const res = await engine.think({
@@ -191,6 +210,7 @@ function stopEngine() {
   app.busyToken++;
   engine.stop();
   app.thinking = false;
+  app.analyzing = null;
 }
 
 // ---------- commands ----------
@@ -205,6 +225,7 @@ function undo() {
   if (app.mode !== 'pvp') while (g.records.length && g.side !== app.humanSide) g.undo();
   recomputeOpening();
   board.setPosition(g.pos, { animate: false });
+  resumeClock();
   save();
   render();
   maybeEngine();
@@ -266,10 +287,12 @@ async function resign() {
   gameOver();
 }
 
-function startGame({ mode = app.mode, humanSide = app.humanSide, levelId = app.levelId, fen = START_FEN, puzzleId = null } = {}) {
+function startGame({ mode = app.mode, humanSide = app.humanSide, levelId = app.levelId, fen = START_FEN, puzzleId = null, timeId = app.timeId } = {}) {
   stopEngine();
   app.demo = false;
-  Object.assign(app, { mode, humanSide, levelId, puzzleId, reviewIndex: null, selected: null, hint: 0, info: null, opening: '' });
+  Object.assign(app, { mode, humanSide, levelId, puzzleId, timeId, reviewIndex: null, selected: null, hint: 0, info: null, opening: '' });
+  const tc = TIME_CONTROLS.find(t => t.id === timeId);
+  app.clock = mode !== 'puzzle' && tc && tc.base ? new Clock(tc) : null;
   app.manualFlip = false;
   try {
     app.game = new Game(fen);
@@ -278,10 +301,56 @@ function startGame({ mode = app.mode, humanSide = app.humanSide, levelId = app.l
     app.game = new Game();
   }
   board.setPosition(app.game.pos, { animate: false });
+  resumeClock();
   save();
   render();
   maybeEngine();
 }
+
+// ---------- clock ----------
+
+// Run the clock for the side to move, unless the game is over or paused for analysis.
+function resumeClock() {
+  const c = app.clock;
+  if (!c) return;
+  if (app.game.result || app.analyzing || app.demo) { c.stop(now()); return; }
+  if (c.side !== app.game.side) c.start(app.game.side, now());
+}
+
+function renderClocks() {
+  const c = app.clock;
+  document.querySelectorAll('.player .clock').forEach(el => {
+    if (!c) { el.hidden = true; return; }
+    const side = Number(el.dataset.side);
+    const left = c.left(side, now());
+    el.hidden = false;
+    el.textContent = formatClock(left);
+    el.classList.toggle('running', c.side === side);
+    el.classList.toggle('low', left < 30000);
+  });
+}
+
+setInterval(() => {
+  const c = app.clock;
+  if (!c || c.side === null) return;
+  const flag = c.flagged(now());
+  if (flag !== null && !app.game.result) {
+    stopEngine();
+    c.stop(now());
+    app.game.timeout(flag);
+    app.reviewIndex = null;
+    app.selected = null;
+    board.setPosition(app.game.pos, { animate: false });
+    playSound('check');
+    save();
+    gameOver();
+    return;
+  }
+  renderClocks();
+}, 100);
+
+// Leaving the page saves the clock; coming back doesn't charge the time away.
+addEventListener('pagehide', () => save());
 
 async function newGameDialog() {
   const body = document.createElement('div');
@@ -295,7 +364,10 @@ async function newGameDialog() {
       <label class="chip"><input type="radio" name="side" value="1"> 黑方</label></fieldset>
     <fieldset class="ai-only"><legend>难度</legend>
       ${LEVELS.map(l => `<label class="chip"><input type="radio" name="level" value="${l.id}"> ${l.name}</label>`).join('')}
-      <p class="note" id="level-note"></p></fieldset>`;
+      <p class="note" id="level-note"></p></fieldset>
+    <fieldset><legend>计时</legend>
+      ${TIME_CONTROLS.map(t => `<label class="chip"><input type="radio" name="time" value="${t.id}"> ${t.name}</label>`).join('')}
+      <p class="note">时间用完判负；对方没有进攻子力时判和。</p></fieldset>`;
   const notes = {
     novice: '只看两步，还会犯错，适合刚学会规则。', easy: '看四步左右，会用开局库。', medium: '每步约 1 秒，业余爱好者水平。',
     hard: '每步约 3 秒，会主动找杀。', master: '每步约 8 秒，全力计算。'
@@ -308,6 +380,7 @@ async function newGameDialog() {
   body.querySelector(`[name=mode][value=${app.mode === 'pvp' ? 'pvp' : 'ai'}]`).checked = true;
   body.querySelector(`[name=side][value="${app.humanSide}"]`).checked = true;
   body.querySelector(`[name=level][value=${app.levelId}]`).checked = true;
+  (body.querySelector(`[name=time][value="${app.timeId}"]`) || body.querySelector('[name=time]')).checked = true;
   body.addEventListener('change', sync);
   sync();
   const res = await dialog({
@@ -318,7 +391,8 @@ async function newGameDialog() {
       value: b => ({
         mode: b.querySelector('[name=mode]:checked').value,
         humanSide: Number(b.querySelector('[name=side]:checked').value),
-        levelId: b.querySelector('[name=level]:checked').value
+        levelId: b.querySelector('[name=level]:checked').value,
+        timeId: b.querySelector('[name=time]:checked').value
       })
     }]
   });
@@ -388,6 +462,8 @@ async function showSolution(pz) {
 async function gameOver() {
   const g = app.game;
   const r = g.result;
+  app.clock?.stop(now());
+  save();
   render();
   if (app.mode === 'puzzle') {
     const pz = puzzle();
@@ -417,17 +493,18 @@ async function gameOver() {
   const choice = await dialog({
     title,
     body: `<p>${esc(r.text)}，共 ${g.records.length} 步。</p>`,
-    buttons: [{ label: '复盘', value: 'review' }, { label: '再来一局', value: 'again', primary: true }]
+    buttons: [{ label: '复盘', value: 'review' }, { label: '分析', value: 'analyze' }, { label: '再来一局', value: 'again', primary: true }]
   });
   if (choice === 'again') startGame({});
   else if (choice === 'review') enterReview(-1);
+  else if (choice === 'analyze') analyzeGame();
 }
 
 // ---------- review ----------
 
 function enterReview(index) {
   if (app.demo) return;
-  stopEngine();
+  if (!app.analyzing) stopEngine(); // browsing the moves doesn't interrupt an analysis
   app.reviewIndex = Math.max(-1, Math.min(index, app.game.records.length - 1));
   app.selected = null;
   app.hint = 0;
@@ -451,13 +528,128 @@ function reviewStep(delta) {
   }
 }
 
+// ---------- whole-game analysis ----------
+
+const gameKey = () => `${app.game.startFen}|${app.game.records.map(r => r.iccs).join(' ')}`;
+
+// The stored analysis, if it was made for exactly the moves on the board now.
+function currentAnalysis() {
+  return app.analysis && app.analysis.key === gameKey() ? app.analysis : null;
+}
+
+async function analyzeGame() {
+  const g = app.game;
+  if (app.demo) return;
+  if (!g.records.length) { toast('还没有着法可以分析'); return; }
+  if (currentAnalysis()) { $('report').scrollIntoView({ block: 'nearest', behavior: 'smooth' }); toast('这盘棋已经分析过了'); return; }
+  stopEngine();
+  const token = app.busyToken;
+  const key = gameKey();
+  app.analyzing = { done: 0, total: g.records.length + 1 };
+  resumeClock(); // pauses it: analysing mid-game shouldn't cost anyone time
+  render();
+  $('report').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  try {
+    const res = await engine.analyze({
+      startFen: g.startFen, moves: g.records.map(r => r.iccs), timeMs: ANALYSIS_MS,
+      onProgress: p => { if (token === app.busyToken) { app.analyzing = p; renderReport(); } }
+    });
+    if (token !== app.busyToken) return;
+    app.analyzing = null;
+    resumeClock();
+    app.analysis = { key, ...res };
+    save();
+    const s = res.summary;
+    const bad = s.reduce((n, x) => n + x.mistake + x.blunder, 0);
+    toast(bad ? `分析完成：共有 ${bad} 处失误或漏着，已在棋谱里标出` : '分析完成：双方都没有明显失误');
+    render();
+    if (isLive() && g.result) enterReview(-1);
+    else maybeEngine();
+  } catch (e) {
+    if (token !== app.busyToken) return;
+    app.analyzing = null;
+    resumeClock();
+    if (!e.cancelled) toast(`分析出错：${e.message}`);
+    render();
+  }
+}
+
+function cancelAnalysis() {
+  stopEngine();
+  resumeClock();
+  render();
+  maybeEngine();
+}
+
+// Red-POV score → y in [0, 100] (0 = red winning outright).
+const graphY = v => 50 - 48 * Math.tanh(v / 350);
+
+// The red share fills the graph from the bottom up: half-way is equal, higher is red ahead.
+function graphSvg(a, cur) {
+  const n = a.evals.length - 1;
+  const gx = i => (2 + (i / Math.max(n, 1)) * 96).toFixed(2);
+  const pts = a.evals.map((v, i) => `${gx(i)},${graphY(v).toFixed(2)}`);
+  const area = `M0,100 L0,${graphY(a.evals[0]).toFixed(2)} L${pts.join(' L')} L100,${graphY(a.evals[n]).toFixed(2)} L100,100 Z`;
+  const dots = a.moves.map((m, i) => (m.grade === 'mistake' || m.grade === 'blunder')
+    // zero-length round-capped strokes stay round although the SVG is stretched
+    ? `<path class="dot dot-${m.grade}" d="M${gx(i + 1)},${graphY(a.evals[i + 1]).toFixed(2)}h0"/>` : '').join('');
+  const x = gx(cur + 1);
+  return `<svg class="graph" id="graph" viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label="形势曲线：红色越高红方越好，中线为均势">
+    <path class="red-area" d="${area}"/><line class="mid" x1="0" y1="50" x2="100" y2="50"/>
+    <line class="cur" x1="${x}" y1="0" x2="${x}" y2="100"/>${dots}</svg>`;
+}
+
+function sideLabel(side) {
+  if (app.mode === 'ai') return side === app.humanSide ? `你（${SIDE_NAME[side]}）` : `电脑（${SIDE_NAME[side]}）`;
+  return SIDE_NAME[side];
+}
+
+// Text for the move just played at record index i (in review) or the last move (live).
+function verdictHtml(a, i) {
+  const g = app.game;
+  if (i < 0) return '<p class="verdict note">点曲线或棋谱里的着法，查看每一步的评价。</p>';
+  const m = a.moves[i];
+  const rec = g.records[i];
+  const head = `第 ${i + 1} 手 ${SIDE_NAME[rec.mover]} <b class="better">${esc(rec.notation)}</b>`;
+  if (!m.grade) return `<p class="verdict">${head}：<span class="tag">${m.loss < 20 ? '好棋' : '可以'}</span></p>`;
+  let better = '';
+  if (m.best) {
+    const p = new Position(rec.fenBefore);
+    const mv = fromIccs(m.best);
+    if (p.isPseudoLegalFast(mv)) better = `，更好的是 <b class="better">${esc(toChinese(p, mv))}</b>`;
+  }
+  return `<p class="verdict">${head}：<span class="tag ${m.grade}">${GRADE[m.grade].name}</span>（少了 ${(Math.min(m.loss, 2000) / 100).toFixed(1)}）${better}</p>`;
+}
+
+function renderReport() {
+  const el = $('report');
+  const a = currentAnalysis();
+  el.hidden = !a && !app.analyzing;
+  if (el.hidden) return;
+  const body = $('report-body');
+  if (app.analyzing) {
+    const { done, total } = app.analyzing;
+    $('report-sub').textContent = `分析中 ${done}/${total}`;
+    body.innerHTML = `<div class="progress"><span style="width:${Math.round((done / total) * 100)}%"></span></div>
+      <div class="report-row"><span class="note">引擎逐个局面计算，每步约 ${ANALYSIS_MS / 1000} 秒。</span><button class="btn small" data-cmd="analysis-cancel">取消</button></div>`;
+    return;
+  }
+  const cur = isLive() ? app.game.records.length - 1 : app.reviewIndex;
+  $('report-sub').textContent = `深度约 ${Math.round(a.depths.filter(Boolean).reduce((x, y) => x + y, 0) / Math.max(1, a.depths.filter(Boolean).length))} 层`;
+  const rows = a.summary.filter(s => s.moves).map(s => `<b>${esc(sideLabel(s.side))}</b><span><span class="acc">准确度 ${s.accuracy}</span> ·
+    <span class="g-blunder">漏着 ${s.blunder}</span> · <span class="g-mistake">失误 ${s.mistake}</span> · <span class="g-inaccuracy">欠佳 ${s.inaccuracy}</span></span>`).join('');
+  body.innerHTML = `<div class="sum">${rows}</div>${graphSvg(a, cur)}${verdictHtml(a, cur)}`;
+}
+
 // ---------- menu ----------
 
 function moreMenu(anchor) {
   menu([
     { label: '复制棋谱', action: copyRecord },
     { label: '复制局面（FEN）', action: () => copyText(app.game.pos.toFen(), '已复制局面') },
+    { label: '导入棋谱…', action: importRecord },
     { label: '从局面开始…', action: importFen },
+    { label: '全盘分析', action: analyzeGame },
     '-',
     { label: '声音', checked: sound.enabled, action: () => { sound.enabled = !sound.enabled; save(); toast(sound.enabled ? '声音已打开' : '声音已关闭'); } },
     { label: '引擎分析', checked: app.showAnalysis, action: () => { app.showAnalysis = !app.showAnalysis; save(); render(); } },
@@ -496,6 +688,36 @@ async function importFen() {
     return;
   }
   startGame({ mode: app.mode === 'puzzle' ? 'ai' : app.mode, fen: res });
+}
+
+async function importRecord() {
+  const text = await dialog({
+    title: '导入棋谱',
+    body: `<p class="note">粘贴棋谱，例如 <code>1. 炮二平五 马8进7 2. 马二进三 车9平8</code>。支持中文记谱和 h2e2 这种坐标；从局面开始的棋谱在最前面写 <code>[FEN "…"]</code>（“复制棋谱”就是这个格式）。</p><textarea class="copybox" id="record-in" spellcheck="false" autocapitalize="off"></textarea>`,
+    buttons: [{ label: '取消', value: null }, { label: '导入', primary: true, value: b => b.querySelector('textarea').value }],
+    onOpen: el => setTimeout(() => el.querySelector('textarea').focus(), 0)
+  });
+  if (!text || !text.trim()) return;
+  const { game, error } = parseMovetext(text);
+  if (error) {
+    if (!game.records.length) { toast(error, 4000); return; }
+    const ok = await dialog({
+      title: '棋谱没有读完',
+      body: `<p>${esc(error)}。</p><p>要导入能读到的前 ${game.records.length} 手吗？</p>`,
+      buttons: [{ label: '取消', value: false }, { label: '导入', value: true, primary: true }]
+    });
+    if (!ok) return;
+  }
+  stopEngine();
+  app.demo = false;
+  Object.assign(app, { mode: 'pvp', puzzleId: null, reviewIndex: null, selected: null, hint: 0, info: null, manualFlip: false });
+  app.game = game;
+  app.clock = null;
+  recomputeOpening();
+  board.setPosition(game.pos, { animate: false });
+  save();
+  render();
+  toast(`已导入 ${game.records.length} 手，可以复盘，或在菜单里点“全盘分析”`, 3500);
 }
 
 function help() {
@@ -559,8 +781,10 @@ function renderPlayers() {
     }
     if (g.result && isLive() && g.result.winner === side) status = '<span class="status win">胜</span>';
     el.innerHTML = `<span class="dot ${side === RED ? 'red' : 'black'}"></span><span class="name">${esc(playerLabel(side))}</span>${status}
-      <span class="caps">${caps.map(pc => `<span class="cap ${sideOf(pc) === RED ? 'red' : 'black'}">${pieceName(pc)}</span>`).join('')}</span>`;
+      <span class="caps">${caps.map(pc => `<span class="cap ${sideOf(pc) === RED ? 'red' : 'black'}">${pieceName(pc)}</span>`).join('')}</span>
+      <span class="clock" data-side="${side}" role="timer" aria-label="${SIDE_NAME[side]}剩余时间" hidden></span>`;
   }
+  renderClocks();
 }
 
 function renderMoves() {
@@ -592,7 +816,9 @@ function renderMoves() {
 
 function moveBtn(i, cur) {
   const r = app.game.records[i];
-  return `<button class="mv${i === cur ? ' current' : ''}${r.check ? ' check' : ''}" data-ply="${i}">${esc(r.notation)}</button>`;
+  const grade = currentAnalysis()?.moves[i]?.grade;
+  const label = grade ? `${r.notation}，${GRADE[grade].name}` : r.notation;
+  return `<button class="mv${i === cur ? ' current' : ''}${r.check ? ' check' : ''}" data-ply="${i}"${grade ? ` data-grade="${grade}" aria-label="${esc(label)}"` : ''}>${esc(r.notation)}</button>`;
 }
 
 function scoreText(info) {
@@ -671,6 +897,7 @@ function render(animateMv = 0) {
   renderMarks();
   renderMoves();
   renderAnalysis();
+  renderReport();
   renderBanner();
   const live = isLive();
   $('controls').hidden = !live;
@@ -706,7 +933,8 @@ const COMMANDS = {
   'review-prev': () => reviewStep(-1),
   'review-next': () => reviewStep(1),
   'review-last': () => { if (!isLive()) { app.reviewIndex = app.game.records.length - 1; render(); } },
-  'review-exit': () => exitReview()
+  'review-exit': () => exitReview(),
+  'analysis-cancel': () => cancelAnalysis()
 };
 
 document.addEventListener('click', e => {
@@ -714,6 +942,17 @@ document.addEventListener('click', e => {
   if (b && !b.disabled) COMMANDS[b.dataset.cmd]?.(b);
   const mv = e.target.closest('[data-ply]');
   if (mv) enterReview(Number(mv.dataset.ply));
+});
+
+// Clicking the graph jumps to that point of the game.
+$('report').addEventListener('click', e => {
+  const svg = e.target.closest('#graph');
+  const a = currentAnalysis();
+  if (!svg || !a) return;
+  const r = svg.getBoundingClientRect();
+  const n = a.evals.length - 1;
+  const ply = Math.round(((((e.clientX - r.left) / r.width) * 100 - 2) / 96) * n);
+  enterReview(Math.max(-1, Math.min(n - 1, ply - 1)));
 });
 
 $('show-analysis').addEventListener('change', e => { app.showAnalysis = e.target.checked; save(); render(); });
@@ -744,6 +983,7 @@ document.addEventListener('keydown', e => {
 
 load();
 recomputeOpening();
+resumeClock();
 board.setPosition(app.game.pos, { animate: false });
 render();
 maybeEngine();
@@ -752,6 +992,6 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch(() => {});
 }
 
-window.__xq = { app, board, engine, startGame, startPuzzle, PUZZLES };
+window.__xq = { app, board, engine, startGame, startPuzzle, PUZZLES, analyzeGame };
 
 export { typeOf, sideTag };
