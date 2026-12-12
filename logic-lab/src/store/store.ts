@@ -21,7 +21,7 @@ export interface View {
 }
 
 export type Workspace = { mode: 'free' } | { mode: 'level'; id: string };
-export type Tab = 'props' | 'table' | 'chips' | 'levels';
+export type Tab = 'props' | 'table' | 'chips' | 'levels' | 'cpu';
 export type Dialog = null | 'examples' | 'expr' | 'help' | 'asm';
 
 export interface Toast {

@@ -59,6 +59,10 @@ class SimController {
   private carryTicks = 0;
   /** Called when the simulation itself wants the inputs persisted (e.g. after toggles). */
   onInputsChanged: (() => void) | null = null;
+  /** Checked after every tick while running; returning true pauses (breakpoints). */
+  breakIf: ((sim: Simulator) => boolean) | null = null;
+  /** Set when a breakpoint paused the run, until the next start. */
+  stoppedAtBreak = false;
 
   constructor() {
     this.nl = compile({ version: 1, main: { id: 'main', name: '', parts: [], wires: [] }, chips: [] });
@@ -255,8 +259,24 @@ class SimController {
     this.notify();
   }
 
+  /** Run exactly one cycle of the given clock (until it has risen and fallen again). */
+  stepCycle(clockPath: string): void {
+    let rose = false;
+    for (let i = 0; i < 256; i++) {
+      const before = this.sim.pinValue(clockPath, 'o');
+      this.sim.tick();
+      this.deltaInTick = 0;
+      this.sample();
+      const after = this.sim.pinValue(clockPath, 'o');
+      if (before !== 1 && after === 1) rose = true;
+      if (rose && after === 0) break;
+    }
+    this.notify();
+  }
+
   setRunning(on: boolean): void {
     this.running = on;
+    if (on) this.stoppedAtBreak = false;
     if (on) this.ensureLoop();
     this.notify();
   }
@@ -309,6 +329,11 @@ class SimController {
           this.sim.tick();
           this.sample();
           changed = true;
+          if (this.breakIf?.(this.sim)) {
+            this.running = false;
+            this.stoppedAtBreak = true;
+            break;
+          }
         }
       }
       if (changed) this.notify();

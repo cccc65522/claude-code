@@ -7,6 +7,7 @@
 import { CircuitBuilder, emptyProject } from './builder.ts';
 import { parseEquations, synthesize, tableToEquations, type Cell } from './expr.ts';
 import { partSpec, placedPins } from './parts.ts';
+import type { Simulator } from './sim.ts';
 import type { Circuit, Part, PinRef, Project, Rot } from './types.ts';
 
 // ---------------------------------------------------------------------------
@@ -474,7 +475,9 @@ export function nextPcChip(): Circuit {
 export const CPU_CHIP_IDS = ['cpu8_ctrl', 'cpu8_alu', 'cpu8_mux', 'cpu8_npc'];
 
 /** The whole processor, loaded with a program. Every connection is a named label (tunnel). */
-export function cpu8Project(program: Program = assemble(SAMPLE_PROGRAMS[0].src)): Project {
+export function cpu8Project(code: string | Program = SAMPLE_PROGRAMS[0].src): Project {
+  const program = typeof code === 'string' ? assemble(code) : code;
+  const source = typeof code === 'string' ? code : undefined;
   const p = emptyProject();
   p.chips = [controlChip(), aluChip(), muxChip(), nextPcChip()];
   const b = new CircuitBuilder('main', '门道-8 处理器', { project: p, prefix: 'm' });
@@ -517,7 +520,8 @@ export function cpu8Project(program: Program = assemble(SAMPLE_PROGRAMS[0].src))
   // Program memory.
   const op = Array.from({ length: PROGRAM_SIZE }, (_, i) => program.op[i] ?? 0);
   const arg = Array.from({ length: PROGRAM_SIZE }, (_, i) => program.arg[i] ?? 0);
-  b.add('rom', 14, 12, { id: 'opRom', label: '操作码', abits: 6, dbits: 4, data: op, bus: true });
+  // The assembly source is kept on the opcode ROM so the debugger can show it.
+  b.add('rom', 14, 12, { id: 'opRom', label: '操作码', abits: 6, dbits: 4, data: op, bus: true, ...(source ? { text: source } : {}) });
   net('opRom', 'a', 'PC', 6);
   net('opRom', 'd', 'OP', 4);
   b.add('rom', 14, 22, { id: 'argRom', label: '操作数', abits: 6, dbits: 8, data: arg, bus: true });
@@ -600,4 +604,49 @@ export function cpu8Project(program: Program = assemble(SAMPLE_PROGRAMS[0].src))
 
   p.main = b.build();
   return p;
+}
+
+// ---------------------------------------------------------------------------
+// Reading the running circuit (for the debugger)
+
+export interface CpuState {
+  pc: number | null;
+  a: number | null;
+  carry: number | null;
+  out: number | null;
+  ram: (number | null)[];
+}
+
+/** Registers and memory of a 门道-8 in a running simulation (null where a bit is unknown). */
+export function readCpu(sim: Simulator): CpuState {
+  const word = (bits: ArrayLike<number> | undefined, from = 0, width = bits?.length ?? 0): number | null => {
+    if (!bits) return null;
+    let v = 0;
+    for (let i = 0; i < width; i++) {
+      const b = bits[from + i];
+      if (b > 1) return null;
+      v |= b << i;
+    }
+    return v;
+  };
+  const ram = sim.memory('ram');
+  return {
+    pc: word(sim.memory('pc')),
+    a: word(sim.memory('acc')),
+    carry: word(sim.memory('carry')),
+    out: word(sim.memory('out')),
+    ram: Array.from({ length: RAM_SIZE }, (_, i) => word(ram, i * 8, 8))
+  };
+}
+
+/** The source to show for what is in the ROMs: the saved source if it still matches, else null. */
+export function savedSource(op: readonly number[], arg: readonly number[], source: string | undefined): Program | null {
+  if (!source) return null;
+  try {
+    const p = assemble(source);
+    for (let i = 0; i < PROGRAM_SIZE; i++) if ((op[i] ?? 0) !== (p.op[i] ?? 0) || (arg[i] ?? 0) !== (p.arg[i] ?? 0)) return null;
+    return p;
+  } catch {
+    return null;
+  }
 }

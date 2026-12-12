@@ -34,6 +34,7 @@ import {
   type Tab
 } from './store/store.ts';
 import { Canvas } from './ui/Canvas.tsx';
+import { CpuPanel } from './ui/CpuPanel.tsx';
 import { exportPng, exportSvg } from './ui/exportImage.ts';
 import { ChipsPanel } from './ui/ChipsPanel.tsx';
 import { AsmDialog, cpuRoms } from './ui/AsmDialog.tsx';
@@ -380,13 +381,19 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'props', label: '属性' },
   { id: 'table', label: '真值表' },
   { id: 'chips', label: '芯片' },
-  { id: 'levels', label: '闯关' }
+  { id: 'levels', label: '闯关' },
+  { id: 'cpu', label: 'CPU' }
 ];
 
 function SidePanel() {
   const tab = useEditor((s) => s.tab);
   const workspace = useEditor((s) => s.workspace);
-  const tabs = TABS.filter((t) => !(t.id === 'chips' && workspace.mode === 'level'));
+  // The CPU tab only exists while looking at a circuit with a 门道-8 in it.
+  const editing = useEditor((s) => s.editing);
+  const live = useEditor((s) => s.live);
+  useEditor((s) => s.project);
+  const hasCpu = editing === MAIN_ID && !live && !!cpuRoms(currentCircuit());
+  const tabs = TABS.filter((t) => !(t.id === 'chips' && workspace.mode === 'level') && (t.id !== 'cpu' || hasCpu));
   const active = tabs.some((t) => t.id === tab) ? tab : 'props';
   return (
     <>
@@ -411,6 +418,7 @@ function SidePanel() {
         {active === 'table' && <AnalysisPanel />}
         {active === 'chips' && <ChipsPanel />}
         {active === 'levels' && <LevelsPanel />}
+        {active === 'cpu' && <CpuPanel />}
       </div>
     </>
   );

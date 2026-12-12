@@ -752,7 +752,9 @@ test('门道-8 prints the Fibonacci numbers on its terminal, computed by the gat
   await expect(page.locator('.canvas [data-part="halted"] circle.led')).toHaveClass(/v1/, { timeout: 20000 });
   const screen = await page.locator('.canvas [data-part="tty"] .term-text').allTextContents();
   expect(screen.join('').replace('▌', '')).toBe('0 1 1 2 3 5 8 13 21 34 55 89 144 233 ');
-  // Load "Hello, world" through the assembler and run it too.
+  // Pause the clock (it keeps ticking after HLT), then load "Hello, world" and run it too.
+  await page.getByTestId('run').click();
+  await expect(page.getByTestId('run')).toContainText('运行');
   await clickPart(page, 'argRom');
   await page.getByTestId('open-asm').click();
   await page.locator('[data-sample="hello"]').click();
@@ -763,4 +765,34 @@ test('门道-8 prints the Fibonacci numbers on its terminal, computed by the gat
   await expect(page.locator('.canvas [data-part="halted"] circle.led')).toHaveClass(/v1/, { timeout: 20000 });
   const hello = await page.locator('.canvas [data-part="tty"] .term-text').allTextContents();
   expect(hello.map((l) => l.replace('▌', ''))).toEqual(['HELLO, WORLD!', 'MENDAO-8 :)']);
+});
+
+test('门道-8 debugger: step instructions, watch registers and RAM, stop at a breakpoint', async ({ page }) => {
+  await fresh(page);
+  await openExample(page, 'cpu8');
+  await page.locator('.tabs').getByRole('tab', { name: 'CPU' }).click();
+  const panel = page.getByTestId('cpu-panel');
+  await expect(page.getByTestId('reg-pc')).toHaveText('00');
+  // The listing shows the program's own source, with the current line marked.
+  await expect(panel.locator('.cpu-line.current')).toContainText('LDI 0');
+  for (let i = 0; i < 4; i++) await page.getByTestId('cpu-step').click(); // LDI 0, ST a, LDI 1, ST b
+  await expect(page.getByTestId('reg-pc')).toHaveText('04');
+  await expect(page.getByTestId('reg-a')).toHaveText('01');
+  await expect(page.getByTestId('cpu-ram').locator('b').nth(1)).toHaveText('01'); // b = 1 in RAM[1]
+  // Breakpoint on the instruction that prints the ones digit.
+  const onesPut = panel.locator('.cpu-line', { hasText: '个位' });
+  await onesPut.click();
+  await expect(onesPut).toHaveClass(/bp/);
+  await page.locator('.speed').selectOption('512'); // a breakpoint stops on the exact tick at any speed
+  await page.getByTestId('cpu-run').click();
+  await expect(page.getByTestId('cpu-status')).toContainText('停在断点');
+  await expect(onesPut).toHaveClass(/current/);
+  await expect(page.getByTestId('reg-a')).toHaveText('30'); // '0', about to be printed
+  await page.getByTestId('cpu-run').click();
+  await expect(page.getByTestId('reg-a')).toHaveText('31', { timeout: 10000 }); // next number: '1'
+  await expect(page.getByTestId('cpu-status')).toContainText('停在断点');
+  // Remove the breakpoint and let it finish.
+  await onesPut.click();
+  await page.getByTestId('cpu-run').click();
+  await expect(page.getByTestId('cpu-status')).toHaveText('已停机', { timeout: 20000 });
 });

@@ -1,7 +1,7 @@
 // Assembler for the 门道-8 processor: write a program, see it assembled and what it
 // should output, then load it into the circuit's two program ROMs.
 import { useMemo, useState } from 'react';
-import { AsmError, assemble, disassemble, emulate, OPS, PROGRAM_SIZE, SAMPLE_PROGRAMS } from '../engine/cpu8.ts';
+import { AsmError, assemble, disassemble, emulate, OPS, PROGRAM_SIZE, SAMPLE_PROGRAMS, savedSource } from '../engine/cpu8.ts';
 import type { Circuit, Part } from '../engine/types.ts';
 import { simctl } from '../store/simctl.ts';
 import { currentCircuit, editCircuit, store, toast } from '../store/store.ts';
@@ -18,6 +18,7 @@ export function cpuRoms(c: Circuit): { op: Part; arg: Part } | null {
 function currentSource(roms: { op: Part; arg: Part }): string {
   const op = roms.op.data ?? [];
   const arg = roms.arg.data ?? [];
+  if (savedSource(op, arg, roms.op.text)) return roms.op.text!;
   for (const s of SAMPLE_PROGRAMS) {
     const p = assemble(s.src);
     if (Array.from({ length: PROGRAM_SIZE }, (_, i) => (op[i] ?? 0) === (p.op[i] ?? 0) && (arg[i] ?? 0) === (p.arg[i] ?? 0)).every(Boolean)) return s.src;
@@ -55,7 +56,8 @@ export function AsmDialog() {
     const fill = (xs: number[]) => Array.from({ length: PROGRAM_SIZE }, (_, i) => xs[i] ?? 0);
     editCircuit((c) => ({
       ...c,
-      parts: c.parts.map((p) => (p.id === 'opRom' ? { ...p, data: fill(op) } : p.id === 'argRom' ? { ...p, data: fill(arg) } : p))
+      // The source is kept on the opcode ROM so the debugger (and this dialog) can show it later.
+      parts: c.parts.map((p) => (p.id === 'opRom' ? { ...p, data: fill(op), text: src } : p.id === 'argRom' ? { ...p, data: fill(arg) } : p))
     }));
     simctl.reset();
     close();

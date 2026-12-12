@@ -41,7 +41,7 @@ function cleanPart(raw: unknown): Part | null {
   if (color) part.color = color;
   const chip = str(r.chip, 80);
   if (chip) part.chip = chip;
-  const text = str(r.text, 2000);
+  const text = str(r.text, 8000);
   if (text !== undefined) part.text = text;
   if (r.locked === true) part.locked = true;
   if (r.bus === true) part.bus = true;
