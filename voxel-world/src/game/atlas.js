@@ -722,6 +722,36 @@ painters[TILE.emptyJar] = jar(null);
 painters[TILE.fireflyJar] = jar('glow');
 painters[TILE.honeyJar] = jar('honey');
 
+// 弹弓：Y 字形的木叉，两头之间一根皮筋，中间兜着一颗石子
+painters[TILE.slingshot] = (put, rand) => {
+  transparent(put);
+  const wood = (x, y) => put(x, y, 150 + Math.floor(rand() * 20), 104, 58);
+  for (let y = 8; y < 16; y++) for (let x = 7; x < 9; x++) wood(x, y); // 把手
+  for (let i = 0; i < 7; i++) {
+    for (let t = 0; t < 2; t++) {
+      wood(7 - i + t, 8 - i); // 左叉
+      wood(8 + i - t, 8 - i); // 右叉
+    }
+  }
+  for (let x = 2; x < 14; x++) {
+    const sag = Math.round(Math.sin(((x - 2) / 11) * Math.PI) * 2);
+    put(x, 2 + sag, 200, 190, 150); // 皮筋
+  }
+  for (const [x, y] of [[7, 4], [8, 4], [7, 5], [8, 5]]) put(x, y, 130, 130, 136);
+};
+// 石子：几颗圆圆的灰色小石头
+painters[TILE.pebble] = (put, rand) => {
+  transparent(put);
+  for (const [cx, cy, r] of [[6, 9, 3.2], [11, 6, 2.4], [10, 12, 2.2]]) {
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+      const d = Math.hypot(x - cx, (y - cy) * 1.15);
+      if (d > r) continue;
+      const v = 1 - (y - cy) / (r * 4) + (rand() - 0.5) * 0.12;
+      put(x, y, Math.round(150 * v), Math.round(150 * v), Math.round(156 * v));
+    }
+  }
+};
+
 // 篝火的火苗：下面黄白、往上变橙红，几簇尖尖的火舌（贴在交叉的两片上）
 painters[TILE.campfireFlame] = (put, rand) => {
   transparent(put);

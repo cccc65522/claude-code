@@ -442,12 +442,13 @@ test('合成：原木 → 木板 → 木棍，加煤炭做火把；材料不够�
   assert.equal(countOf(inv, STICK), 3);
 });
 
+import { ITEMS as ITEMS_U } from '../src/game/items.js';
 test('每个配方的产物都能放或者能用来合成别的', () => {
   const used = new Set(RECIPES.flatMap((r) => r.inputs.map(([id]) => id)));
   for (const r of RECIPES) {
     const [out, n] = r.output;
     assert.ok(n > 0);
-    const usable = out < 100 || used.has(out) || TOOLS[out] || out === BUCKET || foodValue(out) > 0 || canUseCustomSlot(out) || armorOf({ [out]: 1 }) > 0;
+    const usable = out < 100 || used.has(out) || TOOLS[out] || out === BUCKET || foodValue(out) > 0 || canUseCustomSlot(out) || armorOf({ [out]: 1 }) > 0 || ITEMS_U[out]?.ammo;
     assert.ok(usable, `${itemName(out)} 有用处`);
   }
   const inv = {};
@@ -2506,4 +2507,64 @@ test('篝火：夜影离火 5 格以内就往外跑；人站进火里算碰到',
   assert.ok(m2.vel[0] < 0, '没有火就扑向玩家');
   assert.ok(touchF(w, { pos: [20.5, 11, 20.5] }, FIRE_B, 0));
   assert.ok(!touchF(w, { pos: [22.5, 11, 20.5] }, FIRE_B, 0));
+});
+
+// ---------- 弹弓 ----------
+import * as sling from '../src/game/slingshot.js';
+import { SLINGSHOT as SLING_I, PEBBLE as PEBBLE_I, WHEAT as WHEAT_SL } from '../src/game/items.js';
+import { createMonster as monS } from '../src/game/monsters.js';
+import { FLOWER_RED as FLOWER_S } from '../src/game/blocks.js';
+
+test('弹弓：能合成（只做一把）、能放快捷栏；石头 ×1 → 石子 ×4', () => {
+  const r = ALL_RECIPES.find((x) => x.output[0] === SLING_I);
+  const inv = { [STICK_F]: 4, [WHEAT_SL]: 6 };
+  assert.equal(craftRecipe(inv, r), 1);
+  assert.equal(craftRecipe(inv, r), 0, '只做一把');
+  assert.ok(customS(SLING_I));
+  const p = ALL_RECIPES.find((x) => x.output[0] === PEBBLE_I);
+  const bag = { [STONE]: 2 };
+  assert.equal(craftRecipe(bag, p, 2), 2);
+  assert.equal(bag[PEBBLE_I], 8);
+});
+
+test('弹弓：石子沿抛物线飞，打中夜影，碰到墙就停，花挡不住', () => {
+  const w = saplingField();
+  const shots = [sling.createShot([10.5, 12.5, 20.5], [1, 0, 0])];
+  // 平射：一边往前飞一边往下掉
+  sling.stepShots(w, shots, 0.1);
+  assert.ok(shots[0].pos[0] > 12.5 && shots[0].pos[1] < 12.5);
+  // 前面 8 格站着一只夜影
+  const m = monS([18.5, 11, 20.5]);
+  const shots2 = [sling.createShot([10.5, 11.6, 20.5], [1, 0.05, 0])];
+  let events = [];
+  for (let i = 0; i < 20 && shots2.length; i++) events = events.concat(sling.stepShots(w, shots2, 0.05, [m]));
+  assert.equal(events.length, 1);
+  assert.equal(events[0].kind, 'hit');
+  assert.equal(events[0].target, m);
+  assert.equal(shots2.length, 0);
+  // 夜影前面有一堵墙：打在墙上
+  for (let y = 11; y < 14; y++) w.set(15, y, 20, STONE);
+  const shots3 = [sling.createShot([10.5, 11.6, 20.5], [1, 0.05, 0])];
+  events = [];
+  for (let i = 0; i < 20 && shots3.length; i++) events = events.concat(sling.stepShots(w, shots3, 0.05, [m]));
+  assert.equal(events[0].kind, 'block');
+  assert.ok(events[0].pos[0] >= 15 && events[0].pos[0] < 15.2, `停在墙面上 ${events[0].pos[0]}`);
+  // 花是能穿过的，挡不住石子
+  const w2 = saplingField();
+  w2.set(14, 11, 20, FLOWER_S);
+  const shots4 = [sling.createShot([10.5, 11.3, 20.5], [1, 0.08, 0])];
+  events = [];
+  for (let i = 0; i < 20 && shots4.length; i++) events = events.concat(sling.stepShots(w2, shots4, 0.05, [m]));
+  assert.equal(events[0]?.kind, 'hit');
+  // 往天上射：飞够 3 秒就没了
+  const up = [sling.createShot([10.5, 40, 20.5], [0, 1, 0])];
+  for (let i = 0; i < 40; i++) sling.stepShots(w, up, 0.1);
+  assert.equal(up.length, 0);
+  // 已经在消散的不算
+  const ghost = monS([18.5, 11, 20.5]);
+  ghost.dissolve = 0.5;
+  const shots5 = [sling.createShot([10.5, 11.6, 20.5], [1, 0.05, 0])];
+  events = [];
+  for (let i = 0; i < 20 && shots5.length; i++) events = events.concat(sling.stepShots(w2, shots5, 0.05, [ghost]));
+  assert.ok(events.every((e) => e.kind !== 'hit'));
 });

@@ -134,6 +134,8 @@ export const TILE = {
   sapling: 76,
   campfire: 77,
   campfireFlame: 78,
+  slingshot: 79,
+  pebble: 80,
 };
 
 const all = (t) => ({ top: t, side: t, bottom: t });

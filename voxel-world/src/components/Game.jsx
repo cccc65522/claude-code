@@ -18,9 +18,10 @@ import {
 import { digInfo, toolKindName } from '../game/tools.js';
 import { EXHAUSTION, addExhaustion, fallDamage, hurt, regenerate, updateAir, updateHunger } from '../game/health.js';
 import { attackDamage } from '../game/tools.js';
-import { HONEY_JAR, BOAT, COAL, DOOR_ITEM, EMPTY_JAR, FISHING_ROD, LADDER_ITEM, SEEDS, STONE_HOE, armorOf, armoredDamage, bonusDrop } from '../game/items.js';
+import { HONEY_JAR, PEBBLE, SLINGSHOT, BOAT, COAL, DOOR_ITEM, EMPTY_JAR, FISHING_ROD, LADDER_ITEM, SEEDS, STONE_HOE, armorOf, armoredDamage, bonusDrop } from '../game/items.js';
 import { CATCH_REACH, CATCH_SIZE, glowOf, isFireflyTime, updateFireflies } from '../game/fireflies.js';
 import { harvestHive, isBeeTime, updateBees } from '../game/bees.js';
+import { COOLDOWN as SHOT_COOLDOWN, MAX_SHOTS, PEBBLE_DAMAGE, createShot, stepShots } from '../game/slingshot.js';
 import { BURN_DAMAGE, campfireKey, describeCampfire, emptyCampfireInto, fleeDirection, stepCampfires, useCampfire } from '../game/campfire.js';
 import { boatPlacement, createBoat, dismountSpot, seatPosition, stepBoat } from '../game/boats.js';
 import { CAST_REACH, bobberOffset, castTarget, createLine, lineBroken, reel, stepLine } from '../game/fishing.js';
@@ -331,7 +332,7 @@ function Highlight({ targetRef, digRef }) {
   );
 }
 
-function Controller({ world, sim, renderer, materials, input, playerRef, selectedRef, modeRef, inventory, onInventory, onEdit, onMessage, statsRef, activeRef, onFlyingChange, timeRef, underwaterRef, digUiRef, hurtUiRef, onHealth, onDeath, onAir, onHunger, monsters, animals, peacefulRef, chests, onOpenChest, onSleep, map, weatherRef, lineRef, boats, onRidingChange, fireflies, bees, campfires }) {
+function Controller({ world, sim, renderer, materials, input, playerRef, selectedRef, modeRef, inventory, onInventory, onEdit, onMessage, statsRef, activeRef, onFlyingChange, timeRef, underwaterRef, digUiRef, hurtUiRef, onHealth, onDeath, onAir, onHunger, monsters, animals, peacefulRef, chests, onOpenChest, onSleep, map, weatherRef, lineRef, boats, onRidingChange, fireflies, bees, campfires, shots }) {
   const { camera } = useThree();
   const lastRiding = useRef(false);
   const targetRef = useRef(null);
@@ -347,6 +348,7 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
   const lastHunger = useRef(null);
   const spawnTimer = useRef(0);
   const attackTimer = useRef(0);
+  const shotTimer = useRef(0); // 弹弓两发之间的间隔
   const lastFlying = useRef(playerRef.current.flying);
   // 生存模式挖方块的进度：key 是正在挖的方块坐标
   const digRef = useRef({ key: null, progress: 0, warned: null });
@@ -463,6 +465,25 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
     }
     sound.chime([880, 1320, 1760], 0.05);
     onMessage('抓到一只萤火虫！萤火虫瓶可以放在方块上当灯');
+  };
+
+  // ---------- 弹弓 ----------
+  // 右键射一颗石子出去（生存模式要有石子，创造模式不用）
+  const shoot = () => {
+    if (shotTimer.current > 0) return;
+    const survival = modeRef.current === 'survival';
+    if (survival && countOf(inventory, PEBBLE) <= 0) return onMessage('没有石子了：石头 ×1 能合成 4 颗石子');
+    if (shots.length >= MAX_SHOTS) return;
+    shotTimer.current = SHOT_COOLDOWN;
+    const dir = lookDir();
+    const origin = camera.position.clone().addScaledVector(dir, 0.4);
+    shots.push(createShot(origin.toArray(), dir.toArray()));
+    if (survival) {
+      takeItem(inventory, PEBBLE);
+      addExhaustion(playerRef.current, EXHAUSTION.attack);
+      onInventory();
+    }
+    sound.cast();
   };
 
   // ---------- 篝火 ----------
@@ -652,6 +673,7 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
     }
     if (selected === FISHING_ROD) return fish();
     if (selected === BOAT) return placeBoat();
+    if (selected === SLINGSHOT) return shoot();
     if (selected === EMPTY_JAR && t && isHive(t.block)) return collectHoney(t);
     if (selected === EMPTY_JAR) return catchFirefly();
     if (selected === BUCKET) return fillBucket();
@@ -751,11 +773,16 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
     attackTimer.current = 0.35;
     const survival = modeRef.current === 'survival';
     if (survival) addExhaustion(playerRef.current, EXHAUSTION.attack);
-    const from = playerRef.current.pos;
     if (e.boat) return breakBoat(e);
+    hurtEntity(e, attackDamage(inventory), playerRef.current.pos);
+  };
+
+  // 打夜影或动物（近身打、弹弓打都走这里）：扣血、往后弹，打死了掉东西
+  const hurtEntity = (e, amount, from) => {
+    const survival = modeRef.current === 'survival';
     if (isAnimal(e)) {
       sound.animal(e.species, e.pos, 'hit');
-      if (!damageAnimal(e, attackDamage(inventory), from, { hostile: survival && !peacefulRef.current })) return;
+      if (!damageAnimal(e, amount, from, { hostile: survival && !peacefulRef.current })) return;
       e.dissolve = 0.01;
       if (survival) {
         for (const [id, n] of animalDrops(e)) for (let i = 0; i < n; i++) pickUp(id);
@@ -764,7 +791,7 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
       return;
     }
     sound.monster(e.pos, 'hit');
-    if (damageMonster(e, attackDamage(inventory), from)) {
+    if (damageMonster(e, amount, from)) {
       sound.monster(e.pos, 'die');
       e.dissolve = 0.01; // 被打死：消散掉
       if (Math.random() < 0.5) {
@@ -875,6 +902,14 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
 
     // 生存模式：摔落、溺水、怪物，以及慢慢回血
     attackTimer.current = Math.max(0, attackTimer.current - dt);
+    shotTimer.current = Math.max(0, shotTimer.current - dt);
+    // 弹弓射出去的石子：打中夜影、动物就扣血，碰到方块就停
+    if (shots.length) {
+      for (const ev of stepShots(world, shots, dt, [...monsters, ...animals])) {
+        if (ev.kind === 'hit') hurtEntity(ev.target, PEBBLE_DAMAGE, p.pos);
+        else sound.block('stone', ev.pos, 'place');
+      }
+    }
     // armored：被咬、被撞、被扎这类伤害，背包里的护甲能挡掉一部分（摔落、溺水、饥饿不算）
     const takeDamage = (amount, cause, armored = false) => {
       const dmg = armored ? armoredDamage(amount, armorOf(inventory)) : amount;
@@ -1511,6 +1546,34 @@ function Bees({ bees, world }) {
   );
 }
 
+// 弹弓射出去的石子：灰色的小方块，边飞边转
+function Pebbles({ shots }) {
+  const mesh = useMemo(() => {
+    const m = new THREE.InstancedMesh(new THREE.BoxGeometry(0.12, 0.12, 0.12), new THREE.MeshLambertMaterial({ color: '#8d8d93' }), MAX_SHOTS);
+    m.frustumCulled = false;
+    m.count = 0;
+    return m;
+  }, []);
+  useEffect(() => () => {
+    mesh.geometry.dispose();
+    mesh.material.dispose();
+  }, [mesh]);
+  const o = useMemo(() => new THREE.Object3D(), []);
+  useFrame(() => {
+    const n = Math.min(shots.length, MAX_SHOTS);
+    for (let i = 0; i < n; i++) {
+      const s = shots[i];
+      o.position.set(...s.pos);
+      o.rotation.set(s.life * 9, s.life * 7, 0);
+      o.updateMatrix();
+      mesh.setMatrixAt(i, o.matrix);
+    }
+    mesh.count = n;
+    mesh.instanceMatrix.needsUpdate = true;
+  });
+  return <primitive object={mesh} />;
+}
+
 // 篝火的烟：每堆火上几团灰色的小方块，一边往上飘一边变大再变小（只按时间算位置，没有状态）
 const PUFFS_PER_FIRE = 7;
 const MAX_PUFFS = PUFFS_PER_FIRE * 12;
@@ -1680,6 +1743,7 @@ function WorldScene(props) {
   const lineRef = useRef(null); // 钓鱼时水面上的浮漂（不存档）
   const fireflies = useMemo(() => [], [world]); // 晚上的萤火虫（不存档）
   const bees = useMemo(() => [], [world]); // 白天的蜜蜂（不存档）
+  const shots = useMemo(() => [], [world]); // 弹弓射出去还在飞的石子（不存档）
   const materials = useMemo(
     () => ({
       solid: withBlockLight(new THREE.MeshLambertMaterial({ map: texture, vertexColors: true, alphaTest: 0.5 })),
@@ -1705,7 +1769,7 @@ function WorldScene(props) {
     return r;
   }, [world, materials]); // eslint-disable-line react-hooks/exhaustive-deps
   // 开发服务器里方便调试：可以手动重建区块（打包后没有）
-  if (import.meta.env.DEV && window.__voxel) Object.assign(window.__voxel, { renderer, line: lineRef, fireflies, bees, sim: props.sim });
+  if (import.meta.env.DEV && window.__voxel) Object.assign(window.__voxel, { renderer, line: lineRef, fireflies, bees, shots, sim: props.sim });
   useEffect(() => () => {
     renderer.dispose();
     Object.values(materials).forEach((m) => m.dispose());
@@ -1723,8 +1787,9 @@ function WorldScene(props) {
       <Fireflies fireflies={fireflies} />
       <Bees bees={bees} world={world} />
       <Smoke sim={props.sim} world={world} />
+      <Pebbles shots={shots} />
       <FishingLine lineRef={lineRef} selectedRef={props.selectedRef} />
-      <Controller {...props} renderer={renderer} materials={materials} lineRef={lineRef} fireflies={fireflies} bees={bees} />
+      <Controller {...props} renderer={renderer} materials={materials} lineRef={lineRef} fireflies={fireflies} bees={bees} shots={shots} />
     </>
   );
 }

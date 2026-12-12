@@ -1,7 +1,7 @@
 import { BED, BRICK, CAMPFIRE, HIVE_BASE, CHEST, DIRT, FLOWER_BLUE, FLOWER_RED, FLOWER_YELLOW, STAINED_BLUE, STAINED_RED, STAINED_YELLOW, GLASS, IRON_ORE, LEAVES, LOG, PLANKS, SAND, SANDSTONE, STONE, TORCH } from './blocks.js';
 import {
   APPLE, BERRIES, BREAD, BUCKET, COAL, IRON_INGOT, IRON_PICKAXE, PIE, STICK, STONE_AXE, STONE_HOE, STONE_PICKAXE, STONE_SHOVEL, WHEAT,
-  RAW_MEAT, COOKED_MEAT, DUCK_EGG, EGG_PANCAKE, DOOR_ITEM, LADDER_ITEM, SCALE, SCALE_ARMOR, IRON_ARMOR, FISHING_ROD, RAW_FISH, GOLDFIN, COOKED_FISH, BOAT, EMPTY_JAR, addItem, countOf, takeItem,
+  RAW_MEAT, COOKED_MEAT, DUCK_EGG, EGG_PANCAKE, DOOR_ITEM, LADDER_ITEM, SCALE, SCALE_ARMOR, IRON_ARMOR, FISHING_ROD, RAW_FISH, GOLDFIN, COOKED_FISH, BOAT, EMPTY_JAR, SLINGSHOT, PEBBLE, addItem, countOf, takeItem,
 } from './items.js';
 
 // 合成配方：不用摆位置，材料够就能合成
@@ -32,6 +32,8 @@ export const RECIPES = [
   { id: 'scaleArmor', inputs: [[SCALE, 6]], output: [SCALE_ARMOR, 1], hint: '鳞片从沙漠里的沙丘蜥身上来；被咬、被撞、被扎少受 25% 伤害' },
   { id: 'ironArmor', inputs: [[IRON_INGOT, 5]], output: [IRON_ARMOR, 1], hint: '被咬、被撞、被扎少受 45% 伤害（放在背包里就自动穿上）' },
   { id: 'fishingRod', inputs: [[STICK, 3], [WHEAT, 2]], output: [FISHING_ROD, 1], hint: '麦秆搓成钓线。放到快捷栏最后一格，对着水右键抛竿' },
+  { id: 'slingshot', inputs: [[STICK, 2], [WHEAT, 3]], output: [SLINGSHOT, 1], hint: '放到快捷栏最后一格，右键把石子射出去，打夜影、打猎都行' },
+  { id: 'pebble', inputs: [[STONE, 1]], output: [PEBBLE, 4], hint: '弹弓的子弹；射出去碰到方块就没了' },
   { id: 'bucket', inputs: [[IRON_INGOT, 3]], output: [BUCKET, 1], hint: '空桶对着水能装水，水桶能把水倒到别处' },
   { id: 'bread', inputs: [[WHEAT, 3]], output: [BREAD, 1], hint: '小麦要自己种：草方块里挖麦种，种在耕地上' },
   { id: 'cookedMeat', inputs: [[RAW_MEAT, 2], [COAL, 1]], output: [COOKED_MEAT, 2], hint: '生肉从动物身上来：绒耳兔、鬃毛野猪、圆圆鸭' },
@@ -42,7 +44,7 @@ export const RECIPES = [
 ];
 
 // 工具只做一把就够（背包里已经有了就不能再做）
-const SINGLE = new Set([STONE_PICKAXE, STONE_SHOVEL, STONE_AXE, IRON_PICKAXE, STONE_HOE, SCALE_ARMOR, IRON_ARMOR, FISHING_ROD]);
+const SINGLE = new Set([STONE_PICKAXE, STONE_SHOVEL, STONE_AXE, IRON_PICKAXE, STONE_HOE, SCALE_ARMOR, IRON_ARMOR, FISHING_ROD, SLINGSHOT]);
 export function isSingle(recipe) {
   return SINGLE.has(recipe.output[0]);
 }

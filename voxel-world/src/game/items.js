@@ -35,6 +35,8 @@ export const FISHING_ROD = 128;
 export const BOAT = 129;
 export const EMPTY_JAR = 130;
 export const HONEY_JAR = 131;
+export const SLINGSHOT = 132;
+export const PEBBLE = 133;
 
 export const ITEMS = {
   [STICK]: { name: '木棍', icon: TILE.stick },
@@ -73,6 +75,9 @@ export const ITEMS = {
   // 空瓶：晚上对着萤火虫右键，装进去变成萤火虫瓶
   [EMPTY_JAR]: { name: '空瓶', icon: TILE.emptyJar, usable: true },
   // 蜂蜜：空瓶对着装满的蜂箱右键装一瓶；吃完瓶子还给你（returns）
+  // 弹弓：放到快捷栏最后一格，右键射石子（见 slingshot.js）
+  [SLINGSHOT]: { name: '弹弓', icon: TILE.slingshot, usable: true },
+  [PEBBLE]: { name: '石子', icon: TILE.pebble, ammo: true }, // 弹弓的子弹
   [HONEY_JAR]: { name: '蜂蜜', icon: TILE.honeyJar, food: 5, returns: EMPTY_JAR },
 };
 
@@ -113,7 +118,7 @@ export const ITEM_ORDER = [
   SEEDS, WHEAT, APPLE, BERRIES, BREAD, PIE, RAW_MEAT, COOKED_MEAT, DUCK_EGG, EGG_PANCAKE, BED, CHEST, DOOR_ITEM, LADDER_ITEM, SCALE, SCALE_ARMOR, IRON_ARMOR,
   FISHING_ROD, RAW_FISH, GOLDFIN, COOKED_FISH, BOAT,
   FLOWER_RED, FLOWER_BLUE, FLOWER_YELLOW, STAINED_RED, STAINED_BLUE, STAINED_YELLOW,
-  EMPTY_JAR, FIREFLY_JAR, HIVE_BASE, HONEY_JAR, SAPLING, CAMPFIRE,
+  EMPTY_JAR, FIREFLY_JAR, HIVE_BASE, HONEY_JAR, SAPLING, CAMPFIRE, SLINGSHOT, PEBBLE,
 ];
 
 // ---------- 食物 ----------
