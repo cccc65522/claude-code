@@ -68,12 +68,13 @@ export const KIND_NAME: Record<PartKind, string> = {
   num: '数值显示',
   split: '分线器',
   term: '终端',
+  kbd: '键盘',
   chip: '芯片',
   text: '文字'
 };
 
 /** Parts that hold state between ticks (their output depends on history). */
-export const STATEFUL_KINDS: ReadonlySet<PartKind> = new Set(['dff', 'jkff', 'tff', 'clock', 'button', 'ram', 'reg', 'term']);
+export const STATEFUL_KINDS: ReadonlySet<PartKind> = new Set(['dff', 'jkff', 'tff', 'clock', 'button', 'ram', 'reg', 'term', 'kbd']);
 
 /** Terminal screen size (characters). */
 export const TERM_COLS = 20;
@@ -326,6 +327,17 @@ export function partSpec(part: Part, project?: Project): PartSpec {
           { name: 'we', dir: 'in', x: 4, y: 7, side: 'S', label: 'WE' },
           { name: 'c', dir: 'in', x: 7, y: 7, side: 'S', label: '>' },
           { name: 'clr', dir: 'in', x: 10, y: 7, side: 'S', label: 'CLR' }
+        ]
+      };
+    case 'kbd':
+      return {
+        w: 8,
+        h: 4,
+        pins: [
+          { name: 'ack', dir: 'in', x: 2, y: 4, side: 'S', label: 'ACK' },
+          { name: 'c', dir: 'in', x: 5, y: 4, side: 'S', label: '>' },
+          { name: 'd', dir: 'out', x: 8, y: 1, side: 'E', label: 'D', width: 8 },
+          { name: 'rdy', dir: 'out', x: 8, y: 3, side: 'E', label: 'RDY' }
         ]
       };
     case 'split': {

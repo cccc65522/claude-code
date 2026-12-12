@@ -259,6 +259,13 @@ class SimController {
     this.notify();
   }
 
+  /** Type characters into a keyboard part. */
+  typeKeys(path: string, text: string): void {
+    if (!this.sim.typeKeys(path, text)) return;
+    this.settleNow();
+    this.notify();
+  }
+
   /** Run exactly one cycle of the given clock (until it has risen and fallen again). */
   stepCycle(clockPath: string): void {
     let rose = false;

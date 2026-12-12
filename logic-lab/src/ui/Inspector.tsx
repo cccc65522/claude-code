@@ -4,7 +4,7 @@ import { findCircuit } from '../engine/compile.ts';
 import { clampInputs, isMultiInputGate, KIND_NAME, MAX_INPUTS, MEM_LIMITS, memBits, MIN_INPUTS } from '../engine/parts.ts';
 import type { Part } from '../engine/types.ts';
 import { busNumber, VAL_NAME } from '../engine/values.ts';
-import { cpuRoms } from './AsmDialog.tsx';
+import { cpuRoms, KeyboardInput } from './AsmDialog.tsx';
 import { MAIN_ID } from '../engine/types.ts';
 import { simctl, useSimVersion } from '../store/simctl.ts';
 import {
@@ -312,6 +312,15 @@ function PartProps({ part }: { part: Part }) {
           <span>位宽（1 是普通导线，2–8 是总线；同名标签位宽要一致）</span>
           <Stepper value={part.dbits ?? 1} min={1} max={MEM_LIMITS.dbits[1]} label="位宽" onChange={(v) => updatePart(part.id, { dbits: v > 1 ? v : undefined })} />
         </label>
+      )}
+      {k === 'kbd' && (
+        <>
+          <label className="field">
+            <span>打字</span>
+            <KeyboardInput path={livePrefix() + part.id} />
+          </label>
+          <p className="tip">打的字排队等着被读：D 上是第一个字符（没有时是 0），RDY = 1 表示有字符；时钟上升沿时如果 ACK = 1，就取走第一个。复位会清空。</p>
+        </>
       )}
       {k === 'term' && (
         <p className="tip">

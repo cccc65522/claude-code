@@ -477,6 +477,7 @@ export function Canvas() {
     });
     let word: string | undefined;
     if (part.kind === 'term') word = sim.sim.terminalText(prefix + part.id) ?? '';
+    if (part.kind === 'kbd') word = sim.sim.keysWaiting(prefix + part.id);
     if (part.kind === 'bin') {
       // A number input is a source at the top level; inside a chip instance it is the chip's
       // bus input, so show what arrives on it.

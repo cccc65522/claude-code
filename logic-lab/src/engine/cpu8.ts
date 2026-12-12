@@ -25,7 +25,7 @@ export const OPS: Record<string, OpInfo> = {
   LDI: { code: 1, operand: 'imm', desc: 'A ← k' },
   ADDI: { code: 2, operand: 'imm', desc: 'A ← A + k' },
   SUBI: { code: 3, operand: 'imm', desc: 'A ← A − k' },
-  LD: { code: 4, operand: 'mem', desc: 'A ← 内存[m]' },
+  LD: { code: 4, operand: 'mem', desc: 'A ← 内存[m]（m = 15 即 KEY 时读键盘：取走下一个按键，没有按键读到 0）' },
   ADD: { code: 5, operand: 'mem', desc: 'A ← A + 内存[m]' },
   SUB: { code: 6, operand: 'mem', desc: 'A ← A − 内存[m]' },
   ST: { code: 7, operand: 'mem', desc: '内存[m] ← A' },
@@ -40,6 +40,8 @@ export const OPS: Record<string, OpInfo> = {
 };
 
 export const PROGRAM_SIZE = 64;
+/** Reading this RAM address reads (and consumes) the next key from the keyboard. */
+export const KEY_ADDRESS = 15;
 export const RAM_SIZE = 16;
 
 export interface Program {
@@ -66,7 +68,8 @@ export class AsmError extends Error {
 export function assemble(src: string): Program {
   const lines = src.split('\n');
   const labels: Record<string, number> = {};
-  const consts: Record<string, number> = {};
+  // Address 15 is the keyboard (memory-mapped input).
+  const consts: Record<string, number> = { KEY: KEY_ADDRESS };
   const pending: { line: number; mnemonic: string; operand: string | null }[] = [];
   const parseNumber = (t: string): number | null => {
     const ch = t.match(/^'(\\n|\\\\|\\'|[\x20-\x7e])'$/);
@@ -157,7 +160,10 @@ export interface RunResult {
 }
 
 /** Run a program instruction by instruction, exactly as the circuit should. */
-export function emulate(op: readonly number[], arg: readonly number[], maxSteps = 2000): RunResult {
+export function emulate(op: readonly number[], arg: readonly number[], maxSteps = 2000, input = ''): RunResult {
+  const keys = [...input].map((c) => (c === '\n' ? 10 : c.charCodeAt(0)));
+  // Memory reads: address 15 takes the next key instead.
+  const read = (k: number) => ((k & 15) === KEY_ADDRESS ? (keys.shift() ?? 0) : ram[k & 15]);
   let pc = 0;
   let a = 0;
   let carry = 0;
@@ -184,9 +190,9 @@ export function emulate(op: readonly number[], arg: readonly number[], maxSteps 
       case 1: a = k; break;
       case 2: add(k); break;
       case 3: sub(k); break;
-      case 4: a = ram[k & 15]; break;
-      case 5: add(ram[k & 15]); break;
-      case 6: sub(ram[k & 15]); break;
+      case 4: a = read(k); break;
+      case 5: add(read(k)); break;
+      case 6: sub(read(k)); break;
       case 7: ram[k & 15] = a; break;
       case 8: outputs.push(a); break;
       case 9: next = k & 63; break;
@@ -206,7 +212,8 @@ export function emulate(op: readonly number[], arg: readonly number[], maxSteps 
   return done(false);
 }
 
-export const SAMPLE_PROGRAMS: { id: string; title: string; src: string }[] = [
+/** `interactive` programs wait for keys and never halt on their own. */
+export const SAMPLE_PROGRAMS: { id: string; title: string; src: string; interactive?: boolean }[] = [
   {
     id: 'fibtext',
     title: '在终端上打印斐波那契数列',
@@ -272,6 +279,54 @@ skipt:  LD x
         ST b
         JMP loop
 done:   HLT`
+  },
+  {
+    id: 'adder',
+    title: '键盘计算器',
+    interactive: true,
+    src: `; 在键盘上打两个数字（0–9），终端上显示它们的和，例如 3+4=7
+; 读地址 KEY（15）就是读键盘：没有按键时读到 0
+a = 0
+b = 1
+s = 2
+k1:     LD KEY
+        JZ k1           ; 等第一个按键
+        PUT
+        SUBI '0'
+        ST a
+        LDI '+'
+        PUT
+k2:     LD KEY
+        JZ k2           ; 等第二个按键
+        PUT
+        SUBI '0'
+        ST b
+        LDI '='
+        PUT
+        LD a
+        ADD b
+        ST s
+        SUBI 10
+        JNC ones        ; 和小于 10
+        ST s            ; 减掉 10，先打一个 1
+        LDI '1'
+        PUT
+ones:   LD s
+        ADDI '0'
+        PUT
+        LDI '\\n'
+        PUT
+        JMP k1`
+  },
+  {
+    id: 'echo',
+    title: '键盘回显',
+    interactive: true,
+    src: `; 把键盘上打的字原样显示到终端上
+loop:   LD KEY
+        JZ loop         ; 没有按键就再读
+        PUT
+        JMP loop`
   },
   {
     id: 'hello',
@@ -428,6 +483,7 @@ export function controlChip(): Circuit {
     ramWE: (o) => o === 7,
     outLoad: (o) => o === 8,
     putChar: (o) => o === 14,
+    memRead: (o) => o >= 4 && o <= 6,
     jump: (o, z, c) => o === 9 || (o === 10 && z === 1) || (o === 11 && z === 0) || (o === 12 && c === 1) || (o === 13 && c === 0),
     run: (o) => o !== 15,
     halt: (o) => o === 15
@@ -472,14 +528,22 @@ export function nextPcChip(): Circuit {
   return busChip('cpu8_npc', '下一条地址', lines.join('\n'), [{ name: 'jump', width: 1 }, { name: 'P', width: 6 }, { name: 'T', width: 8 }], [{ name: 'N', width: 6 }]);
 }
 
-export const CPU_CHIP_IDS = ['cpu8_ctrl', 'cpu8_alu', 'cpu8_mux', 'cpu8_npc'];
+/** Memory-mapped input: address 15 reads the keyboard; a read there acknowledges the key. */
+export function ioChip(): Circuit {
+  const sel = bits('ad', 4).join(' & ');
+  const lines = Array.from({ length: 8 }, (_, i) => `R${i} = ${sel} & K${i} | !(${sel}) & M${i}`);
+  lines.push(`ack = memRead & ${sel}`);
+  return busChip('cpu8_io', '输入输出', lines.join('\n'), [{ name: 'memRead', width: 1 }, { name: 'ad', width: 4 }, { name: 'M', width: 8 }, { name: 'K', width: 8 }], [{ name: 'R', width: 8 }, { name: 'ack', width: 1 }]);
+}
+
+export const CPU_CHIP_IDS = ['cpu8_ctrl', 'cpu8_alu', 'cpu8_mux', 'cpu8_npc', 'cpu8_io'];
 
 /** The whole processor, loaded with a program. Every connection is a named label (tunnel). */
 export function cpu8Project(code: string | Program = SAMPLE_PROGRAMS[0].src): Project {
   const program = typeof code === 'string' ? assemble(code) : code;
   const source = typeof code === 'string' ? code : undefined;
   const p = emptyProject();
-  p.chips = [controlChip(), aluChip(), muxChip(), nextPcChip()];
+  p.chips = [controlChip(), aluChip(), muxChip(), nextPcChip(), ioChip()];
   const b = new CircuitBuilder('main', '门道-8 处理器', { project: p, prefix: 'm' });
   const pinOf = (id: string, pin: string) => {
     const part = b.parts.find((x) => x.id === id)!;
@@ -539,7 +603,7 @@ export function cpu8Project(code: string | Program = SAMPLE_PROGRAMS[0].src): Pr
   net('ctrl', chipPin('cpu8_ctrl', 'op'), 'OP', 4);
   net('ctrl', chipPin('cpu8_ctrl', 'A'), 'A', 8);
   net('ctrl', chipPin('cpu8_ctrl', 'C'), 'CF');
-  const signalNet: Record<string, string> = { imm: 'IMM', useSum: 'SUM', sub: 'SUB', aLoad: 'ALOAD', ramWE: 'WE', outLoad: 'OUTLD', putChar: 'PUT', jump: 'JUMP', run: 'RUN', halt: 'HALT' };
+  const signalNet: Record<string, string> = { imm: 'IMM', useSum: 'SUM', sub: 'SUB', aLoad: 'ALOAD', ramWE: 'WE', outLoad: 'OUTLD', putChar: 'PUT', memRead: 'MEMRD', jump: 'JUMP', run: 'RUN', halt: 'HALT' };
   for (const [sig, n] of Object.entries(signalNet)) net('ctrl', chipPin('cpu8_ctrl', sig), n);
 
   // Data memory: address is the low 4 bits of the operand.
@@ -553,7 +617,15 @@ export function cpu8Project(code: string | Program = SAMPLE_PROGRAMS[0].src): Pr
   net('ram', 'i', 'A', 8);
   net('ram', 'we', 'WE');
   net('ram', 'c', 'CLK');
-  net('ram', 'o', 'MEM', 8);
+  net('ram', 'o', 'RAMO', 8);
+  // Address 15 is the keyboard: the I/O chip picks the key instead of the RAM word there.
+  b.add('chip', 44, 50, { id: 'io', chip: 'cpu8_io' });
+  net('io', chipPin('cpu8_io', 'memRead'), 'MEMRD');
+  net('io', chipPin('cpu8_io', 'ad'), 'ADDR', 4);
+  net('io', chipPin('cpu8_io', 'M'), 'RAMO', 8);
+  net('io', chipPin('cpu8_io', 'K'), 'KEY', 8);
+  net('io', chipPin('cpu8_io', 'R'), 'MEM', 8);
+  net('io', chipPin('cpu8_io', 'ack'), 'KACK');
 
   // Operand selection and ALU.
   b.add('chip', 82, 0, { id: 'mux', chip: 'cpu8_mux' });
@@ -601,6 +673,11 @@ export function cpu8Project(code: string | Program = SAMPLE_PROGRAMS[0].src): Pr
   net('tty', 'd', 'A', 8);
   net('tty', 'we', 'PUT');
   net('tty', 'c', 'CLK');
+  // Keyboard: type into it (select it, or use the CPU tab); programs read it at address 15.
+  b.add('kbd', 114, 46, { id: 'kbd', label: '键盘' });
+  net('kbd', 'ack', 'KACK');
+  net('kbd', 'c', 'CLK');
+  net('kbd', 'd', 'KEY', 8);
 
   p.main = b.build();
   return p;

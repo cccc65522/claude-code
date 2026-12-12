@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { disassemble, OPS, readCpu, savedSource } from '../engine/cpu8.ts';
 import { simctl, useSimVersion } from '../store/simctl.ts';
 import { currentCircuit, store, useEditor } from '../store/store.ts';
-import { cpuRoms } from './AsmDialog.tsx';
+import { cpuRoms, KeyboardInput } from './AsmDialog.tsx';
 
 const hex = (v: number | null, n: number) => (v === null ? '?'.repeat(n) : v.toString(16).toUpperCase().padStart(n, '0'));
 const bin = (v: number | null, n: number) => (v === null ? '?'.repeat(n) : v.toString(2).padStart(n, '0'));
@@ -114,6 +114,12 @@ export function CpuPanel() {
           写程序…
         </button>
       </div>
+      {currentCircuit().parts.some((p) => p.id === 'kbd' && p.kind === 'kbd') && (
+        <label className="field">
+          <span>键盘（程序读地址 15 = KEY 就读到这里打的字）</span>
+          <KeyboardInput path="kbd" />
+        </label>
+      )}
       <h3>
         程序 <span className="tip">点一行设置/取消断点</span>
       </h3>

@@ -796,3 +796,31 @@ test('门道-8 debugger: step instructions, watch registers and RAM, stop at a b
   await page.getByTestId('cpu-run').click();
   await expect(page.getByTestId('cpu-status')).toHaveText('已停机', { timeout: 20000 });
 });
+
+test('门道-8 with a keyboard: type two digits and the gate-level CPU prints their sum', async ({ page }) => {
+  await fresh(page);
+  await openExample(page, 'cpu8');
+  await page.locator('.tabs').getByRole('tab', { name: 'CPU' }).click();
+  await page.getByTestId('cpu-panel').getByRole('button', { name: '写程序…' }).click();
+  await page.locator('[data-sample="adder"]').click();
+  await page.getByTestId('asm-load').click();
+  await page.locator('.speed').selectOption('512');
+  await page.getByTestId('cpu-run').click();
+  const keys = page.getByTestId('cpu-panel').getByTestId('kbd-input');
+  await keys.press('3');
+  await keys.press('4');
+  const screen = page.locator('.canvas [data-part="tty"] .term-text');
+  await expect(screen.first()).toHaveText('3+4=7');
+  await keys.press('9');
+  await keys.press('5');
+  await expect(screen.nth(1)).toHaveText('9+5=14');
+  // The keyboard part shows its queue; typing several keys before they are read queues them.
+  await page.getByTestId('cpu-run').click(); // pause
+  await keys.press('1');
+  await keys.press('2');
+  await expect(page.getByTestId('cpu-panel').locator('.kbd-input .tip')).toContainText('12');
+  await expect(page.locator('.canvas [data-part="kbd"] .kbd-count')).toHaveText('2 个键');
+  await page.getByTestId('cpu-run').click();
+  await expect(screen.nth(2)).toHaveText('1+2=3');
+  await expect(page.locator('.canvas [data-part="kbd"] .kbd-count')).toHaveText('空');
+});

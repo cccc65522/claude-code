@@ -29,6 +29,7 @@ export type PartKind =
   | 'num' // multi-bit number display (reads a bus)
   | 'split' // splitter: one bus pin ↔ one pin per bit
   | 'term' // text terminal: appends the character on its data bus at each enabled clock edge
+  | 'kbd' // keyboard: a queue of typed characters, the first one on its data bus
   | 'chip' // instance of a user-defined circuit
   | 'text'; // annotation
 

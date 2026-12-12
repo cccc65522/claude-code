@@ -320,6 +320,40 @@ function PartViewImpl({ part, spec, selected, vals, pressed, chipName, missing, 
       );
       break;
     }
+    case 'kbd': {
+      const waiting = word ?? '';
+      body = (
+        <>
+          {spec.pins.map((p) =>
+            p.side === 'S' ? (
+              <g key={p.name}>
+                <line className="stub" x1={p.x} y1={h - 0.3} x2={p.x} y2={h} />
+                <text className="pin-label" x={p.x} y={h - 0.55} textAnchor="middle">
+                  {p.name === 'c' ? 'CLK' : p.label}
+                </text>
+              </g>
+            ) : (
+              <g key={p.name}>
+                <line className={pinWidth(p) > 1 ? 'stub bus-stub' : 'stub'} x1={w - 0.5} y1={p.y} x2={w} y2={p.y} />
+                <text className="pin-label" x={w - 0.8} y={p.y + 0.25} textAnchor="end">
+                  {p.label}
+                </text>
+              </g>
+            )
+          )}
+          <rect className="body term-case" x={0.3} y={0.2} width={w - 0.8} height={h - 0.6} rx={0.3} />
+          {[0, 1].map((row) =>
+            Array.from({ length: 5 - row }, (_, k) => (
+              <rect key={`${row}-${k}`} className={`kbd-key${waiting ? ' lit' : ''}`} x={0.7 + row * 0.35 + k * 0.85} y={0.55 + row * 0.85} width={0.7} height={0.65} rx={0.12} />
+            ))
+          )}
+          <text className="kbd-count" x={0.7} y={h - 0.9}>
+            {waiting ? `${waiting.length} 个键` : '空'}
+          </text>
+        </>
+      );
+      break;
+    }
     case 'term': {
       // Wrap at the screen width and keep the last few lines, with a cursor at the end.
       const lines: string[] = [''];

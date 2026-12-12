@@ -39,6 +39,8 @@ export class Simulator {
   readonly mem = new Map<number, Uint8Array>();
   /** Text written to each terminal, by component index (character codes). */
   readonly screens = new Map<number, number[]>();
+  /** Characters typed and not yet read, per keyboard. */
+  readonly keyQueues = new Map<number, number[]>();
   time = 0;
   /** True when the last settle hit the step limit. */
   oscillating = false;
@@ -72,11 +74,14 @@ export class Simulator {
       if (c.kind === 'bin') this.q[i] = (c.part.num ?? 0) & ((1 << c.outs.length) - 1);
       if (c.kind === 'reg' || c.kind === 'ram') this.mem.set(i, new Uint8Array(memSize(c)));
       if (c.kind === 'term') this.screens.set(i, []);
+      if (c.kind === 'kbd') this.keyQueues.set(i, []);
       const old = carry ? carry.nl.compByPath.get(c.path) : undefined;
       if (carry && old !== undefined && carry.nl.comps[old].kind === c.kind) {
         this.q[i] = carry.q[old];
         this.prevClk[i] = carry.prevClk[old];
         this.cnt[i] = carry.cnt[old];
+        const oldQueue = carry.keyQueues.get(old);
+        if (oldQueue && c.kind === 'kbd') this.keyQueues.set(i, oldQueue.slice());
         const oldScreen = carry.screens.get(old);
         if (oldScreen && c.kind === 'term') this.screens.set(i, oldScreen.slice());
         const oldMem = carry.mem.get(old);
@@ -100,6 +105,7 @@ export class Simulator {
     });
     for (const m of this.mem.values()) m.fill(0);
     for (const s of this.screens.values()) s.length = 0;
+    for (const q of this.keyQueues.values()) q.length = 0;
     this.slotVal.fill(VX);
     this.primeSources();
     for (let n = 0; n < this.nl.netCount; n++) this.netVal[n] = this.resolveNet(n);
@@ -369,6 +375,18 @@ export class Simulator {
         for (let k = 0; k < d; k++) this.out(c, k, m[k] as Val, touched);
         return;
       }
+      case 'kbd': {
+        // Pins in: ack, c. Out: d0..d7, rdy. The first queued key is on D; ACK at a rising edge consumes it.
+        const queue = this.keyQueues.get(i)!;
+        const clk = asLogic(this.inVal(c, 1));
+        const rising = this.prevClk[i] === 0 && clk === 1;
+        this.prevClk[i] = clk;
+        if (rising && asLogic(this.inVal(c, 0)) === 1) queue.shift();
+        const key = queue[0] ?? 0;
+        for (let k = 0; k < 8; k++) this.out(c, k, ((key >> k) & 1) as Val, touched);
+        this.out(c, 8, queue.length ? V1 : V0, touched);
+        return;
+      }
       case 'term': {
         // Pins: d0..d7, we, c, clr. Writes on the rising clock edge when WE = 1.
         const screen = this.screens.get(i)!;
@@ -421,6 +439,27 @@ export class Simulator {
       addr |= v << k;
     }
     return addr;
+  }
+
+  /** Type characters into a keyboard (by netlist path). Does not settle. */
+  typeKeys(path: string, text: string): boolean {
+    const i = this.nl.compByPath.get(path);
+    const queue = i === undefined ? undefined : this.keyQueues.get(i);
+    if (!queue || i === undefined) return false;
+    for (const ch of text) {
+      const code = ch === '\n' ? 10 : ch.charCodeAt(0);
+      if (code < 256) queue.push(code);
+    }
+    if (queue.length > 256) queue.splice(0, queue.length - 256);
+    this.schedule(i);
+    return true;
+  }
+
+  /** Characters waiting in a keyboard. */
+  keysWaiting(path: string): string {
+    const i = this.nl.compByPath.get(path);
+    const queue = i === undefined ? undefined : this.keyQueues.get(i);
+    return queue ? String.fromCharCode(...queue) : '';
   }
 
   /** Text on a terminal (by netlist path), with unknown characters as '?'. */

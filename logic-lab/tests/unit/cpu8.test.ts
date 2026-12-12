@@ -50,7 +50,7 @@ test('reference model runs the sample programs', () => {
     multiply: [42],
     sum: [10, 19, 27, 34, 40, 45, 49, 52, 54, 55]
   };
-  for (const s of SAMPLE_PROGRAMS) {
+  for (const s of SAMPLE_PROGRAMS.filter((x) => !x.interactive)) {
     const p = assemble(s.src);
     const r = emulate(p.op, p.arg);
     assert.ok(r.halted, s.id);
@@ -59,11 +59,12 @@ test('reference model runs the sample programs', () => {
 });
 
 /** Run the gate-level CPU until it halts, recording the output register after every OUT. */
-function runCircuit(program: Program, maxCycles = 2000) {
+function runCircuit(program: Program, maxCycles = 2000, keys = '') {
   const project = cpu8Project(program);
   const nl = compile(project);
   assert.deepEqual(nl.errors, []);
   const sim = new Simulator(nl);
+  if (keys) sim.typeKeys('kbd', keys);
   sim.settle();
   const bus = (id: string, w: number) => sim.busValue(id, 'i', w).reduce<number>((s, v, i) => s + (v << i), 0);
   const outputs: number[] = [];
@@ -80,7 +81,7 @@ function runCircuit(program: Program, maxCycles = 2000) {
 }
 
 test('gate-level CPU runs every sample program exactly like the reference model', () => {
-  for (const s of SAMPLE_PROGRAMS) {
+  for (const s of SAMPLE_PROGRAMS.filter((x) => !x.interactive)) {
     const program = assemble(s.src);
     const want = emulate(program.op, program.arg);
     const got = runCircuit(program);
@@ -92,17 +93,17 @@ test('gate-level CPU runs every sample program exactly like the reference model'
   }
 });
 
-test('gate-level CPU: subtraction wraps, conditional jumps both ways, RAM keeps 16 bytes', () => {
+test('gate-level CPU: subtraction wraps, conditional jumps both ways, RAM read and write', () => {
   const program = assemble(`
         LDI 3
         SUBI 5        ; 3 - 5 = 254
         OUT
-        ST 15
+        ST 14
         LDI 0
         JZ zero
         OUT           ; skipped
-zero:   LD 15
-        ADD 15        ; 254 + 254 = 252 (mod 256)
+zero:   LD 14
+        ADD 14        ; 254 + 254 = 252 (mod 256)
         OUT
         JNZ end
         OUT           ; skipped
@@ -197,4 +198,22 @@ test('the gate-level CPU prints the Fibonacci numbers in decimal on its terminal
   assert.ok(got.halted);
   assert.equal(got.text, want.text);
   assert.equal(got.cycles, want.steps);
+});
+
+test('memory-mapped keyboard: the gate-level calculator and echo answer typed keys like the model', () => {
+  const adder = assemble(SAMPLE_PROGRAMS.find((x) => x.id === 'adder')!.src);
+  for (const [keys, text] of [['34', '3+4=7\n'], ['95', '9+5=14\n'], ['0012', '0+0=0\n1+2=3\n']]) {
+    const want = emulate(adder.op, adder.arg, 400, keys);
+    assert.equal(want.text, text, `model: ${keys}`);
+    const got = runCircuit(adder, 400, keys);
+    assert.equal(got.text, text, `circuit: ${keys}`);
+  }
+  const echo = assemble(SAMPLE_PROGRAMS.find((x) => x.id === 'echo')!.src);
+  const got = runCircuit(echo, 200, 'HI THERE');
+  assert.equal(got.text, 'HI THERE');
+  assert.equal(got.sim.keysWaiting('kbd'), '', 'every key was read exactly once');
+  // Writing to address 15 still goes to RAM; only reads come from the keyboard.
+  const io = assemble('LDI 7\nST KEY\nLD KEY\nOUT\nHLT');
+  assert.deepEqual(emulate(io.op, io.arg, 100, 'A').outputs, [65]);
+  assert.deepEqual(runCircuit(io, 100, 'A').outputs, [65]);
 });

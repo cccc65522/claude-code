@@ -714,3 +714,38 @@ test('terminal: appends characters on enabled clock edges; backspace, clear, for
   sim.settle();
   assert.equal(sim.terminalText('tty'), '');
 });
+
+test('keyboard: typed characters queue up; ACK on a clock edge consumes the first', () => {
+  const p = projectWith((b) => {
+    b.add('in', 0, 0, { id: 'ack' });
+    b.add('in', 0, 4, { id: 'clk' });
+    b.add('kbd', 6, 0, { id: 'k' });
+    b.add('num', 18, 0, { id: 'key', dbits: 8 });
+    b.add('led', 18, 4, { id: 'rdy' });
+    b.wire('ack', 'k.ack').wire('clk', 'k.c').wire('k.d', 'key.i').wire('k.rdy', 'rdy.i');
+  });
+  const sim = run(p);
+  const key = () => sim.busValue('key', 'i', 8).reduce<number>((s, v, i) => s + (v << i), 0);
+  const edge = () => {
+    sim.setInput('clk', 1);
+    sim.settle();
+    sim.setInput('clk', 0);
+    sim.settle();
+  };
+  assert.equal(key(), 0);
+  assert.equal(sim.pinValue('rdy', 'i'), 0);
+  sim.typeKeys('k', 'AB');
+  sim.settle();
+  assert.equal(key(), 65);
+  assert.equal(sim.pinValue('rdy', 'i'), 1);
+  edge(); // ACK = 0: nothing consumed
+  assert.equal(key(), 65);
+  sim.setInput('ack', 1);
+  sim.settle();
+  edge();
+  assert.equal(key(), 66);
+  assert.equal(sim.keysWaiting('k'), 'B');
+  edge();
+  assert.equal(key(), 0);
+  assert.equal(sim.pinValue('rdy', 'i'), 0);
+});

@@ -3,7 +3,7 @@
 import { useMemo, useState } from 'react';
 import { AsmError, assemble, disassemble, emulate, OPS, PROGRAM_SIZE, SAMPLE_PROGRAMS, savedSource } from '../engine/cpu8.ts';
 import type { Circuit, Part } from '../engine/types.ts';
-import { simctl } from '../store/simctl.ts';
+import { simctl, useSimVersion } from '../store/simctl.ts';
 import { currentCircuit, editCircuit, store, toast } from '../store/store.ts';
 import { Modal } from './Dialogs.tsx';
 
@@ -143,5 +143,34 @@ export function AsmDialog() {
         </button>
       </div>
     </Modal>
+  );
+}
+
+/** A box that sends every key typed into it to a keyboard part (Enter = newline). */
+export function KeyboardInput({ path }: { path: string }) {
+  useSimVersion();
+  const waiting = simctl.sim.keysWaiting(path);
+  return (
+    <div className="kbd-input">
+      <input
+        placeholder="点这里，然后打字（回车 = 换行）"
+        aria-label="键盘输入"
+        data-testid="kbd-input"
+        value=""
+        onChange={() => undefined}
+        onKeyDown={(e) => {
+          if (e.ctrlKey || e.metaKey || e.altKey) return;
+          if (e.key === 'Enter') simctl.typeKeys(path, '\n');
+          else if (e.key.length === 1 && e.key.charCodeAt(0) < 127) simctl.typeKeys(path, e.key);
+          else return;
+          e.preventDefault();
+        }}
+        onPaste={(e) => {
+          e.preventDefault();
+          simctl.typeKeys(path, e.clipboardData.getData('text').replace(/[^\x20-\x7e\n]/g, ''));
+        }}
+      />
+      <span className="tip">{waiting ? `还没被读走：${JSON.stringify(waiting).slice(1, -1)}` : '缓冲区是空的'}</span>
+    </div>
   );
 }

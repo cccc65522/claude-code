@@ -1948,3 +1948,26 @@ pre.asm-term {
   background: color-mix(in srgb, var(--danger) 18%, transparent);
   color: var(--danger);
 }
+
+/* keyboard */
+.kbd-key {
+  fill: var(--panel);
+  stroke: var(--part-stroke);
+  stroke-width: 0.05;
+}
+.kbd-key.lit {
+  fill: var(--accent-soft);
+}
+.kbd-count {
+  font: 0.6px ui-monospace, Menlo, monospace;
+  fill: var(--dim);
+  pointer-events: none;
+}
+.kbd-input {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.kbd-input input {
+  font-family: ui-monospace, Menlo, monospace;
+}
