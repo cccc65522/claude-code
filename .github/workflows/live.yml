@@ -1,0 +1,30 @@
+# Once a day, open every app on the published site in WebKit (Safari's engine) at iPhone size, so
+# a broken GitHub Pages deployment shows up even when nothing was pushed. See smoke/smoke.spec.js.
+name: live
+
+on:
+  schedule:
+    - cron: '23 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: smoke
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: smoke/package-lock.json
+      - run: npm ci
+      - run: npx playwright install --with-deps webkit
+      - name: Smoke test the live site
+        run: SMOKE_URL="https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/" npx playwright test

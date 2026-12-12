@@ -34,4 +34,8 @@ done
 
 # Serve the files as they are (no Jekyll processing).
 touch "$out/.nojekyll"
+
+# A fingerprint of everything published. CI compares it with the live site's copy to know when
+# GitHub Pages serves this build; it only changes when some published file does.
+(cd "$out" && find . -type f ! -name version.txt -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1) > "$out/version.txt"
 echo "Site assembled in $out"

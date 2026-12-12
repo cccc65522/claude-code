@@ -93,7 +93,7 @@ jobs:
     needs: [app, safari]
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     permissions:
       contents: write
     concurrency:
@@ -123,3 +123,27 @@ jobs:
           git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
             commit -q -m "Publish ${GITHUB_SHA::7} from ${GITHUB_REF_NAME}"
           git push origin HEAD:gh-pages
+      # Pushing to gh-pages only asks GitHub Pages to deploy. Wait until the live site serves this
+      # build's fingerprint, then open every app there in WebKit: the published site, not a copy.
+      - name: Wait for GitHub Pages to serve this build
+        run: |
+          url="https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/version.txt"
+          want=$(cat "$RUNNER_TEMP/site/version.txt")
+          for i in $(seq 1 60); do
+            got=$(curl -fsS "$url" || true)
+            if [ "$got" = "$want" ]; then echo "Live after $((i * 10 - 10)) s"; exit 0; fi
+            sleep 10
+          done
+          echo "::error::GitHub Pages still serves ${got:-nothing} instead of $want after 10 minutes"
+          exit 1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: smoke/package-lock.json
+      - name: Smoke test the live site in WebKit
+        working-directory: smoke
+        run: |
+          npm ci
+          npx playwright install --with-deps webkit
+          SMOKE_URL="https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/" npx playwright test
