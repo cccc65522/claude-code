@@ -144,7 +144,7 @@ export class Renderer {
     // fixed things are drawn in the ground colour, except glass, which should always look like glass
     let fill = b.isStatic && !glass ? th.static : b.color || mat.color;
     let edge = b.isStatic && !glass ? th.staticEdge : this.edgeColor(b);
-    const charred = b.isStatic ? 0 : burnt(b);
+    const charred = b.isStatic || b.mat === 'tnt' ? 0 : burnt(b);
     if (charred > 0) {
       fill = char(b.color || mat.color, charred);
       edge = b.burning ? '#ff7a2a' : char(mat.edge, charred);
@@ -206,6 +206,7 @@ export class Renderer {
         ctx.lineWidth = Math.min(1.6 * px, spec.r * 0.15);
         ctx.stroke();
       }
+      if (b.mat === 'tnt' && !b.isStatic) this.drawTnt(b, spec, px);
       if (b.mat === 'ice' && !b.isStatic) {
         ctx.globalAlpha = 0.5;
         ctx.strokeStyle = '#ffffff';
@@ -243,6 +244,43 @@ export class Renderer {
       ctx.fill();
     }
     if (highlight) this.highlightPath(spec, px, b);
+  }
+
+  // TNT: dark bands and a label; with its fuse lit it blinks white, faster and faster.
+  drawTnt(b, spec, px) {
+    const ctx = this.ctx;
+    const bb = spec.t === 'circle' ? { w: spec.r * 2, h: spec.r * 2 } : spec.t === 'box' ? spec : polyBounds(spec.pts);
+    ctx.save();
+    this.shapePath(spec);
+    ctx.clip();
+    ctx.fillStyle = 'rgba(40,10,8,0.55)';
+    const band = bb.h * 0.11;
+    ctx.fillRect(-bb.w, bb.h * 0.28 - band / 2, 2 * bb.w, band);
+    ctx.fillRect(-bb.w, -bb.h * 0.28 - band / 2, 2 * bb.w, band);
+    if (b.burning) {
+      const left = Math.max(0, Math.min(1, (b.fuel ?? 0) / 0.7));
+      const blink = Math.sin(performance.now() / 1000 * (8 + 40 * (1 - left)) * Math.PI);
+      if (blink > 0) {
+        ctx.fillStyle = '#ffffff';
+        ctx.globalAlpha = 0.55 * blink;
+        this.shapePath(spec);
+        ctx.fill();
+        ctx.globalAlpha = 1;
+      }
+    }
+    ctx.restore();
+    const size = Math.min(bb.w, bb.h);
+    if (size / px >= 22) {
+      // the label, upright-ish: flipped back because the body transform has y pointing up
+      ctx.save();
+      ctx.scale(px, -px); // screen pixels, y down again
+      ctx.font = `800 ${Math.round(size / px * 0.34)}px system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#fff4e6';
+      ctx.fillText('TNT', 0, 0);
+      ctx.restore();
+    }
   }
 
   // A bar magnet: the north half red, the south half blue (letters are drawn later, upright).
@@ -733,6 +771,77 @@ export class Renderer {
     ctx.globalAlpha = 1;
   }
 
+  // An explosion: a flash, a fireball that rises and turns to smoke, a shock ring and flying embers.
+  drawBlast(e, t, c) {
+    const ctx = this.ctx, s = this.camera.scale, dark = this.theme.dark, R = e.r * s;
+    if (!e.parts) {
+      // the look of this one explosion, made once
+      e.parts = [];
+      for (let i = 0; i < 26; i++) e.parts.push({ a: Math.random() * TAU, v: 0.3 + Math.random() * 0.7, r: 0.4 + Math.random() * 0.6 });
+    }
+    // flash
+    if (t < 0.18) {
+      const k = 1 - t / 0.18;
+      const g = ctx.createRadialGradient(c.x, c.y, 0, c.x, c.y, R * 1.4);
+      g.addColorStop(0, `rgba(255,250,225,${0.95 * k})`);
+      g.addColorStop(0.35, `rgba(255,200,90,${0.55 * k})`);
+      g.addColorStop(1, 'rgba(255,140,40,0)');
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = g;
+      ctx.fillRect(c.x - R * 1.4, c.y - R * 1.4, R * 2.8, R * 2.8);
+    }
+    // shock ring
+    if (t < 0.35) {
+      const k = t / 0.35;
+      ctx.beginPath();
+      ctx.arc(c.x, c.y, R * (0.15 + 0.95 * Math.sqrt(k)), 0, TAU);
+      ctx.strokeStyle = dark ? '#ffe2b0' : '#ffffff';
+      ctx.globalAlpha = 0.8 * (1 - k);
+      ctx.lineWidth = 3 + 5 * (1 - k);
+      ctx.stroke();
+    }
+    // smoke, rising and spreading
+    const smoke = blob(dark ? '#6f737b' : '#4a4540');
+    for (let i = 0; i < 9; i++) {
+      const p = e.parts[i], r = R * (0.12 + 0.3 * p.r) * (0.6 + 1.2 * t);
+      ctx.globalAlpha = (dark ? 0.35 : 0.3) * Math.min(1, t * 5) * (1 - t);
+      ctx.drawImage(smoke, c.x + Math.cos(p.a) * R * 0.35 * p.v * t - r, c.y - R * (0.1 + 0.55 * t * p.v) - Math.sin(p.a) * R * 0.15 - r, 2 * r, 2 * r);
+    }
+    // fireball
+    if (t < 0.5) {
+      const k = t / 0.5;
+      ctx.globalCompositeOperation = dark ? 'lighter' : 'source-over';
+      const colours = dark ? FLAME_DARK : FLAME_LIGHT;
+      for (let i = 9; i < 20; i++) {
+        const p = e.parts[i], d = R * 0.32 * p.v * Math.sqrt(k), r = R * (0.1 + 0.16 * p.r) * (1 - 0.6 * k);
+        ctx.globalAlpha = 0.8 * (1 - k * k);
+        ctx.drawImage(blob(colours[Math.min(colours.length - 1, Math.floor(k * colours.length * p.r))]),
+          c.x + Math.cos(p.a) * d - r, c.y - Math.sin(p.a) * d * 0.7 - R * 0.15 * k - r, 2 * r, 2 * r);
+      }
+      ctx.globalCompositeOperation = 'source-over';
+    }
+    // embers thrown out, falling
+    ctx.fillStyle = '#ffb347';
+    for (let i = 20; i < 26; i++) {
+      const p = e.parts[i], d = R * 0.9 * p.v * t;
+      ctx.globalAlpha = 1 - t;
+      for (let j = 0; j < 3; j++) {
+        const a = p.a + j * 2.1;
+        ctx.fillRect(c.x + Math.cos(a) * d - 1.5, c.y - Math.sin(a) * d + 2.5 * s * t * t - 1.5, 3, 3);
+      }
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  // Shake the view for a moment (a big bang). Not for people who asked for less motion.
+  shake(amount) {
+    if (globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+    const now = performance.now();
+    const left = this.shakeAmp && now - this.shakeT0 < 400 ? this.shakeAmp * (1 - (now - this.shakeT0) / 400) : 0;
+    this.shakeAmp = Math.min(16, left + amount);
+    this.shakeT0 = now;
+  }
+
   addEffect(e) {
     e.t0 = performance.now();
     this.effects.push(e);
@@ -755,6 +864,8 @@ export class Renderer {
         ctx.fillStyle = '#f7c948';
         ctx.globalAlpha = 0.25 * (1 - t);
         ctx.fill();
+      } else if (e.kind === 'blast') {
+        this.drawBlast(e, t, c);
       } else if (e.kind === 'spark') {
         ctx.fillStyle = e.color || '#f7c948';
         ctx.globalAlpha = 1 - t;
@@ -876,6 +987,15 @@ export class Renderer {
     for (const b of world.bodies) {
       if (!b.burning || !b.fixtures.length) continue;
       const bb = b.bounds();
+      if (b.mat === 'tnt') {
+        // a lit fuse: a fizz of sparks from the top
+        const cx = (bb.minX + bb.maxX) / 2, top = bb.maxY;
+        for (let k = 60 * dt + Math.random(); k >= 1; k--) {
+          const a = Math.PI / 2 + (Math.random() - 0.5) * 2.2, v = 1.5 + Math.random() * 2.5;
+          list.push({ x: cx + (Math.random() - 0.5) * 0.08, y: top, vx: Math.cos(a) * v + b.vx, vy: Math.sin(a) * v + b.vy, age: 0, life: 0.2 + Math.random() * 0.3, r: 0.03, spark: true, seed: 0 });
+        }
+        continue;
+      }
       const size = Math.min(3, Math.max(0.25, Math.sqrt((bb.maxX - bb.minX) * (bb.maxY - bb.minY))));
       // a fire that water is beating down burns lower
       const rate = 70 * size * dt * Math.min(1, Math.max(0.25, b.heat / 3));
@@ -894,6 +1014,12 @@ export class Renderer {
     }
     for (const p of list) {
       p.age += dt;
+      if (p.spark) {
+        p.vy -= 9 * dt;
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        continue;
+      }
       p.x += (p.vx + 0.35 * Math.sin(p.seed + p.age * 9)) * dt;
       p.y += p.vy * dt;
       if (p.smoke) p.r += 0.35 * dt;
@@ -912,7 +1038,7 @@ export class Renderer {
     // glow
     ctx.globalCompositeOperation = dark ? 'lighter' : 'source-over';
     for (const b of world.bodies) {
-      if (!b.burning || !b.fixtures.length) continue;
+      if (!b.burning || !b.fixtures.length || b.mat === 'tnt') continue;
       const bb = b.bounds();
       const c = cam.toScreen((bb.minX + bb.maxX) / 2, (bb.minY + bb.maxY) / 2 + 0.2);
       const R = (Math.max(bb.maxX - bb.minX, bb.maxY - bb.minY) * 0.9 + 0.8) * s;
@@ -925,7 +1051,7 @@ export class Renderer {
     ctx.globalCompositeOperation = 'source-over';
     const smoke = blob(dark ? '#8a8f99' : '#6b6661');
     for (const p of this.flames) {
-      if (!p.smoke) continue;
+      if (!p.smoke || p.spark) continue;
       const t = p.age / p.life, c = cam.toScreen(p.x, p.y), r = 1.6 * p.r * s;
       ctx.globalAlpha = (dark ? 0.2 : 0.22) * (1 - t) * Math.min(1, t * 4);
       ctx.drawImage(smoke, c.x - r, c.y - r, 2 * r, 2 * r);
@@ -934,7 +1060,14 @@ export class Renderer {
     ctx.globalCompositeOperation = dark ? 'lighter' : 'source-over';
     const colours = dark ? FLAME_DARK : FLAME_LIGHT;
     for (const p of this.flames) {
-      if (p.smoke) continue;
+      if (!p.spark) continue;
+      const t = p.age / p.life, c = cam.toScreen(p.x, p.y);
+      ctx.globalAlpha = 1 - t;
+      ctx.fillStyle = t < 0.4 ? '#fff6c2' : '#ffb21f';
+      ctx.fillRect(c.x - 1.5, c.y - 1.5, 3, 3);
+    }
+    for (const p of this.flames) {
+      if (p.smoke || p.spark) continue;
       const t = p.age / p.life, c = cam.toScreen(p.x, p.y);
       const r = Math.max(1.5, 1.7 * p.r * (1 - 0.55 * t) * s);
       ctx.globalAlpha = (dark ? 0.6 : 0.7) * (1 - t * t);
@@ -945,6 +1078,16 @@ export class Renderer {
   }
 
   render(state) {
+    const cam = this.camera, now = performance.now();
+    const k = this.shakeAmp ? 1 - (now - this.shakeT0) / 400 : 0;
+    if (k <= 0) { this.shakeAmp = 0; this.renderScene(state); return; }
+    const x = cam.x, y = cam.y, a = this.shakeAmp * k * k / cam.scale;
+    cam.x += (Math.random() - 0.5) * 2 * a;
+    cam.y += (Math.random() - 0.5) * 2 * a;
+    try { this.renderScene(state); } finally { cam.x = x; cam.y = y; }
+  }
+
+  renderScene(state) {
     const { world, alpha = 1, selection, preview, level, time = 0, beams = null } = state;
     if (!this.theme) this.theme = readTheme();
     const ctx = this.ctx, th = this.theme;

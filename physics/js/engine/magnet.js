@@ -42,7 +42,7 @@ function fade(r2) {
 }
 
 // The point of a body nearest to (x, y) and its distance (0 when inside). Fills out {x, y, d}.
-function nearestPoint(b, x, y, out) {
+export function nearestPoint(b, x, y, out) {
   let best = Infinity, bx = 0, by = 0;
   for (const f of b.fixtures) {
     const s = f.shape;

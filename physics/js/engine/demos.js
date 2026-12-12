@@ -467,3 +467,33 @@ DEMOS.push({
     return b.scene();
   }
 });
+
+DEMOS.push({
+  id: 'demolition',
+  name: '爆破',
+  desc: '火把点着导火索，火顺着绳子烧到楼外的第一包炸药；它一炸，绑在柱子上的炸药一包接一包跟着炸，柱子被炸飞，整栋楼塌下来，最后一包把玻璃塔炸碎。用「火」工具点炸药，或者用炸弹直接引爆。',
+  view: { x: 0.5, y: 3.6, w: 21, h: 10 },
+  build() {
+    const b = new SceneBuilder();
+    b.box(0, -0.5, 50, 1, { m: 'stone', fixed: true });
+    // the torch, the fuse and the first charge
+    b.box(-8.2, 0.6, 0.8, 1.2, { m: 'stone', fixed: true });
+    const torch = b.box(-8.2, 1.4, 0.6, 0.4, { burn: true });
+    const first = b.box(-6.4, 0.3, 0.6, 0.6, { m: 'tnt' });
+    b.rope(torch, -8, 1.4, first, -6.55, 0.4);
+    // a three-storey building: wooden pillars and floors, glass windows
+    const cols = [-3.9, -1.3, 1.3, 3.9], base = [];
+    for (let f = 0; f < 3; f++) {
+      const y0 = f * 1.9;
+      for (const x of cols) { const c = b.box(x, y0 + 0.8, 0.3, 1.6); if (f === 0) base.push(c); }
+      b.box(0, y0 + 1.75, 8.4, 0.3);
+      if (f > 0) for (const x of [-2.6, 0, 2.6]) b.box(x, y0 + 0.75, 0.08, 1.5, { m: 'glass' });
+    }
+    // charges strapped to the inner side of each ground-floor pillar, close enough to set each other off
+    [-3.45, -0.85, 0.85, 3.45].forEach((x, i) => b.weld(b.box(x, 0.3, 0.6, 0.6, { m: 'tnt' }), base[i], x + (x < cols[i] ? 0.3 : -0.3), 0.3));
+    // one more out in the open, and a glass tower beside it
+    b.box(6.1, 0.3, 0.6, 0.6, { m: 'tnt' });
+    for (let k = 0; k < 6; k++) b.box(8.3, 0.25 + k * 0.5, 1, 0.5, { m: 'glass' });
+    return b.scene();
+  }
+});

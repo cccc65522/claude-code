@@ -7,6 +7,7 @@ import { Recorder } from './engine/recorder.js';
 import { WATER } from './engine/fluid.js';
 import { traceLasers } from './engine/optics.js';
 import { Heat, HEAT, reacts, flammable } from './engine/heat.js';
+import { blast, BOMB } from './engine/blast.js';
 import { DEMOS, demo } from './engine/demos.js';
 import { allLevels, level as getLevel } from './engine/levels.js';
 import { LevelRun, levelScene, usage, placementProblem } from './engine/level-run.js';
@@ -525,10 +526,24 @@ class App {
 
   explode(x, y) {
     if (this.levelRunning) return;
-    this.world.explode(x, y, 4, 12);
-    this.renderer.addEffect({ kind: 'boom', x, y, r: 4, life: 450 });
-    this.sound.boom();
-    if (!this.running) this.play();
+    if (!this.running) this.play(); // first, so the reset snapshot is from before the bang
+    const w = this.world, { reached } = blast(w, x, y, BOMB.R, BOMB.P);
+    if (w.heat) w.heat.shock(reached);
+    // glass it broke (the world's list would be cleared by the next step before afterStep sees it)
+    for (const s of w.shatters) {
+      this.sound.shatter(s.size);
+      this.renderer.addEffect({ kind: 'shatter', x: s.x, y: s.y, size: s.size, seed: Math.random() * 6, life: 600 });
+    }
+    w.shatters.length = 0;
+    this.bang(x, y, BOMB.R);
+  }
+
+  // How an explosion looks and sounds.
+  bang(x, y, r) {
+    this.renderer.addEffect({ kind: 'blast', x, y, r, life: 1400 });
+    this.renderer.shake(3 + r * 1.6);
+    this.sound.blast(r);
+    this.invalidate();
   }
 
   // The fire tool at (x, y): `first` is the touch that starts it (lights flammable things at once), later calls
@@ -704,6 +719,8 @@ class App {
         if (e.kind === 'steam') { this.sound.hiss(); this.renderer.addEffect({ kind: 'steam', x: e.x, y: e.y, seed: Math.random() * 6, life: 700 }); }
         else if (e.kind === 'burnt') { gone = true; this.renderer.addEffect({ kind: 'ash', x: e.x, y: e.y, size: e.size, seed: Math.random() * 6, life: 900 }); }
         else if (e.kind === 'pop') { gone = true; this.sound.pop(); this.renderer.addEffect({ kind: 'pop', x: e.x, y: e.y, size: e.size, life: 350 }); }
+        else if (e.kind === 'blast') { gone = true; this.bang(e.x, e.y, e.r); }
+        else if (e.kind === 'ignite' && e.mat === 'tnt') this.sound.fuse();
         else if (e.kind === 'ignite') this.renderer.addEffect({ kind: 'spark', x: e.x, y: e.y, n: 5, dir: Math.PI / 2, size: 0.8, life: 300, color: '#ffb347' });
       }
       if (gone && this.selection?.body && !this.selection.body.world) this.select(null);
@@ -934,7 +951,12 @@ class App {
       const m = MATERIALS[k];
       const c = h('button', { class: 'chip', role: 'radio', 'data-mat': k, 'aria-checked': 'false', title: `${m.name}：密度 ${m.density}，摩擦 ${m.friction}，弹性 ${m.restitution}` },
         h('span', { class: 'swatch', style: `background:${m.color}` }), m.name);
-      c.addEventListener('click', () => { this.material = k; this.fixedNew = false; this.updateMatbar(); });
+      c.addEventListener('click', () => {
+        this.material = k;
+        this.fixedNew = false;
+        this.updateMatbar();
+        if (k === 'tnt' && !this.tntTip) { this.tntTip = true; toast('炸药：碰到火、激光或者爆炸就点着引信，0.7 秒后爆炸，旁边的炸药会跟着炸。绳子可以当导火索', 3400); }
+      });
       return c;
     });
     const items = [...chips];

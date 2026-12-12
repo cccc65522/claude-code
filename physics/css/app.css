@@ -218,9 +218,12 @@ button, input, select { font: inherit; color: inherit; }
 
 .matbar {
   position: absolute;
-  left: 50%;
+  /* centred without left: 50%, which would cap its width at half the screen and hide the last chips */
+  left: 0;
+  right: 0;
+  margin: 0 auto;
+  width: max-content;
   bottom: calc(var(--safe-bottom) + 14px);
-  transform: translateX(-50%);
   display: flex;
   align-items: center;
   gap: 4px;

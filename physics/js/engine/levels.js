@@ -446,6 +446,34 @@ LEVELS.push({
   }
 });
 
+LEVELS.push({
+  id: 'blast',
+  name: '炸柱',
+  hint: '石柱撑着翻板，小球在翻板上。激光照到炸药就会把它点着：在光路上放一块炸药（选「炸药」材料），离石柱近一点，把它炸倒，小球就掉进下面的框里。',
+  tools: ['box', 'draw'],
+  limits: { shapes: 1 },
+  time: 12,
+  view: { x: -0.5, y: 2.6, w: 14, h: 7 },
+  goal: { x: -0.9, y: 0.6, w: 1.8, h: 1.2 },
+  build() {
+    const b = new SceneBuilder();
+    b.box(0, -0.5, 30, 1, S);
+    b.box(-3.75, 2.6, 0.7, 0.8, S); // the trapdoor's hinge block (the laser shines underneath)
+    const door = b.box(-1.7, 3.1, 3.4, 0.2, { lock: true });
+    b.pin(-1, door, -3.3, 3.1);
+    b.box(-0.25, 1.5, 0.3, 3, { lock: true, m: 'stone' }); // the pillar holding it up
+    b.ball(-0.9, 3.5, 0.3, { ...BALL, m: 'stone' }); // stone, so the laser can't set it alight
+    b.box(-1.25, 3.25, 0.1, 0.1, { lock: true }); // a chock so the ball waits
+    b.add({ shape: { t: 'box', w: 0.6, h: 0.24 }, x: -6.2, y: 0.45, a: 0, m: 'metal', tag: 'laser', beam: 'red', fixed: true, lock: true });
+    return b.scene();
+  },
+  solution() {
+    const u = user();
+    u.box(-0.75, 0.3, 0.6, 0.6, { m: 'tnt' });
+    return { bodies: u.bodies, joints: [] };
+  }
+});
+
 function prepare(l) {
   if (!l.scene) {
     l.scene = l.build();

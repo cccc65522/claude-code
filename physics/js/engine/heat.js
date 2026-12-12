@@ -2,6 +2,8 @@
 //
 //   wood, rope   catch fire past an ignition level, burn for a while (longer for bigger pieces) and are gone;
 //   balloon      pops;
+//   tnt          lights a short fuse and then explodes (blast.js): the blast throws things, shatters glass, lights
+//                wood and sets off other TNT nearby a moment later, so charges go off one after another;
 //   ice          melts: it shrinks and turns into real water particles (about as much water as there was ice);
 //   the rest     doesn't care (stone, metal, glass, rubber, jelly).
 //
@@ -18,12 +20,14 @@ import { traceLasers } from './optics.js';
 import { shapesFor } from './scene.js';
 import { material } from './materials.js';
 import { WATER } from './fluid.js';
+import { blast } from './blast.js';
 
 // ignite: heat level at which it catches fire; burn: [a, b] → burns for a + b·√area seconds
 export const THERMAL = {
   wood: { ignite: 1, burn: [2.5, 5] },
   rope: { ignite: 0.45, burn: [0.9, 0] },
   balloon: { pop: 0.35 },
+  tnt: { ignite: 0.6, burn: [0.7, 0], blast: true }, // its "burning" is the fuse
   ice: { melt: true }
 };
 
@@ -46,8 +50,18 @@ export const HEAT = {
   melt: 0.25, // m² of ice melted per unit of heat
   shrinkStep: 0.08, // ice shrinks in steps of this fraction of its area (at least minStep)
   minStep: 0.012, // m²
-  minIce: 0.02 // m²: smaller ice melts away completely
+  minIce: 0.02, // m²: smaller ice melts away completely
+  blast: 1.6, // heat a blast gives at its centre (less further out): wood close to it catches fire
+  iceShock: 0.3, // ice takes this fraction of it
+  chain: 0.05, // s: TNT reached by a blast goes off this long after it at the least…
+  chainSpread: 0.2 // …plus this much more at the edge of the blast
 };
+
+// How big a bang a piece of TNT makes: radius R (m) and strength P (see blast.js), growing with its size.
+export function blastOf(b) {
+  const s = Math.min(1.5, Math.sqrt(specArea(b.shapeSpec)));
+  return { R: 2 + 3 * s, P: 6 + 6 * s };
+}
 
 export const reacts = b => b.type === DYNAMIC && !!THERMAL[b.mat] && b.tag !== 'laser';
 export const flammable = b => reacts(b) && !!THERMAL[b.mat].ignite;
@@ -123,10 +137,39 @@ export class Heat {
     return true;
   }
 
-  event(kind, b, x, y) {
+  event(kind, b, x, y, r) {
     if (this.events.length > 64) return;
     const bb = b.bounds();
-    this.events.push({ kind, x: x ?? (bb.minX + bb.maxX) / 2, y: y ?? (bb.minY + bb.maxY) / 2, size: Math.max(bb.maxX - bb.minX, bb.maxY - bb.minY) });
+    const e = { kind, x: x ?? (bb.minX + bb.maxX) / 2, y: y ?? (bb.minY + bb.maxY) / 2, size: Math.max(bb.maxX - bb.minX, bb.maxY - bb.minY), mat: b.mat };
+    if (r) e.r = r;
+    this.events.push(e);
+  }
+
+  // The heat of a blast (blast().reached): lights wood and ropes near it, pops balloons, melts a little ice,
+  // and sets off other TNT, sooner the closer it was.
+  shock(reached) {
+    for (const { body: b, t } of reached) {
+      if (!b.world || !reacts(b)) continue;
+      const th = THERMAL[b.mat];
+      if (th.blast) {
+        if (!b.burning && !this.ignite(b)) continue;
+        b.fuel = Math.min(b.fuel, HEAT.chain + HEAT.chainSpread * (1 - t));
+        continue;
+      }
+      b.gain += HEAT.blast * t * (th.melt ? HEAT.iceShock : 1);
+      b.hot = true;
+      this.active = true;
+    }
+  }
+
+  // TNT whose fuse has run out: it's gone, and everything around it feels the blast.
+  detonate(b) {
+    if (!b.world) return;
+    const world = this.world, { R, P } = blastOf(b), x = b.cx, y = b.cy;
+    this.event('blast', b, x, y, R);
+    world.wakeNeighbours(b);
+    world.destroyBody(b);
+    this.shock(blast(world, x, y, R, P).reached);
   }
 
   step(dt) {
@@ -195,7 +238,7 @@ export class Heat {
     }
 
     // update every reacting body
-    const burnt = [], popped = [], melting = [];
+    const burnt = [], popped = [], melting = [], blasts = [];
     for (const b of bodies) {
       if (!reacts(b)) continue;
       const th = THERMAL[b.mat], g = b.gain;
@@ -226,7 +269,7 @@ export class Heat {
         if (b.heat < th.ignite) {
           b.burning = false;
           this.event('out', b);
-        } else if (b.fuel <= 0) burnt.push(b);
+        } else if (b.fuel <= 0) (th.blast ? blasts : burnt).push(b);
         active = true;
       } else {
         b.heat += g - b.heat * HEAT.cool * dt;
@@ -255,7 +298,8 @@ export class Heat {
       if (b.ropeId) for (const j of world.joints.slice()) if (j.ropeId === b.ropeId && j.kind === 'rope') world.destroyJoint(j);
       world.destroyBody(b);
     }
-    this.active = active || melting.length > 0 || popped.length > 0 || burnt.length > 0;
+    for (const b of blasts) this.detonate(b);
+    this.active = active || melting.length > 0 || popped.length > 0 || burnt.length > 0 || blasts.length > 0;
   }
 
   // Ice that has taken enough heat shrinks (about its centre of mass, so joints stay where they were on it) and

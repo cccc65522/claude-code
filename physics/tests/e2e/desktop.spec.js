@@ -551,3 +551,39 @@ test('magnets: drag one out S→N, it pulls metal but not wood; the inspector fl
   await expect(page.getByRole('dialog', { name: '过关：磁门' })).toBeVisible({ timeout: 15000 });
   expectNoProblems(problems);
 });
+
+test('TNT: light a charge with the fire tool, it blasts a box away and sets off the next charge; the bomb sets off TNT too; level 炸柱', async ({ page }) => {
+  const problems = trackErrors(page);
+  await open(page);
+  await setView(page, VIEW);
+  await tool(page, 'box');
+  await page.locator('#matbar [data-mat="tnt"]').click();
+  await expect(page.locator('#toast')).toContainText('炸药');
+  await click(page, -4, 0.5);
+  await click(page, -1.5, 0.5);
+  await page.locator('#matbar [data-mat="wood"]').click();
+  await click(page, 1, 0.5);
+  expect(await bodyCount(page)).toBe(4);
+  await tool(page, 'fire');
+  await click(page, -4, 0.5);
+  expect(await page.evaluate(() => window.__zw.app.running)).toBe(true);
+  // both charges go off (the second one from the first one's blast) and the wooden box is thrown
+  await page.waitForFunction(() => !window.__zw.app.world.bodies.some(b => b.mat === 'tnt'), null, { timeout: 10000 });
+  await page.waitForFunction(() => window.__zw.app.world.bodies.find(b => b.mat === 'wood').x > 2, null, { timeout: 5000 });
+  // the bomb sets off a charge it reaches
+  await page.locator('[data-cmd="reset"]').click();
+  expect(await page.evaluate(() => window.__zw.app.world.bodies.filter(b => b.mat === 'tnt').length)).toBe(2);
+  await tool(page, 'bomb');
+  await click(page, -5, 1.5);
+  await page.waitForFunction(() => !window.__zw.app.world.bodies.some(b => b.mat === 'tnt'), null, { timeout: 10000 });
+
+  // level 炸柱: a charge in the laser beam next to the pillar
+  await page.goto('/?fresh&level=blast');
+  await page.waitForFunction(() => window.__zw && window.__zw.app.levelMode);
+  await tool(page, 'box');
+  await page.locator('#matbar [data-mat="tnt"]').click();
+  await drag(page, [[-1.05, 0], [-0.45, 0.6]]);
+  await page.locator('#play').click();
+  await expect(page.getByRole('dialog', { name: '过关：炸柱' })).toBeVisible({ timeout: 15000 });
+  expectNoProblems(problems);
+});

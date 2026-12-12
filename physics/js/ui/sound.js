@@ -154,6 +154,32 @@ export class Sound {
     this.burst('lowpass', 900, 1, 0.7, 0.12);
   }
 
+  // A bigger bang for TNT: a crack, then a long low rumble (bigger charges rumble longer).
+  blast(r = 4) {
+    if (!this.enabled || !this.ctx || this.ctx.state !== 'running') return;
+    const now0 = this.ctx.currentTime;
+    if (now0 - (this.lastBlast || 0) < 0.06) return;
+    this.lastBlast = now0;
+    this.burst('highpass', 1500, 0.6, 0.5, 0.08);
+    const ctx = this.ctx, now = ctx.currentTime, len = 0.9 + Math.min(1.2, r * 0.12);
+    const src = ctx.createBufferSource();
+    src.buffer = this.noise;
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(900, now);
+    lp.frequency.exponentialRampToValueAtTime(45, now + len);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(1.1, now);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + len);
+    src.connect(lp).connect(g).connect(this.master);
+    src.start(now, Math.random() * 0.2, len + 0.05);
+  }
+
+  // A fuse catching: a short fizz.
+  fuse() {
+    this.burst('highpass', 5000, 0.8, 0.22, 0.25);
+  }
+
   boom() {
     if (!this.enabled || !this.ctx || this.ctx.state !== 'running') return;
     const ctx = this.ctx, now = ctx.currentTime;

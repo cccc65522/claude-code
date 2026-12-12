@@ -157,6 +157,14 @@ export function breakGlass(world) {
   for (const [b, hit] of order) shatter(world, b, hit);
 }
 
+// Break a glass body from outside (a blast), as if hit at (x, y) with impulse J. Returns whether it broke.
+export function shatterBody(world, b, x, y, J) {
+  if (!b.world || !isGlass(b) || bodyArea(b) < GLASS.minArea || world.bodies.length > GLASS.maxBodies || J < GLASS.strength) return false;
+  const n = world.bodies.length;
+  shatter(world, b, { J, x, y, other: null, pre: null });
+  return world.bodies.length !== n;
+}
+
 function shatter(world, b, hit) {
   const q = b.toLocal(hit.x, hit.y);
   const random = rng((b.id * 2654435761 + world.stepCount * 40503) >>> 0);
