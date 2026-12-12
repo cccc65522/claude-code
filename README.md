@@ -65,4 +65,6 @@ cd smoke && npm install && npx playwright install webkit && npx playwright test
 
 合并到默认分支后，GitHub Actions 先跑完所有应用的测试和 Safari 冒烟测试，全部通过就自动发布：[`scripts/build-site.sh`](scripts/build-site.sh) 把整个网站组装好，放进 `gh-pages` 分支，GitHub Pages 再把它发布出去，一般几分钟内就能在线上看到。
 
+发布之后还会确认线上真的能用：网站根目录的 `version.txt` 是所有发布文件的指纹，CI 等到线上的 `version.txt` 变成这次构建的指纹（说明 GitHub Pages 已经换上新版本），再用 WebKit 把线上的每个应用打开检查一遍。另外每天还会定时检查一次线上网站（[`live.yml`](.github/workflows/live.yml)），这段时间没人改代码也一样，出问题会在 GitHub Actions 里显示失败。
+
 `gh-pages` 分支的结构：根目录是复习本，其他应用各占一个子文件夹。原生 JavaScript 的项目只复制运行需要的文件（`index.html`、`css/`、`js/`、`icons/`、`manifest.webmanifest`、`sw.js`），Vite 项目复制 `npm run build` 生成的 `dist/`。想在本地看看发布出去会是什么样，运行 `scripts/build-site.sh 某个目录`。
