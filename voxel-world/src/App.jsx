@@ -22,6 +22,7 @@ import {
 import { MAX_AIR, MAX_HEALTH, MAX_HUNGER, sanitizeHealth, sanitizeHunger } from './game/health.js';
 import { Sim } from './game/sim.js';
 import { MORNING, NIGHT, clockText, skyAt, wrapTime } from './game/daynight.js';
+import { deserializeCampfires, serializeCampfires } from './game/campfire.js';
 import { clampVolume, sound } from './game/sound.js';
 
 const SAVE_KEY = 'voxel-world:v1';
@@ -121,11 +122,12 @@ function buildSession(save) {
   const animals = deserializeAnimals(save?.animals, world); // 动物存档
   const boats = deserializeBoats(save?.boats, world); // 小船
   const chests = deserializeChests(save?.chests, world); // 箱子里的东西
+  const campfires = deserializeCampfires(save?.campfires, world); // 篝火上烤着的东西
   const custom = canUseCustomSlot(save?.custom) ? save.custom : SEEDS; // 快捷栏最后一格
   const map = new MapData(world, unpackExplored(save?.explored, world.sizeX * world.sizeZ)); // 地图和探索记录
   map.explore(player.pos[0], player.pos[2]);
   const weather = sanitizeWeather(save?.weather); // 天气
-  return { world, sim, player, time, mode, inventory, monsters, animals, boats, chests, custom, map, weather, id: Math.random().toString(36).slice(2) };
+  return { world, sim, player, time, mode, inventory, monsters, animals, boats, chests, campfires, custom, map, weather, id: Math.random().toString(36).slice(2) };
 }
 
 export default function App() {
@@ -245,6 +247,7 @@ export default function App() {
       animals: serializeAnimals(session.animals),
       boats: serializeBoats(session.boats),
       chests: serializeChests(session.chests),
+      campfires: serializeCampfires(session.campfires),
       explored: packExplored(session.map.explored),
       weather: session.weather,
       custom: session.custom,
@@ -611,6 +614,7 @@ export default function App() {
         onAir={setAir}
         onHunger={setHunger}
         chests={session.chests}
+        campfires={session.campfires}
         onOpenChest={openChest}
         onSleep={onSleep}
         map={session.map}

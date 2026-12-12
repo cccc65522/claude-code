@@ -42,6 +42,8 @@ export const HIVE_BASE = 62;
 export const HIVE_STAGES = 4;
 // 树苗：树叶里有时掉出来，种在草地、泥土或雪地上，过一阵长成一棵树（雪地上长成雪松）
 export const SAPLING = 66;
+// 篝火：放在方块上，发光、冒烟，右键烤东西（见 campfire.js）
+export const CAMPFIRE = 67;
 // 朝向：0 = 北（-z），1 = 东（+x），2 = 南（+z），3 = 西（-x）
 export const SIDES = [[0, -1], [1, 0], [0, 1], [-1, 0]];
 // 小麦：27–30，四个生长阶段（30 成熟）
@@ -130,6 +132,8 @@ export const TILE = {
   hiveFull: 74,
   honeyJar: 75,
   sapling: 76,
+  campfire: 77,
+  campfireFlame: 78,
 };
 
 const all = (t) => ({ top: t, side: t, bottom: t });
@@ -165,6 +169,7 @@ export const BLOCKS = {
   [STAINED_RED]: { name: '红玻璃', tiles: all(TILE.stainedRed), transparent: true },
   [STAINED_BLUE]: { name: '蓝玻璃', tiles: all(TILE.stainedBlue), transparent: true },
   [STAINED_YELLOW]: { name: '黄玻璃', tiles: all(TILE.stainedYellow), transparent: true },
+  [CAMPFIRE]: { name: '篝火', tiles: all(TILE.campfire), transparent: true, passable: true, shape: 'campfire', light: 13, interact: 'campfire' },
   [SAPLING]: { name: '树苗', tiles: all(TILE.sapling), transparent: true, passable: true, shape: 'crop', sapling: true },
   [FIREFLY_JAR]: { name: '萤火虫瓶', tiles: all(TILE.fireflyJar), transparent: true, passable: true, shape: 'jar', light: 11 },
   [EGG]: { name: '鸭蛋', tiles: all(TILE.eggBlock), transparent: true, passable: true, shape: 'egg' },

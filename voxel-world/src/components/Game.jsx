@@ -6,7 +6,7 @@ import { lightBrightness } from '../game/light.js';
 import { sound, soundMaterial, stepFootsteps } from '../game/sound.js';
 import { raycast } from '../game/raycast.js';
 import { EYE_HEIGHT, eyeInWater, overlapsBlock, stepPlayer, touchesBlock } from '../game/player.js';
-import { AIR, BLOCKS, CACTUS, CHEST, EGG, FARMLAND, ICE, TORCH, WATER, WHEAT_BASE, FIREFLY_JAR, HIVE_BASE, flowerSoil, isCrop, isFlower, isHive, isLiquid, isSapling, saplingSoil } from '../game/blocks.js';
+import { AIR, BLOCKS, CACTUS, CAMPFIRE, CHEST, EGG, FARMLAND, ICE, TORCH, WATER, WHEAT_BASE, FIREFLY_JAR, HIVE_BASE, flowerSoil, isCrop, isFlower, isHive, isLiquid, isSapling, saplingSoil } from '../game/blocks.js';
 import { BIOMES } from '../game/biomes.js';
 import { WEATHER, precipitationAt, sheltered, stepWeather } from '../game/weather.js';
 import { chestKey, emptyChestInto } from '../game/home.js';
@@ -21,6 +21,7 @@ import { attackDamage } from '../game/tools.js';
 import { HONEY_JAR, BOAT, COAL, DOOR_ITEM, EMPTY_JAR, FISHING_ROD, LADDER_ITEM, SEEDS, STONE_HOE, armorOf, armoredDamage, bonusDrop } from '../game/items.js';
 import { CATCH_REACH, CATCH_SIZE, glowOf, isFireflyTime, updateFireflies } from '../game/fireflies.js';
 import { harvestHive, isBeeTime, updateBees } from '../game/bees.js';
+import { BURN_DAMAGE, campfireKey, describeCampfire, emptyCampfireInto, fleeDirection, stepCampfires, useCampfire } from '../game/campfire.js';
 import { boatPlacement, createBoat, dismountSpot, seatPosition, stepBoat } from '../game/boats.js';
 import { CAST_REACH, bobberOffset, castTarget, createLine, lineBroken, reel, stepLine } from '../game/fishing.js';
 import {
@@ -330,7 +331,7 @@ function Highlight({ targetRef, digRef }) {
   );
 }
 
-function Controller({ world, sim, renderer, materials, input, playerRef, selectedRef, modeRef, inventory, onInventory, onEdit, onMessage, statsRef, activeRef, onFlyingChange, timeRef, underwaterRef, digUiRef, hurtUiRef, onHealth, onDeath, onAir, onHunger, monsters, animals, peacefulRef, chests, onOpenChest, onSleep, map, weatherRef, lineRef, boats, onRidingChange, fireflies, bees }) {
+function Controller({ world, sim, renderer, materials, input, playerRef, selectedRef, modeRef, inventory, onInventory, onEdit, onMessage, statsRef, activeRef, onFlyingChange, timeRef, underwaterRef, digUiRef, hurtUiRef, onHealth, onDeath, onAir, onHunger, monsters, animals, peacefulRef, chests, onOpenChest, onSleep, map, weatherRef, lineRef, boats, onRidingChange, fireflies, bees, campfires }) {
   const { camera } = useThree();
   const lastRiding = useRef(false);
   const targetRef = useRef(null);
@@ -373,6 +374,14 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
       const n = emptyChestInto(chests, chestKey(x, y, z), inventory);
       if (n) {
         onMessage(`箱子里的 ${n} 件东西放进了背包`);
+        onInventory();
+      }
+    }
+    // 拆掉篝火（或者篝火底下的方块）：火上烤着的东西拿回来
+    for (const key of [campfireKey(x, y, z), ...(fell.includes(CAMPFIRE) ? [campfireKey(x, y + 1, z)] : [])]) {
+      const n = emptyCampfireInto(campfires, key, inventory);
+      if (n) {
+        onMessage(`篝火上的 ${n} 样东西放进了背包`);
         onInventory();
       }
     }
@@ -454,6 +463,21 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
     }
     sound.chime([880, 1320, 1760], 0.05);
     onMessage('抓到一只萤火虫！萤火虫瓶可以放在方块上当灯');
+  };
+
+  // ---------- 篝火 ----------
+  // 右键篝火：放一样生的上去烤，或者把烤好的拿走
+  const cookOn = (t) => {
+    const r = useCampfire(campfires, campfireKey(...t.hit), inventory);
+    if (r.error) return onMessage(r.error);
+    onInventory();
+    onEdit();
+    if (r.added) {
+      sound.block('wood', [t.hit[0] + 0.5, t.hit[1] + 0.5, t.hit[2] + 0.5], 'place');
+      return onMessage(`把${itemName(r.added)}放到火上了，10 秒后好`);
+    }
+    sound.pickup();
+    onMessage(`拿到了${r.collected.map(([id, n]) => `${itemName(id)} ×${n}`).join('、')}`);
   };
 
   // ---------- 蜂箱 ----------
@@ -621,6 +645,7 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
     if (use === 'chest') return onOpenChest(chestKey(...t.hit));
     if (use === 'sleep') return onSleep([...t.hit]);
     if (use === 'door') return useDoor(t);
+    if (use === 'campfire') return cookOn(t);
     if (survival && countOf(inventory, selected) <= 0) {
       if (selected === SEEDS) return onMessage('没有麦种了：挖草方块有时能挖到，收割小麦也会给');
       return onMessage(`没有${itemName(selected)}了，${selected < 100 ? '去背包里合成或者挖一些' : '可以在背包里合成'}`);
@@ -798,6 +823,7 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
     }
     // 萤火虫：晚上在身边冒出来、飘来飘去，天亮散掉
     updateFireflies(world, fireflies, p.pos, timeRef.current, dt);
+    stepCampfires(campfires, dt); // 火上烤着的东西
     // 蜜蜂：白天在蜂箱和花之间飞来飞去，天黑、下雨回窝
     {
       const weather = weatherRef.current;
@@ -865,6 +891,12 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
     };
     if (modeRef.current === 'survival' && p.health > 0) {
       const health0 = p.health;
+      // 站进篝火里：每秒烧掉半颗心
+      sfx.current.burn = Math.max(0, (sfx.current.burn ?? 0) - dt);
+      if (sfx.current.burn === 0 && touchesBlock(world, p, CAMPFIRE, 0)) {
+        sfx.current.burn = 1;
+        takeDamage(BURN_DAMAGE, '被篝火烧倒了', true);
+      }
       // 碰到仙人掌：每半秒扎掉半颗心
       sfx.current.cactus = Math.max(0, (sfx.current.cactus ?? 0) - dt);
       if (sfx.current.cactus === 0 && touchesBlock(world, p, CACTUS)) {
@@ -903,10 +935,11 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
           spawnTimer.current = 0;
           trySpawn(world, monsters, p, Math.random, { night: !day }); // 洞里白天也会有
         }
+        const firePositions = sim.campfirePositions(); // 夜影怕火
         for (const m of monsters) {
           // 只有晒得到太阳的才会消散（洞里的不会）
           const sunlit = day && world.skyAt(Math.floor(m.pos[0]), Math.floor(m.pos[1] + 0.4), Math.floor(m.pos[2])) >= SUNLIT;
-          const bite = stepMonster(world, m, p, dt, { day: sunlit });
+          const bite = stepMonster(world, m, p, dt, { day: sunlit, flee: fleeDirection(m.pos, firePositions) });
           // 离得近时偶尔咕噜一声
           m.growl = (m.growl ?? 2 + Math.random() * 4) - dt;
           if (m.growl <= 0 && m.dissolve === 0) {
@@ -1093,7 +1126,7 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
           ? `  · ${precipitationAt(world, Math.floor(p.pos[0]), Math.floor(p.pos[2])) === 'snow' ? '下雪' : precipitationAt(world, Math.floor(p.pos[0]), Math.floor(p.pos[2])) === 'rain' ? WEATHER.rain.name : '阴天'}`
           : '') +
         (p.flying ? '  · 飞行中' : p.inWater ? '  · 游泳中' : '') +
-        ((e) => (e ? `  · 对准：${e.boat ? '小船' : isAnimal(e) ? animalName(e) : '夜影'}` : t ? `  · 对准：${BLOCKS[t.block]?.name ?? '?'}` : ''))(entityInSight());
+        ((e) => (e ? `  · 对准：${e.boat ? '小船' : isAnimal(e) ? animalName(e) : '夜影'}` : t ? `  · 对准：${BLOCKS[t.block]?.name ?? '?'}${t.block === CAMPFIRE ? `（${describeCampfire(campfires.get(campfireKey(...t.hit)))}）` : ''}` : ''))(entityInSight());
     }
   });
 
@@ -1478,6 +1511,55 @@ function Bees({ bees, world }) {
   );
 }
 
+// 篝火的烟：每堆火上几团灰色的小方块，一边往上飘一边变大再变小（只按时间算位置，没有状态）
+const PUFFS_PER_FIRE = 7;
+const MAX_PUFFS = PUFFS_PER_FIRE * 12;
+const SMOKE_DISTANCE = 48;
+function Smoke({ sim, world }) {
+  const mesh = useMemo(() => {
+    const m = new THREE.InstancedMesh(
+      new THREE.BoxGeometry(1, 1, 1),
+      new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.45, depthWrite: false }),
+      MAX_PUFFS,
+    );
+    m.frustumCulled = false;
+    m.count = 0;
+    m.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX_PUFFS * 3), 3);
+    return m;
+  }, []);
+  useEffect(() => () => {
+    mesh.geometry.dispose();
+    mesh.material.dispose();
+  }, [mesh]);
+  const tmp = useMemo(() => ({ o: new THREE.Object3D(), c: new THREE.Color(), gray: new THREE.Color('#9a9a9a') }), []);
+  useFrame((state) => {
+    const t = state.clock.elapsedTime;
+    const cam = state.camera.position;
+    let n = 0;
+    for (const [x, y, z] of sim.campfirePositions()) {
+      if (n + PUFFS_PER_FIRE > MAX_PUFFS) break;
+      if (Math.hypot(x + 0.5 - cam.x, z + 0.5 - cam.z) > SMOKE_DISTANCE) continue;
+      const seed = (x * 7 + z * 13) % 10;
+      const light = Math.max(0.25, entityBrightness(world, [x + 0.5, y + 1, z + 0.5], 0));
+      for (let k = 0; k < PUFFS_PER_FIRE; k++) {
+        const p = (t * 0.28 + k / PUFFS_PER_FIRE + seed * 0.037) % 1; // 0 刚冒出来，1 散掉
+        const sway = Math.sin(t * 0.9 + k * 2.1 + seed) * 0.25 * p;
+        tmp.o.position.set(x + 0.5 + sway, y + 0.6 + p * 2.6, z + 0.5 + Math.cos(t * 0.7 + k * 1.3) * 0.2 * p);
+        tmp.o.rotation.set(0, k + t * 0.3, 0);
+        tmp.o.scale.setScalar(0.08 + Math.sin(Math.PI * p) * 0.3);
+        tmp.o.updateMatrix();
+        mesh.setMatrixAt(n, tmp.o.matrix);
+        mesh.setColorAt(n, tmp.c.copy(tmp.gray).multiplyScalar(light * (1.1 - p * 0.3)));
+        n++;
+      }
+    }
+    mesh.count = n;
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.instanceColor.needsUpdate = true;
+  });
+  return <primitive object={mesh} />;
+}
+
 // 小船：船底、四面船舷和一根横梁
 function Boats({ boats, world }) {
   const group = useRef();
@@ -1640,6 +1722,7 @@ function WorldScene(props) {
       <Boats boats={props.boats} world={world} />
       <Fireflies fireflies={fireflies} />
       <Bees bees={bees} world={world} />
+      <Smoke sim={props.sim} world={world} />
       <FishingLine lineRef={lineRef} selectedRef={props.selectedRef} />
       <Controller {...props} renderer={renderer} materials={materials} lineRef={lineRef} fireflies={fireflies} bees={bees} />
     </>

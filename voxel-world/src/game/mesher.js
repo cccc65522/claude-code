@@ -250,6 +250,17 @@ export function buildChunkGeometry(world, cx, cz) {
           continue;
         }
 
+        if (def.shape === 'campfire') {
+          // 篝火：两根交叉的原木，上面一簇交叉的火苗（火苗自己发光）
+          const fireSky = lightBrightness(world.skyAt(x, y, z));
+          const logLight = lightBrightness(world.lightAt(x, y, z));
+          const log = { top: TILE.logTop, side: TILE.logSide, bottom: TILE.logTop };
+          addBox(solid, log, x, y, z, [0.08, 0, 0.36], [0.92, 0.2, 0.64], logLight, fireSky);
+          addBox(solid, log, x, y, z, [0.36, 0.14, 0.08], [0.64, 0.34, 0.92], logLight, fireSky);
+          addCross(solid, TILE.campfireFlame, x, y + 0.12, z, 1, fireSky);
+          continue;
+        }
+
         if (def.shape === 'egg') {
           // 下面宽、上面窄的两块，看起来像个蛋
           const eggLight = lightBrightness(world.lightAt(x, y, z));

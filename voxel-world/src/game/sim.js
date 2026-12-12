@@ -1,4 +1,4 @@
-import { AIR, BLOCKS, CACTUS, EGG, FIREFLY_JAR, LADDER_BASE, SAND, SIDES, TORCH, isCrop, isDoor, isHive, isPlant, isSapling } from './blocks.js';
+import { AIR, BLOCKS, CACTUS, CAMPFIRE, EGG, FIREFLY_JAR, LADDER_BASE, SAND, SIDES, TORCH, isCrop, isDoor, isHive, isPlant, isSapling } from './blocks.js';
 import { fillHives } from './bees.js';
 import { growCrops, growSaplings, supportedBy } from './farming.js';
 import { Fluids } from './fluid.js';
@@ -16,10 +16,13 @@ export class Sim {
     this.hives = new Set();
     // 所有树苗所在的格子（长成树要用）
     this.saplings = new Set();
+    // 所有篝火所在的格子（夜影躲火、冒烟要用）
+    this.campfires = new Set();
     for (let i = 0; i < world.data.length; i++) {
       if (isCrop(world.data[i])) this.crops.add(i);
       else if (isHive(world.data[i])) this.hives.add(i);
       else if (isSapling(world.data[i])) this.saplings.add(i);
+      else if (world.data[i] === CAMPFIRE) this.campfires.add(i);
     }
     computeLight(world);
     computeSkyLight(world);
@@ -62,6 +65,8 @@ export class Sim {
     else this.hives.delete(world.index(x, y, z));
     if (isSapling(id)) this.saplings.add(world.index(x, y, z));
     else this.saplings.delete(world.index(x, y, z));
+    if (id === CAMPFIRE) this.campfires.add(world.index(x, y, z));
+    else this.campfires.delete(world.index(x, y, z));
 
     // 门的上下两半是一起的：拆掉一半，另一半也没了（只掉一扇门）
     if (isDoor(before) && !isDoor(id)) {
@@ -72,7 +77,7 @@ export class Sim {
     // 脚下的方块没了，上面的火把、蛋、门掉下来；耕地没了，上面的庄稼也没了
     const solid = world.isSolidBlock(x, y, z);
     const above = world.get(x, y + 1, z);
-    const needsFloor = above === TORCH || above === EGG || above === FIREFLY_JAR || (isDoor(above) && BLOCKS[above].door.half === 0);
+    const needsFloor = above === TORCH || above === EGG || above === FIREFLY_JAR || above === CAMPFIRE || (isDoor(above) && BLOCKS[above].door.half === 0);
     if ((needsFloor && !solid) || (isPlant(above) && !supportedBy(above, world.get(x, y, z)))) {
       remove(x, y + 1, z);
       if (isDoor(above) && isDoor(world.get(x, y + 2, z))) remove(x, y + 2, z, false);
@@ -124,6 +129,12 @@ export class Sim {
     if (!this.hives.size) return null;
     const filled = fillHives(this.world, this.hives, rand, working);
     return filled.length ? this.chunkKeysFor(filled) : null;
+  }
+
+  // 篝火的坐标（给夜影躲火、冒烟用；水冲掉的顺手去掉）
+  campfirePositions() {
+    for (const i of this.campfires) if (this.world.data[i] !== CAMPFIRE) this.campfires.delete(i);
+    return [...this.campfires].map((i) => this.world.coords(i));
   }
 
   // 蜂箱的坐标（给蜜蜂用）

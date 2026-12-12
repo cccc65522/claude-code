@@ -2412,3 +2412,98 @@ test('树苗：过一阵长成树（存档里记着），雪地上长成雪松�
   roof.set(20, 15, 20, LEAVES_S);
   assert.equal(farmS.saplingRoom(roof, 20, 11, 20), true);
 });
+
+// ---------- 篝火 ----------
+import * as fire from '../src/game/campfire.js';
+import { CAMPFIRE as FIRE_B, BLOCKS as BLOCKS_F, LOG as LOG_F } from '../src/game/blocks.js';
+import { RAW_MEAT as RAW_M, COOKED_MEAT as COOKED_M, RAW_FISH as RAW_FI, GOLDFIN as GOLD_FI, COOKED_FISH as COOKED_FI, COAL as COAL_F, STICK as STICK_F } from '../src/game/items.js';
+import { createMonster as monF, stepMonster as stepMonF } from '../src/game/monsters.js';
+import { touchesBlock as touchF } from '../src/game/player.js';
+
+test('篝火：能合成，会发光，要放在方块上，底下没了会掉', () => {
+  const recipe = ALL_RECIPES.find((r) => r.output[0] === FIRE_B);
+  const inv = { [LOG_F]: 3, [STICK_F]: 3, [COAL_F]: 1 };
+  assert.equal(craftRecipe(inv, recipe), 1);
+  assert.equal(inv[FIRE_B], 1);
+  assert.equal(BLOCKS_F[FIRE_B].light, 13);
+  assert.equal(BLOCKS_F[FIRE_B].interact, 'campfire');
+  const w = saplingField();
+  const sim = new Sim(w);
+  sim.edit(20, 11, 20, FIRE_B);
+  assert.deepEqual(sim.campfirePositions(), [[20, 11, 20]]);
+  assert.ok(w.lightAt(20, 11, 22) >= 10, '旁边被照亮');
+  sim.edit(20, 10, 20, AIR);
+  assert.equal(w.get(20, 11, 20), AIR);
+  assert.deepEqual(sim.lastRemoved, [FIRE_B]);
+  assert.deepEqual(sim.campfirePositions(), []);
+});
+
+test('篝火：放生肉 / 生鱼上去烤，10 秒后拿走熟的；最多 4 样；拆了东西回来；存档读档', () => {
+  const fires = new Map();
+  const key = fire.campfireKey(20, 11, 20);
+  const inv = { [RAW_M]: 5, [GOLD_FI]: 1 };
+  assert.equal(fire.useCampfire(fires, key, inv).added, RAW_M);
+  assert.equal(inv[RAW_M], 4);
+  assert.match(fire.useCampfire(fires, key, { }).error, /还在烤/);
+  for (let i = 0; i < 3; i++) fire.useCampfire(fires, key, inv);
+  assert.equal(fires.get(key).length, 4);
+  assert.match(fire.useCampfire(fires, key, inv).error, /放满了/);
+  fire.stepCampfires(fires, 5);
+  assert.match(fire.describeCampfire(fires.get(key)), /生肉（5 秒）/);
+  fire.stepCampfires(fires, 5);
+  const r = fire.useCampfire(fires, key, inv);
+  assert.deepEqual(r.collected, [[COOKED_M, 4]]);
+  assert.equal(inv[COOKED_M], 4);
+  assert.equal(fires.has(key), false);
+  // 金鳍鱼烤出两份
+  const fish = { [GOLD_FI]: 1 };
+  fire.useCampfire(fires, key, fish);
+  fire.stepCampfires(fires, 20);
+  fire.useCampfire(fires, key, fish);
+  assert.equal(fish[COOKED_FI], 2);
+  assert.match(fire.useCampfire(fires, key, {}).error, /没有能烤的/);
+  // 拆掉：生的熟的都回来
+  const bag = { [RAW_FI]: 2 };
+  fire.useCampfire(fires, key, bag);
+  fire.stepCampfires(fires, 10);
+  fire.useCampfire(fires, key, { [RAW_M]: 1 }); // 先拿走熟鱼……
+  fire.useCampfire(fires, key, bag); // ……再放一条生鱼
+  fire.stepCampfires(fires, 3);
+  const back = {};
+  assert.equal(fire.emptyCampfireInto(fires, key, back), 1);
+  assert.deepEqual(back, { [RAW_FI]: 1 });
+  // 存档读档：只留篝火还在的位置
+  const w = saplingField();
+  w.set(20, 11, 20, FIRE_B);
+  fires.set(key, [{ raw: RAW_M, t: 4.26 }]);
+  fires.set(fire.campfireKey(5, 11, 5), [{ raw: RAW_M, t: 1 }]);
+  const saved = JSON.parse(JSON.stringify(fire.serializeCampfires(fires)));
+  saved[key].push([999, 1], [RAW_FI, 'x']);
+  const loaded = fire.deserializeCampfires(saved, w);
+  assert.deepEqual([...loaded.keys()], [key]);
+  assert.deepEqual(loaded.get(key), [{ raw: RAW_M, t: 4.3 }, { raw: RAW_FI, t: 0 }]);
+  assert.equal(fire.deserializeCampfires('bad', w).size, 0);
+});
+
+test('篝火：夜影离火 5 格以内就往外跑；人站进火里算碰到', () => {
+  assert.equal(fire.fleeDirection([30, 11, 30], [[20, 11, 20]]), null);
+  const dir = fire.fleeDirection([22.5, 11, 20.5], [[20, 11, 20]]);
+  assert.deepEqual(dir, [1, 0]);
+  assert.equal(fire.fleeDirection([22.5, 30, 20.5], [[20, 11, 20]]), null, '上下离得远不算');
+  // 夜影在火和玩家中间：本来会扑向玩家，有火就往外跳
+  const w = saplingField();
+  w.set(20, 11, 20, FIRE_B);
+  const m = monF([23.5, 11, 20.5]);
+  m.onGround = true;
+  m.hopTimer = 0;
+  const player = { pos: [18.5, 11, 20.5], health: 20 };
+  stepMonF(w, m, player, 0.016, { flee: fire.fleeDirection(m.pos, [[20, 11, 20]]) });
+  assert.ok(m.vel[0] > 0, '往远离火的方向跳');
+  const m2 = monF([23.5, 11, 20.5]);
+  m2.onGround = true;
+  m2.hopTimer = 0;
+  stepMonF(w, m2, player, 0.016, {});
+  assert.ok(m2.vel[0] < 0, '没有火就扑向玩家');
+  assert.ok(touchF(w, { pos: [20.5, 11, 20.5] }, FIRE_B, 0));
+  assert.ok(!touchF(w, { pos: [22.5, 11, 20.5] }, FIRE_B, 0));
+});

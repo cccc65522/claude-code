@@ -722,6 +722,40 @@ painters[TILE.emptyJar] = jar(null);
 painters[TILE.fireflyJar] = jar('glow');
 painters[TILE.honeyJar] = jar('honey');
 
+// 篝火的火苗：下面黄白、往上变橙红，几簇尖尖的火舌（贴在交叉的两片上）
+painters[TILE.campfireFlame] = (put, rand) => {
+  transparent(put);
+  const tongues = [[4, 9], [8, 13], [11, 10], [6, 7]]; // [中心 x, 高度]
+  for (const [cx, h] of tongues) {
+    for (let y = 0; y < h; y++) {
+      const py = 15 - y;
+      const w = Math.max(0, Math.round((1 - y / h) * 2.6));
+      for (let x = cx - w; x <= cx + w; x++) {
+        const k = y / h;
+        const core = Math.abs(x - cx) < w * 0.5 && k < 0.5;
+        if (core) put(x, py, 255, 244, 170);
+        else put(x, py, 250, Math.round(190 - k * 120), Math.round(50 - k * 40));
+      }
+    }
+  }
+  for (let i = 0; i < 4; i++) put(3 + Math.floor(rand() * 10), 2 + Math.floor(rand() * 4), 255, 200, 90); // 火星
+};
+// 篝火图标：两根交叉的木头上一团火
+painters[TILE.campfire] = (put, rand) => {
+  transparent(put);
+  for (let i = 0; i < 12; i++) {
+    for (let t = 0; t < 3; t++) {
+      put(2 + i, 11 + Math.floor(i / 4) + t, 120, 84, 48);
+      put(13 - i, 11 + Math.floor(i / 4) + t, 98, 70, 40);
+    }
+  }
+  painters[TILE.campfireFlame]((x, y, r, g, b, a) => {
+    if (a === 0) return;
+    const ny = Math.round(y * 0.7) - 1;
+    if (ny >= 0 && ny < 12) put(x, ny, r, g, b, a);
+  }, rand);
+};
+
 // 树苗：细细的棕色小茎，上面几片嫩绿的叶子
 painters[TILE.sapling] = (put, rand) => {
   transparent(put);
