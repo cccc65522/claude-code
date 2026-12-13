@@ -14,6 +14,23 @@ const FLY_SPEED = 11;
 const SWIM_SPEED = 3;
 const SWIM_UP = 4.2;
 const SINK_SPEED = 2.2;
+// 蹦床：落上去按原来的速度打个折弹回去；按住跳至少弹到 TRAMPOLINE_JUMP；太慢就停下
+export const BOUNCE_KEEP = 0.8;
+export const TRAMPOLINE_JUMP = 14; // 大约 3.5 格高
+export const MAX_BOUNCE = 22; // 大约 8.6 格高
+export const MIN_BOUNCE = 3;
+
+/**
+ * 以 fallSpeed（往下的速度，正数）落到蹦床上，弹起来的速度；0 表示不弹（停在上面）。
+ * jump：按着跳；down：按着下蹲（落稳不弹）。
+ */
+export function bounceSpeed(fallSpeed, jump = false, down = false) {
+  if (down) return 0;
+  let v = fallSpeed * BOUNCE_KEEP;
+  if (jump) v = Math.max(v, TRAMPOLINE_JUMP);
+  if (v < MIN_BOUNCE) return 0;
+  return Math.min(v, MAX_BOUNCE);
+}
 
 export function createPlayer(position, yaw = 0, pitch = 0) {
   return {
@@ -208,9 +225,23 @@ function step(world, p, input, dt) {
   // 在水里贴着岸边按跳，可以爬上岸
   if (p.inWater && input.jump && (hitX || hitZ)) p.vel[1] = Math.max(p.vel[1], 6.5);
   const falling = p.vel[1] < 0;
+  const vy = p.vel[1];
   const hitY = moveAxis(world, p, 1, p.vel[1] * dt);
   p.onGround = hitY && falling;
   if (p.onGround && p.flying) p.flying = false;
+
+  // 落在蹦床上：弹起来，不算摔
+  if (p.onGround && !p.inWater && BLOCKS[world.get(Math.floor(p.pos[0]), Math.floor(p.pos[1] - 0.05), Math.floor(p.pos[2]))]?.bouncy) {
+    p.fallStartY = null;
+    const v = bounceSpeed(-vy, input.jump, input.down);
+    if (v > 0) {
+      p.vel[1] = v;
+      p.onGround = false;
+      p.bounced = v; // 给调用的人放声音（用完自己清零）
+      if (input.jump) p.jumps++;
+    }
+    return 0;
+  }
 
   // 记录掉落：飞行或者掉进水里就重新算，落地时返回掉了多高
   let landed = 0;

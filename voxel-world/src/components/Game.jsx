@@ -951,6 +951,10 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
         sound.block(soundMaterial(below), feet, 'step');
       }
       if (landed > 1.2) sound.land(feet, landed);
+      if (p.bounced) {
+        sound.bounce(feet, p.bounced);
+        p.bounced = 0;
+      }
       if (p.inWater && !st.wasInWater && Math.abs(p.vel[1]) > 2) sound.splash(feet, true);
       st.wasInWater = p.inWater;
       if (p.inWater && moving) {

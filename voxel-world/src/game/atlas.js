@@ -903,6 +903,27 @@ painters[TILE.fertilizer] = (put, rand) => {
   for (const [x, y] of [[7, 10], [8, 10], [6, 11], [9, 11], [7, 12], [8, 12]]) put(x, y, 96, 150, 64); // 袋子上画一片叶子
 };
 
+// 蹦床的垫子：麦秆编的，横竖交错的格子纹
+painters[TILE.trampolineTop] = (put, rand) => {
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    const over = (Math.floor(x / 2) + Math.floor(y / 2)) % 2 === 0;
+    const v = (over ? 1 : 0.8) * (1 + (rand() - 0.5) * 0.12);
+    put(x, y, Math.round(226 * v), Math.round(196 * v), Math.round(110 * v));
+  }
+};
+// 蹦床图标：侧面看，四条腿撑着一圈木框，框里绷着垫子
+painters[TILE.trampoline] = (put, rand) => {
+  transparent(put);
+  for (const lx of [1, 13]) for (let y = 7; y < 15; y++) for (let x = lx; x < lx + 2; x++) put(x, y, 110, 78, 44);
+  for (const lx of [4, 10]) for (let y = 7; y < 13; y++) for (let x = lx; x < lx + 2; x++) put(x, y, 90, 64, 36);
+  for (let x = 0; x < 16; x++) for (let y = 4; y < 7; y++) {
+    const v = 1 + (rand() - 0.5) * 0.1;
+    put(x, y, Math.round(186 * v), Math.round(140 * v), Math.round(84 * v));
+  }
+  for (let x = 2; x < 14; x++) put(x, 3, 236, 206, 118); // 垫子
+  for (const x of [3, 7, 11]) put(x, 2, 236, 206, 118);
+};
+
 export function createAtlasCanvas(seed = 2024) {
   const canvas = document.createElement('canvas');
   canvas.width = ATLAS_COLS * TILE_PX;

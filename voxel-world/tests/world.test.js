@@ -2726,3 +2726,70 @@ test('肥料：小麦长 1–2 阶，树苗有几率马上长成树，草地上�
   assert.ok(comp.fertilizePlan(f, 30, 11, 30).error, '空气不行');
   assert.ok(ITEMS_C[FERT].usable);
 });
+
+// ---------- 蹦床 ----------
+import { TRAMPOLINE as TRAMP, BLOCKS as BLOCKS_T, TILE as TILE_TRAMP } from '../src/game/blocks.js';
+import { bounceSpeed, TRAMPOLINE_JUMP as TJUMP, MAX_BOUNCE as TMAX } from '../src/game/player.js';
+import { RECIPES as RECIPES_T } from '../src/game/crafting.js';
+import { dropFor as dropT, ITEM_ORDER as ORDER_T } from '../src/game/items.js';
+import { ATLAS_COLS as COLS_T, ATLAS_ROWS as ROWS_T } from '../src/game/mesher.js';
+
+test('蹦床：弹回去的速度打折，按跳弹得高，太慢停下，按下蹲不弹', () => {
+  assert.equal(bounceSpeed(10), 8);
+  assert.equal(bounceSpeed(2), 0, '太慢就停在上面');
+  assert.equal(bounceSpeed(2, true), TJUMP, '按着跳弹到固定高度');
+  assert.equal(bounceSpeed(20, true), 16, '本来就快就按原来的');
+  assert.equal(bounceSpeed(100), TMAX);
+  assert.equal(bounceSpeed(20, true, true), 0);
+  assert.ok(BLOCKS_T[TRAMP].bouncy && !BLOCKS_T[TRAMP].passable);
+  assert.equal(dropT(TRAMP), TRAMP);
+  assert.ok(customS(TRAMP) && ORDER_T.includes(TRAMP));
+  assert.ok(RECIPES_T.some((r) => r.output[0] === TRAMP));
+  assert.ok(TILE_TRAMP.trampoline < COLS_T * ROWS_T);
+  assert.ok(digS(TRAMP, { [104]: 1 }).time < digS(TRAMP, {}).time);
+});
+
+test('蹦床：从高处掉上去不摔伤、弹起来，越弹越低最后停下；按住跳一直弹', () => {
+  const w = saplingField(STONE);
+  w.set(20, 11, 20, TRAMP);
+  const p = createPlayer([20.5, 22, 20.5]);
+  const idle = { forward: 0, right: 0, jump: false, down: false };
+  let maxLanded = 0;
+  let bounces = 0;
+  let apex = [];
+  let rising = false;
+  for (let t = 0; t < 600; t++) {
+    maxLanded = Math.max(maxLanded, stepPlayer(w, p, idle, 1 / 60));
+    if (p.bounced) {
+      bounces++;
+      p.bounced = 0;
+      rising = true;
+    }
+    if (rising && p.vel[1] <= 0) {
+      apex.push(p.pos[1]);
+      rising = false;
+    }
+  }
+  assert.equal(maxLanded, 0, '从 10 格高掉下来也不算摔');
+  assert.ok(bounces >= 3, `弹了 ${bounces} 次`);
+  for (let i = 1; i < apex.length; i++) assert.ok(apex[i] < apex[i - 1], '一次比一次低');
+  assert.ok(Math.abs(p.pos[1] - 12) < 0.01 && p.onGround, '最后停在蹦床上');
+  // 按住跳：每次都弹到 3 格以上
+  const q = createPlayer([20.5, 12.001, 20.5]);
+  const jump = { ...idle, jump: true };
+  let top = 0;
+  let n = 0;
+  for (let t = 0; t < 600; t++) {
+    stepPlayer(w, q, jump, 1 / 60);
+    top = Math.max(top, q.pos[1]);
+    if (q.bounced) {
+      n++;
+      q.bounced = 0;
+    }
+  }
+  assert.ok(n >= 3 && top - 12 > 3, `弹了 ${n} 次，最高 ${(top - 12).toFixed(2)} 格`);
+  // 按住下蹲：落稳不弹
+  const r = createPlayer([20.5, 16, 20.5]);
+  for (let t = 0; t < 120; t++) stepPlayer(w, r, { ...idle, down: true }, 1 / 60);
+  assert.ok(r.onGround && !r.bounced);
+});

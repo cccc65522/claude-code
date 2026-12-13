@@ -262,6 +262,21 @@ export function buildChunkGeometry(world, cx, cz) {
           continue;
         }
 
+        if (def.shape === 'trampoline') {
+          // 蹦床：四条腿、一圈木框，中间一张垫子（比框低一点点）
+          const tl = lightBrightness(world.lightAt(x, y + 1, z));
+          const ts = lightBrightness(world.skyAt(x, y + 1, z));
+          const e = 0.12;
+          const log = { top: TILE.logTop, side: TILE.logSide, bottom: TILE.logTop };
+          for (const [lx, lz] of [[0, 0], [1 - e, 0], [0, 1 - e], [1 - e, 1 - e]]) addBox(solid, log, x, y, z, [lx, 0, lz], [lx + e, 0.82, lz + e], tl, ts);
+          addBox(solid, TILE.planks, x, y, z, [0, 0.82, 0], [1, 1, e], tl, ts);
+          addBox(solid, TILE.planks, x, y, z, [0, 0.82, 1 - e], [1, 1, 1], tl, ts);
+          addBox(solid, TILE.planks, x, y, z, [0, 0.82, e], [e, 1, 1 - e], tl, ts);
+          addBox(solid, TILE.planks, x, y, z, [1 - e, 0.82, e], [1, 1, 1 - e], tl, ts);
+          addBox(solid, def.tiles.top, x, y, z, [e, 0.9, e], [1 - e, 0.96, 1 - e], tl, ts);
+          continue;
+        }
+
         if (def.shape === 'composter') {
           // 堆肥箱：底板加四面薄墙，中间的堆肥按层数变高（好了的时候颜色变深、冒尖）
           const boxLight = lightBrightness(world.lightAt(x, y + 1, z));
