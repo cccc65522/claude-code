@@ -374,3 +374,15 @@ test('performance: 20,000-cell chain and 50,000-row aggregates', () => {
   assert.equal(wb.getValue(s, 0, 2), 50000 * 49.5 - 7 + 1000);
   assert.ok(build < 3000 && chain < 1000 && agg < 200, `build ${build | 0}ms chain ${chain | 0}ms agg ${agg | 0}ms`);
 });
+
+test('a structural change that throws is rolled back, not left half done', () => {
+  const wb = book({ A1: '1', A2: '=A1+1', B1: 'x' });
+  const h = new History(wb);
+  assert.throws(() => h.run('插入行', () => {
+    wb.insertRows(sid(wb), 0, 1); // rewrites formulas…
+    throw new Error('boom');     // …then fails
+  }, { snapshot: true }), /boom/);
+  assert.equal(val(wb, 'A1'), 1);
+  assert.equal(input(wb, 'A2'), '=A1+1');
+  assert.equal(h.canUndo, false);
+});

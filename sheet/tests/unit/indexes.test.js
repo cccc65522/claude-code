@@ -112,3 +112,16 @@ test('random sheets give the same results with and without indexes, also after e
   }
   assert.ok(compared > 5000);
 });
+
+test('a range read only once or twice in a pass is scanned, not indexed', () => {
+  const cells = { A1: 'a', A2: 'b', A3: 'a', B1: '=COUNTIF(A1:A3,"a")', B2: '=SUMIF(A1:A3,"b",A1:A3)' };
+  const wb = book(cells);
+  assert.equal(val(wb, 'B1'), 2);
+  assert.equal(wb.stats.indexBuilds, 0);
+  set(wb, { B3: '=COUNTIF(A1:A3,"b")', B4: '=COUNTIF(A1:A3,"c")' });
+  assert.equal(val(wb, 'B3'), 1);
+  // B1 and B2 were not recalculated by that edit (they don't depend on B3:B4): still two reads.
+  set(wb, { A3: 'b' }); // now all four read A1:A3 in one pass
+  assert.equal(val(wb, 'B3'), 2);
+  assert.equal(wb.stats.indexBuilds, 1);
+});

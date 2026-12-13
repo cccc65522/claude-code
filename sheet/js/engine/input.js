@@ -26,13 +26,14 @@ export function parseInput(raw) {
   let n = plainNumber(t);
   if (n !== null) return { kind: 'value', value: n, format: /,/.test(t) ? (/\./.test(t) ? '#,##0.00' : '#,##0') : undefined };
 
-  let m = /^([+-]?)([^%]+)%$/.exec(t);
+  // The sign goes before the number once: "--5%" or "-$-5" stays text, as in Excel.
+  let m = /^([+-]?)([^%+-][^%]*)%$/.exec(t);
   if (m && (n = plainNumber(m[2])) !== null) {
     const v = (m[1] === '-' ? -n : n) / 100;
     return { kind: 'value', value: v, format: /\./.test(m[2]) ? '0.00%' : '0%' };
   }
 
-  m = /^([+-]?)[¥￥$]\s*(.+)$/.exec(t) || /^[¥￥$]\s*([+-]?)(.+)$/.exec(t);
+  m = /^([+-]?)[¥￥$]\s*([^+-].*)$/.exec(t) || /^[¥￥$]\s*([+-]?)([^+-].*)$/.exec(t);
   if (m && (n = plainNumber(m[2])) !== null) {
     const symbol = t.includes('$') ? '$' : '¥';
     return { kind: 'value', value: m[1] === '-' ? -n : n, format: `${symbol}#,##0.00;[Red]-${symbol}#,##0.00` };
