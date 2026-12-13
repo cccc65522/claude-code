@@ -341,6 +341,24 @@ test('the service worker leaves the other apps on the site alone', async ({ page
   await context.setOffline(false);
 });
 
+test('Enter that confirms an input-method candidate does not submit a fill-in answer', async ({ page }) => {
+  await loadSample(page);
+  await page.goto('/#/practice');
+  for (const t of ['single', 'multiple', 'judge', 'short']) await page.locator(`.chip[data-type="${t}"]`).tap();
+  await page.getByRole('button', { name: '开始练习' }).tap();
+  const input = page.locator('#fill-input');
+  await input.fill('beijing');
+  // While pinyin is being composed, Enter picks a candidate (isComposing; keyCode 229 on iOS).
+  for (const init of [{ isComposing: true }, { keyCode: 229 }]) {
+    await input.evaluate((el, init) => el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...init })), init);
+  }
+  await page.waitForTimeout(200);
+  await expect(page.getByTestId('feedback')).toHaveCount(0);
+  await input.fill('北京');
+  await input.press('Enter');
+  await expect(page.getByTestId('feedback')).toBeVisible();
+});
+
 test('downloaded templates and an exported bank import back without errors', async ({ page }) => {
   await loadSample(page);
   await page.goto('/#/banks');

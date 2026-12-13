@@ -190,3 +190,27 @@ test('detectFormat and decodeBytes (UTF-8 with BOM and GB18030 from Excel)', () 
   const gbk = new Uint8Array([0xCC, 0xE2, 0xC4, 0xBF, 0x2C, 0xB4, 0xF0, 0xB0, 0xB8]);
   assert.equal(decodeBytes(gbk), '题目,答案');
 });
+
+test('type inference: a bare 1, 0 or x under a ____ blank is a fill-in answer, not true/false', () => {
+  const one = parseImport('3. 方程 x+1=2 的解是 x=____\n答案：1', 'q.txt').questions[0];
+  assert.equal(one.type, 'fill');
+  assert.deepEqual(one.answer, ['1']);
+  assert.equal(parseImport('1. 未知数通常用字母____表示\n答案：x', 'q.txt').questions[0].type, 'fill');
+  assert.equal(parseImport('题目,答案\n1+0=____,1\n', 'q.csv').questions[0].type, 'fill');
+  // Unambiguous true/false words, or no blank, still mean a judge question.
+  assert.equal(parseImport('1. 地球是圆的（ ）\n答案：√', 'q.txt').questions[0].type, 'judge');
+  assert.equal(parseImport('1. 地球是平的（ ）\n答案：x', 'q.txt').questions[0].type, 'judge');
+  assert.equal(parseImport('1. 这句话____正确\n答案：对', 'q.txt').questions[0].type, 'judge');
+});
+
+test('numbered text: "1) 2)" points inside a question numbered "1." stay in that question', () => {
+  const r = parseImport('1. 下列说法正确的是：\n1) 甲\n2) 乙\nA. 1  B. 2\n答案：A', 'q.txt');
+  assert.deepEqual(r.errors, []);
+  assert.equal(r.questions.length, 1);
+  assert.equal(r.questions[0].stem, '下列说法正确的是：\n1) 甲\n2) 乙');
+  const withExplanation = parseImport('1. 一加一\nA. 1 B. 2\n答案：B\n解析：\n1) 一\n2) 二\n2. 二加二\nA. 3 B. 4\n答案：B', 'q.txt');
+  assert.deepEqual(withExplanation.questions.map(q => q.stem), ['一加一', '二加二']);
+  assert.match(withExplanation.questions[0].explanation, /2\) 二/);
+  // A document numbered "1) 2) 3)" throughout still splits on every number.
+  assert.equal(parseImport('1) 一加一\nA. 1 B. 2\n答案：B\n2) 二加二\nA. 3 B. 4\n答案：B', 'q.txt').questions.length, 2);
+});

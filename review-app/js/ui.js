@@ -44,7 +44,8 @@ function dialog(build) {
     });
     wrap.addEventListener('keydown', e => {
       if (e.key === 'Escape') close(build.cancelValue);
-      if (e.key === 'Enter' && e.target.tagName === 'INPUT') close(build.okValue(wrap));
+      // Not while an input method is composing: Enter there picks a candidate.
+      if (e.key === 'Enter' && e.target.tagName === 'INPUT' && !e.isComposing && e.keyCode !== 229) close(build.okValue(wrap));
     });
     const focus = wrap.querySelector('input') || wrap.querySelector('[data-dialog="ok"]');
     focus?.focus();

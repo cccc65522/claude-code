@@ -216,3 +216,49 @@ test('deleting a bank removes its questions and wrong entries but keeps answer h
   assert.equal(store.state.wrong.size, 0);
   assert.equal(store.state.attempts.length, 2);
 });
+
+test('two answers saved at the same time are both kept in the session', async () => {
+  const db = createMemoryDB();
+  const { store } = await freshStore(db);
+  const parsed = parseImport(JSON.stringify(SAMPLE_BANK), 'sample.json');
+  await store.importQuestions({ bankName: 'S', questions: parsed.questions });
+  const s = await store.startSession({ types: ['single'], count: 2 });
+  const [q1, q2] = s.qids.map(id => store.state.questions.get(id));
+  await Promise.all([store.answer(s.id, q1.id, correctResponse(q1)), store.answer(s.id, q2.id, wrongResponse(q2))]);
+  assert.deepEqual(Object.keys(store.state.sessions.get(s.id).answers).sort(), [q1.id, q2.id].sort());
+  const { store: reloaded } = await freshStore(db);
+  assert.equal(Object.keys(reloaded.state.sessions.get(s.id).answers).length, 2);
+});
+
+test('the backup time is recorded only when the backup is saved', async () => {
+  const { store } = await freshStore();
+  const { backup, at } = store.createBackup();
+  assert.equal(backup.schema, 'review-app-backup');
+  assert.equal(store.state.lastBackupAt, null); // e.g. the share sheet was closed
+  await store.markBackedUp(at);
+  assert.equal(store.state.lastBackupAt, at);
+});
+
+test('starting a new practice drops the previous one only if nothing was answered', async () => {
+  const { store } = await freshStore();
+  const parsed = parseImport(JSON.stringify(SAMPLE_BANK), 'sample.json');
+  await store.importQuestions({ bankName: 'S', questions: parsed.questions });
+  const empty = await store.startSession({ count: 3 });
+  const next = await store.startSession({ count: 3 });
+  assert.equal(store.state.sessions.has(empty.id), false);
+  const q = store.state.questions.get(next.qids[0]);
+  await store.answer(next.id, q.id, correctResponse(q));
+  const third = await store.startSession({ count: 3 });
+  assert.equal(store.state.sessions.has(next.id), true);
+  assert.equal(store.state.activeSessionId, third.id);
+});
+
+test('restored settings are checked like changed ones', async () => {
+  const { store } = await freshStore();
+  const parsed = parseImport(JSON.stringify(SAMPLE_BANK), 'sample.json');
+  await store.importQuestions({ bankName: 'S', questions: parsed.questions });
+  const backup = JSON.parse(JSON.stringify(await store.exportBackup()));
+  backup.data.settings = { masterThreshold: 0, defaultCount: '30', shuffleOptions: 'yes', extra: 1 };
+  await store.restoreBackup(backup, 'replace');
+  assert.deepEqual(store.state.settings, { masterThreshold: 2, shuffleOptions: false, instantSingle: true, defaultCount: 30 });
+});
