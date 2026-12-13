@@ -1,6 +1,6 @@
 // 弈 · 中国象棋 — app controller.
 
-import { Position, START_FEN, RED, BLACK, sideOf, typeOf, src, dst, sideTag } from './engine/board.js';
+import { Position, START_FEN, RED, BLACK, ROOK, sideOf, typeOf, src, dst, sideTag } from './engine/board.js';
 import { Game, SIDE_NAME, parseMovetext } from './engine/game.js';
 import { toChinese, fromChinese, fromIccs, toIccs, pieceName } from './engine/notation.js';
 import { LEVELS, MATE, WIN } from './engine/search.js';
@@ -8,6 +8,7 @@ import { bookMoves } from './engine/book.js';
 import { PUZZLES } from './engine/puzzles.js';
 import { GRADES } from './engine/analysis.js';
 import { Clock, TIME_CONTROLS, formatClock } from './engine/clock.js';
+import { squaresFromFen, emptySquares, placePiece, movePiece, checkSetup, pieceCode, countOf, PALETTE_TYPES, MAX_COUNT } from './engine/editor.js';
 import { addToHistory, updateHistory, removeFromHistory, sanitizeHistory, historyKey } from './engine/history.js';
 import { BoardView } from './ui/board-view.js';
 import { EngineClient } from './ui/engine-client.js';
@@ -30,6 +31,7 @@ const app = {
   timeId: 'none',
   clock: null,        // Clock while a timed game is on
   history: [],        // finished games, newest first (history.js)
+  edit: null,         // { squares, side, tool } while setting up a position (摆棋)
   puzzleId: null,
   solved: [],
   manualFlip: false,
@@ -48,10 +50,10 @@ const app = {
 
 const engine = new EngineClient();
 const board = new BoardView($('board'), {
-  canDrag: s => canMoveFrom(s),
-  onTap: s => onTap(s),
-  onDrop: (from, to) => tryMove(from, to),
-  onDragStart: s => select(s),
+  canDrag: s => (app.edit ? !!app.edit.squares[s] : canMoveFrom(s)),
+  onTap: s => (app.edit ? editTap(s) : onTap(s)),
+  onDrop: (from, to) => (app.edit ? editDrop(from, to) : tryMove(from, to)),
+  onDragStart: s => { if (!app.edit) select(s); },
   onDragCancel: () => render()
 });
 
@@ -176,7 +178,7 @@ function afterMove() {
 
 function maybeEngine() {
   const g = app.game;
-  if (!isLive() || g.result || app.mode === 'pvp' || app.demo || app.analyzing) return;
+  if (!isLive() || g.result || app.mode === 'pvp' || app.demo || app.analyzing || app.edit) return;
   if (g.side !== engineSide()) return;
   engineMove();
 }
@@ -301,6 +303,7 @@ async function resign() {
 function startGame({ mode = app.mode, humanSide = app.humanSide, levelId = app.levelId, fen = START_FEN, puzzleId = null, timeId = app.timeId } = {}) {
   stopEngine();
   app.demo = false;
+  app.edit = null;
   Object.assign(app, { mode, humanSide, levelId, puzzleId, timeId, reviewIndex: null, selected: null, hint: 0, info: null, opening: '' });
   const tc = TIME_CONTROLS.find(t => t.id === timeId);
   app.clock = mode !== 'puzzle' && tc && tc.base ? new Clock(tc) : null;
@@ -318,13 +321,100 @@ function startGame({ mode = app.mode, humanSide = app.humanSide, levelId = app.l
   maybeEngine();
 }
 
+// ---------- position editor (摆棋) ----------
+
+function startEdit() {
+  if (app.demo) return;
+  stopEngine();
+  const { pos } = viewPosition();
+  app.edit = { squares: Array.from(pos.squares), side: pos.side, tool: pieceCode(RED, ROOK) };
+  app.selected = null;
+  app.hint = 0;
+  resumeClock();
+  render();
+  toast('点棋盘放棋子，拖动可以挪位置；点一样的棋子再点一次就拿掉', 3500);
+}
+
+function editTap(s) {
+  const e = app.edit;
+  const pc = e.squares[s] === e.tool ? 0 : e.tool;
+  const next = placePiece(e.squares, s, pc);
+  if (!next) { toast(`${pieceName(e.tool)}最多 ${MAX_COUNT[typeOf(e.tool)]} 个`); return; }
+  e.squares = next;
+  render();
+}
+
+function editDrop(from, to) {
+  const next = movePiece(app.edit.squares, from, to);
+  if (!next) return false;
+  app.edit.squares = next;
+  render();
+  return true;
+}
+
+function editCommand(cmd, el) {
+  const e = app.edit;
+  if (!e) return;
+  if (cmd === 'edit-side') e.side = Number(el.dataset.side);
+  else if (cmd === 'edit-start') { e.squares = squaresFromFen(START_FEN); e.side = RED; }
+  else if (cmd === 'edit-clear') {
+    // Keep the two kings so the board is never pointlessly invalid.
+    const out = emptySquares();
+    for (let s = 0; s < 256; s++) if (e.squares[s] && typeOf(e.squares[s]) === 0) out[s] = e.squares[s];
+    e.squares = out;
+  } else if (cmd === 'edit-tool') e.tool = Number(el.dataset.pc);
+  else if (cmd === 'edit-cancel') { cancelEdit(); return; }
+  else if (cmd === 'edit-done') { finishEdit(); return; }
+  render();
+}
+
+function cancelEdit() {
+  app.edit = null;
+  board.setPosition(viewPosition().pos, { animate: false });
+  resumeClock();
+  render();
+  maybeEngine();
+}
+
+async function finishEdit() {
+  const r = checkSetup(app.edit.squares, app.edit.side);
+  if (r.error) { toast(r.error, 3500); return; }
+  await newGameDialog({ fen: r.fen, title: '用这个局面开始' });
+}
+
+function renderEditor() {
+  const e = app.edit;
+  board.setPosition({ squares: e.squares }, { animate: false });
+  board.setMarks({});
+  const pal = $('palette');
+  // Two rows of eight: the red pieces and the eraser, then the black pieces.
+  const tools = [...PALETTE_TYPES.map(t => pieceCode(RED, t)), 0, ...PALETTE_TYPES.map(t => pieceCode(BLACK, t))];
+  pal.innerHTML = tools.map(pc => {
+    if (pc === 0) return `<button class="pal erase${e.tool === 0 ? ' active' : ''}" data-cmd="edit-tool" data-pc="0" aria-pressed="${e.tool === 0}">拿掉</button>`;
+    const left = MAX_COUNT[typeOf(pc)] - countOf(e.squares, pc);
+    return `<button class="pal ${sideOf(pc) === RED ? 'red' : 'black'}${e.tool === pc ? ' active' : ''}" data-cmd="edit-tool" data-pc="${pc}"
+      aria-pressed="${e.tool === pc}" aria-label="${sideOf(pc) === RED ? '红' : '黑'}${pieceName(pc)}，还能放 ${left} 个">${pieceName(pc)}<span class="left">${left}</span></button>`;
+  }).join('');
+  document.querySelectorAll('[data-cmd=edit-side]').forEach(b => b.setAttribute('aria-checked', String(Number(b.dataset.side) === e.side)));
+  const r = checkSetup(e.squares, e.side);
+  const msg = $('editor-msg');
+  msg.textContent = r.error ? r.error : `局面合法，${e.side === RED ? '红' : '黑'}方先走。点“完成”开始对局。`;
+  msg.classList.toggle('bad', !!r.error);
+  $('controls').hidden = true;
+  $('review').hidden = true;
+  $('move-input').hidden = true;
+  $('editor').hidden = false;
+  document.querySelectorAll('.player .status').forEach(el => el.remove());
+  document.querySelector('.title').textContent = '摆棋';
+}
+
 // ---------- clock ----------
 
 // Run the clock for the side to move, unless the game is over or paused for analysis.
 function resumeClock() {
   const c = app.clock;
   if (!c) return;
-  if (app.game.result || app.analyzing || app.demo) { c.stop(now()); return; }
+  if (app.game.result || app.analyzing || app.demo || app.edit) { c.stop(now()); return; }
   if (c.side !== app.game.side) c.start(app.game.side, now());
 }
 
@@ -363,7 +453,7 @@ setInterval(() => {
 // Leaving the page saves the clock; coming back doesn't charge the time away.
 addEventListener('pagehide', () => save());
 
-async function newGameDialog() {
+async function newGameDialog({ fen = START_FEN, title = '新局' } = {}) {
   const body = document.createElement('div');
   body.className = 'newgame';
   body.innerHTML = `
@@ -395,7 +485,7 @@ async function newGameDialog() {
   body.addEventListener('change', sync);
   sync();
   const res = await dialog({
-    title: '新局',
+    title,
     body,
     buttons: [{ label: '取消', value: null }, {
       label: '开始', primary: true,
@@ -407,7 +497,8 @@ async function newGameDialog() {
       })
     }]
   });
-  if (res) startGame(res);
+  if (res) startGame({ ...res, fen });
+  return !!res;
 }
 
 async function puzzlesDialog() {
@@ -741,11 +832,19 @@ function renderReport() {
 // ---------- menu ----------
 
 function moreMenu(anchor) {
+  if (app.edit) {
+    menu([
+      { label: '复制这个局面（FEN）', action: () => copyText(checkSetup(app.edit.squares, app.edit.side).fen, '已复制局面') },
+      { label: '取消摆棋', action: cancelEdit }
+    ], anchor);
+    return;
+  }
   menu([
     { label: '历史对局', action: historyDialog },
     '-',
     { label: '复制棋谱', action: copyRecord },
     { label: '复制局面（FEN）', action: () => copyText(app.game.pos.toFen(), '已复制局面') },
+    { label: '摆棋…', action: startEdit },
     { label: '导入棋谱…', action: importRecord },
     { label: '从局面开始…', action: importFen },
     { label: '全盘分析', action: analyzeGame },
@@ -990,6 +1089,8 @@ function renderBanner() {
 }
 
 function render(animateMv = 0) {
+  if (app.edit) { renderEditor(); return; }
+  $('editor').hidden = true;
   const { pos } = viewPosition();
   board.setPosition(pos, { mv: animateMv, animate: !!animateMv });
   renderPlayers();
@@ -1033,14 +1134,24 @@ const COMMANDS = {
   'review-next': () => reviewStep(1),
   'review-last': () => { if (!isLive()) { app.reviewIndex = app.game.records.length - 1; render(); } },
   'review-exit': () => exitReview(),
-  'analysis-cancel': () => cancelAnalysis()
+  'analysis-cancel': () => cancelAnalysis(),
+  'edit-side': el => editCommand('edit-side', el),
+  'edit-tool': el => editCommand('edit-tool', el),
+  'edit-start': () => editCommand('edit-start'),
+  'edit-clear': () => editCommand('edit-clear'),
+  'edit-cancel': () => editCommand('edit-cancel'),
+  'edit-done': () => editCommand('edit-done')
 };
 
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-cmd]');
-  if (b && !b.disabled) COMMANDS[b.dataset.cmd]?.(b);
+  if (b && !b.disabled) {
+    // While setting up a position only the editor's own buttons and the menus apply.
+    if (app.edit && !b.dataset.cmd.startsWith('edit-') && !['menu', 'new', 'puzzles'].includes(b.dataset.cmd)) return;
+    COMMANDS[b.dataset.cmd]?.(b);
+  }
   const mv = e.target.closest('[data-ply]');
-  if (mv) enterReview(Number(mv.dataset.ply));
+  if (mv && !app.edit) enterReview(Number(mv.dataset.ply));
 });
 
 // Clicking the graph jumps to that point of the game.
@@ -1072,6 +1183,7 @@ $('move-input').addEventListener('submit', e => {
 
 document.addEventListener('keydown', e => {
   if (e.target.closest('input, textarea') || document.querySelector('.modal-back')) return;
+  if (app.edit) { if (e.key === 'Escape') cancelEdit(); return; }
   if (e.key === 'ArrowLeft') { e.preventDefault(); reviewStep(-1); }
   else if (e.key === 'ArrowRight') { e.preventDefault(); if (!isLive()) reviewStep(1); }
   else if (e.key === 'Escape') { if (!isLive()) exitReview(); else select(null); }
@@ -1092,6 +1204,6 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch(() => {});
 }
 
-window.__xq = { app, board, engine, startGame, startPuzzle, PUZZLES, analyzeGame, historyDialog };
+window.__xq = { app, board, engine, startGame, startPuzzle, PUZZLES, analyzeGame, historyDialog, startEdit };
 
 export { typeOf, sideTag };

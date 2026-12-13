@@ -47,6 +47,22 @@
           <button class="btn icon" data-cmd="review-last" aria-label="最新">⏭</button>
           <button class="btn primary" data-cmd="review-exit">回到对局</button>
         </div>
+        <div class="editor" id="editor" hidden>
+          <div class="palette" id="palette" role="toolbar" aria-label="选择要放的棋子"></div>
+          <div class="editor-row">
+            <span class="seg" role="radiogroup" aria-label="谁先走">
+              <button class="btn small" data-cmd="edit-side" data-side="0" role="radio">红先</button>
+              <button class="btn small" data-cmd="edit-side" data-side="1" role="radio">黑先</button>
+            </span>
+            <button class="btn small" data-cmd="edit-start">初始局面</button>
+            <button class="btn small" data-cmd="edit-clear">清空</button>
+          </div>
+          <p class="editor-msg" id="editor-msg" role="status"></p>
+          <div class="editor-row end">
+            <button class="btn" data-cmd="edit-cancel">取消</button>
+            <button class="btn primary" data-cmd="edit-done">完成</button>
+          </div>
+        </div>
       </section>
 
       <aside class="side">

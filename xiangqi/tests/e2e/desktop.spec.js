@@ -292,3 +292,47 @@ test('finished games are kept in the history and open for review', async ({ page
   await expect(page.locator('.modal')).toContainText('还没有下完的对局');
   expectNoProblems(problems);
 });
+
+test('set up a position, get told what is wrong, then play from it', async ({ page }) => {
+  const problems = trackErrors(page);
+  await open(page);
+  await start(page, { mode: 'pvp' });
+  await page.click('[data-cmd=menu]');
+  await page.getByRole('menuitem', { name: '摆棋…' }).click();
+  await expect(page.locator('#editor')).toBeVisible();
+  await expect(page.locator('#controls')).toBeHidden();
+  await expect(page.locator('#editor-msg')).toContainText('局面合法');
+  // Clearing keeps only the kings, which now face each other on an open file.
+  await page.click('[data-cmd=edit-clear]');
+  await expect(page.locator('.piece')).toHaveCount(2);
+  await expect(page.locator('#editor-msg')).toHaveClass(/bad/);
+  // Drag the black king aside, then put a red rook down with the palette.
+  // (The editor sits under the board, so bring the board back into view first.)
+  await page.evaluate(() => scrollTo(0, 0));
+  const a = await point(page, ...iccs('e9'));
+  const b = await point(page, ...iccs('d9'));
+  await page.mouse.move(a.x, a.y);
+  await page.mouse.down();
+  await page.mouse.move(b.x, b.y, { steps: 6 });
+  await page.mouse.up();
+  await page.locator('.pal.red').nth(4).click(); // 车
+  await page.evaluate(() => scrollTo(0, 0));
+  const r = await point(page, ...iccs('a4'));
+  await page.mouse.click(r.x, r.y);
+  await expect(page.locator('.piece')).toHaveCount(3);
+  await expect(page.locator('#editor-msg')).toContainText('局面合法，红方先走');
+  // Tapping the same piece again takes it off.
+  await page.mouse.click(r.x, r.y);
+  await expect(page.locator('.piece')).toHaveCount(2);
+  await page.mouse.click(r.x, r.y);
+  await page.locator('[data-cmd=edit-side][data-side="1"]').click();
+  await expect(page.locator('#editor-msg')).toContainText('黑方先走');
+  await page.click('[data-cmd=edit-done]');
+  await expect(page.locator('.modal h2')).toHaveText('用这个局面开始');
+  await page.locator('.modal [name=mode][value=pvp]').check();
+  await page.getByRole('button', { name: '开始' }).click();
+  await expect(page.locator('#editor')).toBeHidden();
+  const fen = await page.evaluate(() => window.__xq.app.game.startFen);
+  expect(fen).toBe('3k5/9/9/9/9/R8/9/9/9/4K4 b - - 0 1');
+  expectNoProblems(problems);
+});
