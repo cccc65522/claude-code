@@ -2630,3 +2630,99 @@ test('告示牌：朝着放的人、要立在方块上、能合成、挖掉掉�
   assert.deepEqual([...loaded], [['20,11,20', '你好\n1\n2\n3']]);
   assert.equal(signsMod.deserializeSigns(null, w).size, 0);
 });
+
+// ---------- 堆肥箱和肥料 ----------
+import * as comp from '../src/game/compost.js';
+import { COMPOSTER_BASE as COMP_B, COMPOST_STAGES as COMP_N, BLOCKS as BLOCKS_C, WHEAT_BASE as WHEAT_C, FLOWERS as FLOWERS_C, isComposter as compQ, TILE as TILE_C } from '../src/game/blocks.js';
+import { FERTILIZER as FERT, BREAD as BREAD_C, ITEMS as ITEMS_C, dropFor as dropC, ITEM_ORDER as ORDER_C } from '../src/game/items.js';
+import { RECIPES as RECIPES_C } from '../src/game/crafting.js';
+import { ATLAS_COLS as COLS_C, ATLAS_ROWS as ROWS_C } from '../src/game/mesher.js';
+
+test('堆肥箱：放植物按几率涨层，满了拿肥料；不放吃的，不能堆的给提示', () => {
+  assert.equal(comp.READY, COMP_N - 1);
+  for (let l = 0; l < COMP_N; l++) assert.ok(compQ(COMP_B + l) && BLOCKS_C[COMP_B + l].interact === 'compost');
+  assert.ok(!BLOCKS_C[COMP_B].passable, '箱子挡路');
+  assert.equal(dropC(COMP_B + 3), COMP_B, '拆掉只拿回空箱子');
+  assert.ok(customS(COMP_B) && !customS(COMP_B + 2), '只有空箱子能放快捷栏');
+  assert.ok(customS(FERT) && ORDER_C.includes(FERT) && ORDER_C.includes(COMP_B));
+  assert.ok(RECIPES_C.some((r) => r.output[0] === COMP_B));
+  assert.equal(digS(COMP_B, { [104]: 1 }).time < digS(COMP_B, {}).time, true, '斧头砍得快');
+  assert.ok(TILE_C.fertilizer < COLS_C * ROWS_C);
+
+  // 手上拿着面包：用手上的（必涨不了也会被用掉）
+  const inv = { [BREAD_C]: 2, [LEAVES_S]: 5 };
+  let r = comp.useComposter(0, inv, BREAD_C, () => 0.5);
+  assert.deepEqual([r.used, r.raised, r.level], [BREAD_C, true, 1]);
+  assert.equal(inv[BREAD_C], 1);
+  // 手上拿着石头：自动挑树叶；几率 0.3，0.5 时不涨
+  r = comp.useComposter(1, inv, STONE, () => 0.5);
+  assert.deepEqual([r.used, r.raised, r.level], [LEAVES_S, false, 1]);
+  assert.equal(inv[LEAVES_S], 4);
+  // 背包里只有吃的、手上没拿：不会自动拿吃的去堆
+  r = comp.useComposter(1, { [BREAD_C]: 3 }, STONE, () => 0);
+  assert.ok(r.error);
+  // 满了：拿肥料，回到 0 层
+  r = comp.useComposter(comp.READY, {}, STONE);
+  assert.deepEqual(r, { collected: true, level: 0 });
+  // 创造模式不消耗
+  const cinv = {};
+  r = comp.useComposter(0, cinv, FLOWERS_C[0], () => 0, true);
+  assert.equal(r.level, 1);
+  assert.deepEqual(cinv, {});
+  // 平均下来：树叶大约要 4 / 0.3 ≈ 13 片才堆满
+  let total = 0;
+  for (let trial = 0; trial < 200; trial++) {
+    let level = 0;
+    const bag = { [LEAVES_S]: 1000 };
+    while (level < comp.READY) level = comp.useComposter(level, bag, LEAVES_S).level;
+    total += 1000 - bag[LEAVES_S];
+  }
+  const avg = total / 200;
+  assert.ok(avg > 10 && avg < 17, `平均 ${avg} 片树叶`);
+});
+
+test('肥料：小麦长 1–2 阶，树苗有几率马上长成树，草地上开花', () => {
+  const w = saplingField(FARMLAND);
+  const sim = new Sim(w);
+  sim.edit(10, 11, 10, WHEAT_C);
+  let plan = comp.fertilizePlan(w, 10, 11, 10, () => 0.9);
+  assert.deepEqual(plan, { kind: 'crop', set: [[10, 11, 10, WHEAT_C + 1]] });
+  plan = comp.fertilizePlan(w, 10, 11, 10, () => 0.1);
+  assert.equal(plan.set[0][3], WHEAT_C + 2);
+  sim.edit(10, 11, 10, WHEAT_C + 3);
+  assert.ok(comp.fertilizePlan(w, 10, 11, 10).error, '熟了就不用');
+  assert.ok(comp.fertilizePlan(w, 20, 10, 20).error, '耕地本身不行');
+
+  // 树苗：几率不够就白用，够了马上长成树（算改动、重算光照）
+  const g = saplingField();
+  const gs = new Sim(g);
+  gs.edit(20, 11, 20, SAP);
+  assert.deepEqual(comp.fertilizePlan(g, 20, 11, 20, () => 0.9), { kind: 'wasted' });
+  assert.deepEqual(comp.fertilizePlan(g, 20, 11, 20, () => 0.1), { kind: 'tree' });
+  g.edits.clear();
+  const dirty = gs.growSaplingNow(20, 11, 20, Math.random);
+  assert.ok(dirty && dirty.size > 0);
+  assert.equal(g.get(20, 11, 20), LOG_S);
+  assert.equal(gs.saplings.size, 0);
+  assert.ok(g.edits.size > 10);
+  assert.ok(g.skyAt(20, 10, 20) < 15);
+  // 头顶被挡住：报错，不白用
+  gs.edit(25, 11, 25, SAP);
+  g.set(25, 14, 25, STONE);
+  assert.ok(comp.fertilizePlan(g, 25, 11, 25, () => 0).error);
+  assert.equal(gs.growSaplingNow(25, 11, 25, Math.random), null);
+
+  // 草地：周围空着的草地上冒出 3–6 朵花
+  const f = saplingField();
+  plan = comp.fertilizePlan(f, 30, 10, 30, Math.random);
+  assert.equal(plan.kind, 'flowers');
+  assert.ok(plan.set.length >= 3 && plan.set.length <= 6);
+  for (const [x, y, z, id] of plan.set) {
+    assert.equal(y, 11);
+    assert.ok(Math.abs(x - 30) <= 2 && Math.abs(z - 30) <= 2);
+    assert.ok(FLOWERS_C.includes(id));
+  }
+  assert.ok(comp.fertilizePlan(f, 30, 10, 30, () => 0).set.length === 3);
+  assert.ok(comp.fertilizePlan(f, 30, 11, 30).error, '空气不行');
+  assert.ok(ITEMS_C[FERT].usable);
+});

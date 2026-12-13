@@ -1,10 +1,10 @@
-import { AIR, BLOCKS, TILE, isLiquid, isOpaque, isTransparent, waterLevel } from './blocks.js';
+import { COMPOST_STAGES, AIR, BLOCKS, TILE, isLiquid, isOpaque, isTransparent, waterLevel } from './blocks.js';
 import { lightBrightness } from './light.js';
 import { panelBox } from './building.js';
 import { CHUNK } from './world.js';
 
 export const ATLAS_COLS = 4;
-export const ATLAS_ROWS = 21; // 4×21 = 84 格；TILE 编号要小于这个数（有测试检查）
+export const ATLAS_ROWS = 22; // 4×22 = 88 格；TILE 编号要小于这个数（有测试检查）
 
 // 每个面的四个角。三角形用 (0,1,2)(2,1,3)，从外面看是逆时针。
 // uv 的 v=1 是贴图上方，所以侧面的草在上面。
@@ -259,6 +259,26 @@ export function buildChunkGeometry(world, cx, cz) {
           const t = 0.06;
           if (alongX) addBox(solid, TILE.planks, x, y, z, [0.06, 0.5, 0.5 - t], [0.94, 1, 0.5 + t], signLight, signSky);
           else addBox(solid, TILE.planks, x, y, z, [0.5 - t, 0.5, 0.06], [0.5 + t, 1, 0.94], signLight, signSky);
+          continue;
+        }
+
+        if (def.shape === 'composter') {
+          // 堆肥箱：底板加四面薄墙，中间的堆肥按层数变高（好了的时候颜色变深、冒尖）
+          const boxLight = lightBrightness(world.lightAt(x, y + 1, z));
+          const boxSky = lightBrightness(world.skyAt(x, y + 1, z));
+          const t = 2 / 16;
+          const wood = TILE.composterSide;
+          addBox(solid, TILE.planks, x, y, z, [0, 0, 0], [1, t, 1], boxLight, boxSky);
+          addBox(solid, wood, x, y, z, [0, 0, 0], [1, 1, t], boxLight, boxSky);
+          addBox(solid, wood, x, y, z, [0, 0, 1 - t], [1, 1, 1], boxLight, boxSky);
+          addBox(solid, wood, x, y, z, [0, 0, t], [t, 1, 1 - t], boxLight, boxSky);
+          addBox(solid, wood, x, y, z, [1 - t, 0, t], [1, 1, 1 - t], boxLight, boxSky);
+          const level = def.compost;
+          if (level > 0) {
+            const ready = level === COMPOST_STAGES - 1;
+            const h = ready ? 14 / 16 : t + level * (3 / 16);
+            addBox(solid, ready ? TILE.compostReady : TILE.compost, x, y, z, [t, t, t], [1 - t, h, 1 - t], boxLight, boxSky);
+          }
           continue;
         }
 

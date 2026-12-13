@@ -6,7 +6,7 @@ import { lightBrightness } from '../game/light.js';
 import { sound, soundMaterial, stepFootsteps } from '../game/sound.js';
 import { raycast } from '../game/raycast.js';
 import { EYE_HEIGHT, eyeInWater, overlapsBlock, stepPlayer, touchesBlock } from '../game/player.js';
-import { AIR, BLOCKS, CACTUS, CAMPFIRE, CHEST, isSign, EGG, FARMLAND, ICE, TORCH, WATER, WHEAT_BASE, FIREFLY_JAR, HIVE_BASE, flowerSoil, isCrop, isFlower, isHive, isLiquid, isSapling, saplingSoil } from '../game/blocks.js';
+import { AIR, BLOCKS, CACTUS, CAMPFIRE, CHEST, isSign, EGG, FARMLAND, ICE, TORCH, WATER, WHEAT_BASE, FIREFLY_JAR, HIVE_BASE, COMPOSTER_BASE, flowerSoil, isComposter, isCrop, isFlower, isHive, isLiquid, isSapling, saplingSoil } from '../game/blocks.js';
 import { BIOMES } from '../game/biomes.js';
 import { WEATHER, precipitationAt, sheltered, stepWeather } from '../game/weather.js';
 import { chestKey, emptyChestInto } from '../game/home.js';
@@ -18,9 +18,10 @@ import {
 import { digInfo, toolKindName } from '../game/tools.js';
 import { EXHAUSTION, addExhaustion, fallDamage, hurt, regenerate, updateAir, updateHunger } from '../game/health.js';
 import { attackDamage } from '../game/tools.js';
-import { HONEY_JAR, PEBBLE, SIGN_ITEM, SLINGSHOT, BOAT, COAL, DOOR_ITEM, EMPTY_JAR, FISHING_ROD, LADDER_ITEM, SEEDS, STONE_HOE, armorOf, armoredDamage, bonusDrop } from '../game/items.js';
+import { FERTILIZER, HONEY_JAR, PEBBLE, SIGN_ITEM, SLINGSHOT, BOAT, COAL, DOOR_ITEM, EMPTY_JAR, FISHING_ROD, LADDER_ITEM, SEEDS, STONE_HOE, armorOf, armoredDamage, bonusDrop } from '../game/items.js';
 import { CATCH_REACH, CATCH_SIZE, glowOf, isFireflyTime, updateFireflies } from '../game/fireflies.js';
 import { harvestHive, isBeeTime, updateBees } from '../game/bees.js';
+import { READY as COMPOST_READY, compostLevel, describeComposter, fertilizePlan, useComposter } from '../game/compost.js';
 import { signFace, signKey, signPlacement } from '../game/signs.js';
 import { COOLDOWN as SHOT_COOLDOWN, MAX_SHOTS, PEBBLE_DAMAGE, createShot, stepShots } from '../game/slingshot.js';
 import { BURN_DAMAGE, campfireKey, describeCampfire, emptyCampfireInto, fleeDirection, stepCampfires, useCampfire } from '../game/campfire.js';
@@ -522,6 +523,52 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
     onEdit();
   };
 
+  // ---------- 堆肥箱 ----------
+  // 右键堆肥箱：好了就拿肥料，不然放一样植物进去（手上的能堆就用手上的，不然自动挑树叶、树苗、麦种、仙人掌）
+  const fillComposter = (t) => {
+    const survival = modeRef.current === 'survival';
+    const level = compostLevel(t.block);
+    const at = [t.hit[0] + 0.5, t.hit[1] + 0.5, t.hit[2] + 0.5];
+    const r = useComposter(level, inventory, selectedRef.current, Math.random, !survival);
+    if (r.error) return onMessage(r.error);
+    if (r.level !== level) {
+      const dirty = sim.edit(...t.hit, COMPOSTER_BASE + r.level);
+      if (dirty) renderer.rebuildKeys(dirty);
+    }
+    if (r.collected) {
+      addItem(inventory, FERTILIZER);
+      sound.pickup();
+      onMessage('拿到一份肥料：放到快捷栏最后一格，对着小麦、树苗或草地右键');
+    } else {
+      sound.block('leaves', at, 'place');
+      if (r.level === COMPOST_READY) onMessage('肥料堆好了！再右键一下拿出来');
+      else onMessage(`放进去一份${itemName(r.used)}${r.raised ? '，堆肥涨了一层' : ''}（${describeComposter(r.level)}）`);
+    }
+    onInventory();
+    onEdit();
+  };
+
+  // 选着肥料对着小麦 / 树苗 / 草地右键
+  const fertilize = (t) => {
+    if (!t) return onMessage('对着小麦、树苗或草地用肥料');
+    const survival = modeRef.current === 'survival';
+    const plan = fertilizePlan(world, ...t.hit);
+    if (plan.error) return onMessage(plan.error);
+    const dirty = new Set();
+    const add = (d) => d && d.forEach((k) => dirty.add(k));
+    if (plan.kind === 'tree') add(sim.growSaplingNow(...t.hit, Math.random));
+    for (const [x, y, z, id] of plan.set ?? []) add(sim.edit(x, y, z, id));
+    if (dirty.size) renderer.rebuildKeys(dirty);
+    if (survival) {
+      takeItem(inventory, FERTILIZER);
+      onInventory();
+    }
+    sound.block('leaves', [t.hit[0] + 0.5, t.hit[1] + 1, t.hit[2] + 0.5], 'place');
+    const text = { crop: '小麦长高了一截', tree: '树苗一下子长成了树！', wasted: '树苗抖了抖，这次没长成，再试试', flowers: `草地上冒出了 ${plan.set?.length ?? 0} 朵花` };
+    onMessage(text[plan.kind]);
+    onEdit();
+  };
+
   // ---------- 小船 ----------
   const placeBoat = () => {
     const w = raycast(world, camera.position.toArray(), lookDir().toArray(), REACH, { liquids: true });
@@ -681,6 +728,7 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
     if (use === 'door') return useDoor(t);
     if (use === 'campfire') return cookOn(t);
     if (use === 'sign') return onEditSign(signKey(...t.hit));
+    if (use === 'compost') return fillComposter(t);
     if (survival && countOf(inventory, selected) <= 0) {
       if (selected === SEEDS) return onMessage('没有麦种了：挖草方块有时能挖到，收割小麦也会给');
       return onMessage(`没有${itemName(selected)}了，${selected < 100 ? '去背包里合成或者挖一些' : '可以在背包里合成'}`);
@@ -688,6 +736,7 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
     if (selected === FISHING_ROD) return fish();
     if (selected === BOAT) return placeBoat();
     if (selected === SLINGSHOT) return shoot();
+    if (selected === FERTILIZER) return fertilize(t);
     if (selected === EMPTY_JAR && t && isHive(t.block)) return collectHoney(t);
     if (selected === EMPTY_JAR) return catchFirefly();
     if (selected === BUCKET) return fillBucket();
@@ -1176,7 +1225,7 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
           ? `  · ${precipitationAt(world, Math.floor(p.pos[0]), Math.floor(p.pos[2])) === 'snow' ? '下雪' : precipitationAt(world, Math.floor(p.pos[0]), Math.floor(p.pos[2])) === 'rain' ? WEATHER.rain.name : '阴天'}`
           : '') +
         (p.flying ? '  · 飞行中' : p.inWater ? '  · 游泳中' : '') +
-        ((e) => (e ? `  · 对准：${e.boat ? '小船' : isAnimal(e) ? animalName(e) : '夜影'}` : t ? `  · 对准：${BLOCKS[t.block]?.name ?? '?'}${t.block === CAMPFIRE ? `（${describeCampfire(campfires.get(campfireKey(...t.hit)))}）` : ''}` : ''))(entityInSight());
+        ((e) => (e ? `  · 对准：${e.boat ? '小船' : isAnimal(e) ? animalName(e) : '夜影'}` : t ? `  · 对准：${BLOCKS[t.block]?.name ?? '?'}${t.block === CAMPFIRE ? `（${describeCampfire(campfires.get(campfireKey(...t.hit)))}）` : ''}${isComposter(t.block) ? `（${describeComposter(compostLevel(t.block))}）` : ''}` : ''))(entityInSight());
     }
   });
 

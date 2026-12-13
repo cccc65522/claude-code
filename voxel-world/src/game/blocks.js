@@ -46,6 +46,9 @@ export const SAPLING = 66;
 export const CAMPFIRE = 67;
 // 告示牌：68–71，4 个朝向（牌子正面朝哪边），上面能写字（见 signs.js）
 export const SIGN_BASE = 68;
+// 堆肥箱：72–76，攒了几层 0–3，76 = 肥料好了（见 compost.js）
+export const COMPOSTER_BASE = 72;
+export const COMPOST_STAGES = 5;
 // 朝向：0 = 北（-z），1 = 东（+x），2 = 南（+z），3 = 西（-x）
 export const SIDES = [[0, -1], [1, 0], [0, 1], [-1, 0]];
 // 小麦：27–30，四个生长阶段（30 成熟）
@@ -139,6 +142,10 @@ export const TILE = {
   slingshot: 79,
   pebble: 80,
   sign: 81,
+  composterSide: 82,
+  compost: 83,
+  compostReady: 84,
+  fertilizer: 85,
 };
 
 const all = (t) => ({ top: t, side: t, bottom: t });
@@ -209,6 +216,18 @@ for (let half = 0; half < 2; half++) {
       };
     }
   }
+}
+
+// 堆肥箱：没盖子的木箱子，里面的堆肥一层层变高；挡路，能站在上面
+for (let level = 0; level < COMPOST_STAGES; level++) {
+  BLOCKS[COMPOSTER_BASE + level] = {
+    name: level === COMPOST_STAGES - 1 ? '堆好肥的堆肥箱' : '堆肥箱',
+    tiles: { top: TILE.composterSide, side: TILE.composterSide, bottom: TILE.planks },
+    transparent: true,
+    shape: 'composter',
+    compost: level,
+    interact: 'compost',
+  };
 }
 
 // 告示牌：一根小木桩上一块木板，能穿过，要立在方块上；右键改上面的字
@@ -306,6 +325,10 @@ export function saplingSoil(below) {
 // 小麦、野花、树苗这种一碰就掉、会被水冲走的植物
 export function isPlant(id) {
   return isCrop(id) || isFlower(id) || isSapling(id);
+}
+
+export function isComposter(id) {
+  return id >= COMPOSTER_BASE && id < COMPOSTER_BASE + COMPOST_STAGES;
 }
 
 export function isHive(id) {

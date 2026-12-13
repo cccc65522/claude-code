@@ -858,6 +858,51 @@ painters[TILE.hiveTop] = (put, rand) => {
   }
 };
 
+// 堆肥箱侧面：竖着的木条，条和条之间有深色的缝
+painters[TILE.composterSide] = (put, rand) => {
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    const gap = x % 4 === 3;
+    const band = y < 2 || y > 13; // 上下各一道横木
+    const v = (gap && !band ? 0.55 : band ? 0.85 : 1) * (1 + (rand() - 0.5) * 0.14);
+    put(x, y, Math.round(160 * v), Math.round(118 * v), Math.round(70 * v));
+  }
+};
+// 堆肥：棕色的土，夹着没烂完的绿叶子和小木屑
+painters[TILE.compost] = (put, rand) => {
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    const r = rand();
+    if (r < 0.12) put(x, y, 92, 136, 58);
+    else if (r < 0.18) put(x, y, 150, 112, 64);
+    else {
+      const v = 1 + (rand() - 0.5) * 0.3;
+      put(x, y, Math.round(98 * v), Math.round(72 * v), Math.round(44 * v));
+    }
+  }
+};
+// 堆好的肥：更黑更细，点点白色的菌丝
+painters[TILE.compostReady] = (put, rand) => {
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    const v = 1 + (rand() - 0.5) * 0.3;
+    if (rand() < 0.05) put(x, y, 214, 208, 190);
+    else put(x, y, Math.round(62 * v), Math.round(46 * v), Math.round(30 * v));
+  }
+};
+// 肥料：一小袋，口上扎着绳子，袋口露出黑色的肥
+painters[TILE.fertilizer] = (put, rand) => {
+  transparent(put);
+  for (let y = 5; y < 15; y++) {
+    const half = y < 7 ? 3 : Math.min(6, 3 + (y - 6));
+    for (let x = 8 - half; x < 8 + half; x++) {
+      const edge = x === 8 - half || x === 7 + half || y === 14;
+      const v = (edge ? 0.75 : 1) * (1 + (rand() - 0.5) * 0.1);
+      put(x, y, Math.round(206 * v), Math.round(178 * v), Math.round(128 * v));
+    }
+  }
+  for (let x = 5; x < 11; x++) put(x, 6, 120, 84, 46); // 绳子
+  for (let x = 6; x < 10; x++) for (let y = 2; y < 5; y++) if (rand() > 0.2) put(x, y, 62, 46, 30); // 袋口的肥
+  for (const [x, y] of [[7, 10], [8, 10], [6, 11], [9, 11], [7, 12], [8, 12]]) put(x, y, 96, 150, 64); // 袋子上画一片叶子
+};
+
 export function createAtlasCanvas(seed = 2024) {
   const canvas = document.createElement('canvas');
   canvas.width = ATLAS_COLS * TILE_PX;

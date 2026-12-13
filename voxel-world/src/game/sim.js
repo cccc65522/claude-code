@@ -1,6 +1,6 @@
 import { AIR, BLOCKS, CACTUS, CAMPFIRE, EGG, FIREFLY_JAR, LADDER_BASE, SAND, SIDES, TORCH, isCrop, isDoor, isHive, isPlant, isSapling, isSign } from './blocks.js';
 import { fillHives } from './bees.js';
-import { growCrops, growSaplings, supportedBy } from './farming.js';
+import { growCrops, growSaplingAt, growSaplings, supportedBy } from './farming.js';
 import { Fluids } from './fluid.js';
 import { computeLight, computeSkyLight, updateBlockLight, updateSkyLight } from './light.js';
 
@@ -122,6 +122,17 @@ export class Sim {
       this.lastTrees = trees;
     }
     return dirty.size ? dirty : null;
+  }
+
+  // 肥料让 (x,y,z) 的树苗马上长成树：返回要重建的区块，没长就是 null
+  growSaplingNow(x, y, z, rand) {
+    const changed = growSaplingAt(this.world, x, y, z, rand);
+    if (!changed) return null;
+    this.saplings.delete(this.world.index(x, y, z));
+    const dirty = this.chunkKeysFor(changed);
+    this.chunkKeysFor(updateSkyLight(this.world, x, z), dirty);
+    this.chunkKeysFor(updateBlockLight(this.world, x, z), dirty);
+    return dirty;
   }
 
   // 蜂箱攒蜂蜜：返回要重建的区块，没变就是 null

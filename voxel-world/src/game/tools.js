@@ -28,6 +28,11 @@ for (let id = 62; id < 66; id++) {
   HARDNESS[id] = 1;
   TOOL_KIND[id] = 'axe';
 }
+// 堆肥箱（72–76）：木头箱子
+for (let id = 72; id < 77; id++) {
+  HARDNESS[id] = 0.8;
+  TOOL_KIND[id] = 'axe';
+}
 // 告示牌（68–71）：小木牌，一下就倒
 for (let id = 68; id < 72; id++) {
   HARDNESS[id] = 0.4;

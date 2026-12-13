@@ -105,17 +105,26 @@ export function growSaplings(world, saplings, rand = Math.random) {
     }
     if (rand() >= SAPLING_CHANCE) continue;
     const [x, y, z] = world.coords(i);
-    if (!saplingRoom(world, x, y, z)) continue;
-    const put = (px, py, pz, id) => {
-      if (world.set(px, py, pz, id)) changed.push(world.index(px, py, pz));
-    };
-    const kind = treeKind(world, x, y, z);
-    world.set(x, y, z, AIR); // 树干从树苗这一格长起
-    changed.push(i);
-    if (kind === 'spruce') world.growSpruce(x, y, z, rand, put);
-    else world.growTree(x, y, z, rand, put);
+    const grown = growSaplingAt(world, x, y, z, rand);
+    if (!grown) continue;
+    changed.push(...grown);
     saplings.delete(i);
     trees.push([x, y, z]);
   }
   return { changed, trees };
+}
+
+// 让 (x,y,z) 的树苗马上长成树（头顶没地方就不长，返回 null）。返回改了的格子下标。
+export function growSaplingAt(world, x, y, z, rand = Math.random) {
+  if (!isSapling(world.get(x, y, z)) || !saplingRoom(world, x, y, z)) return null;
+  const changed = [];
+  const put = (px, py, pz, id) => {
+    if (world.set(px, py, pz, id)) changed.push(world.index(px, py, pz));
+  };
+  const kind = treeKind(world, x, y, z);
+  world.set(x, y, z, AIR); // 树干从树苗这一格长起
+  changed.push(world.index(x, y, z));
+  if (kind === 'spruce') world.growSpruce(x, y, z, rand, put);
+  else world.growTree(x, y, z, rand, put);
+  return changed;
 }
