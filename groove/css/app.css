@@ -297,6 +297,26 @@ input[type=range] { width: 100%; accent-color: var(--accent); height: 22px; }
 .share-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .share-actions form { margin: 0 0 0 auto; }
 .share-actions button:not(.primary) { padding: 8px 14px; border-radius: 8px; border: 1px solid var(--line-2); background: var(--panel-2); }
+.hum { width: min(640px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); overflow-y: auto; }
+.hum-hint { color: #cfcddb; }
+.hum-opts { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; margin: 4px 0 12px; color: var(--muted); font-size: 13px; }
+.hum-opts select { margin-left: 4px; }
+.hum-stage { background: var(--bg); border: 1px solid var(--line-2); border-radius: 10px; padding: 10px 12px; margin-bottom: 14px; }
+.hum-note { display: flex; align-items: baseline; gap: 10px; min-height: 40px; }
+.hum-note b { font-size: 30px; color: var(--accent); font-variant-numeric: tabular-nums; }
+.hum-note span { color: var(--muted); font-size: 13px; }
+#hum-trace { width: 100%; height: 120px; display: block; margin: 6px 0; }
+@media (max-height: 700px) {
+  .hum { padding: 14px 16px; }
+  .hum h2 { margin-bottom: 6px; }
+  .hum-hint { font-size: 13px; margin: 0 0 6px; }
+  #hum-trace { height: 70px; }
+  .hum-note { min-height: 32px; }
+  .hum-note b { font-size: 24px; }
+}
+.hum-progress { height: 4px; border-radius: 2px; background: var(--line); overflow: hidden; }
+.hum-progress i { display: block; height: 100%; width: 0; background: var(--rec); }
+.hum-status { margin: 8px 0 0; font-size: 13px; color: var(--text); min-height: 1.4em; }
 body.dropping::after {
   content: "松手导入 MIDI 或工程文件"; position: fixed; inset: 12px; z-index: 90; pointer-events: none;
   display: grid; place-items: center; font-size: 20px; color: var(--accent);

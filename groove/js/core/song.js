@@ -39,6 +39,20 @@ export function newId(prefix) {
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const num = (v, def, lo, hi) => (Number.isFinite(Number(v)) ? clamp(Number(v), lo, hi) : def);
 
+/** Per-track insert effects: drive 0..1, three-band EQ in dB. */
+export function defaultFx() {
+  return { drive: 0, low: 0, mid: 0, high: 0 };
+}
+
+export function normalizeFx(raw) {
+  return {
+    drive: num(raw?.drive, 0, 0, 1),
+    low: num(raw?.low, 0, -15, 15),
+    mid: num(raw?.mid, 0, -15, 15),
+    high: num(raw?.high, 0, -15, 15)
+  };
+}
+
 export function defaultKit() {
   const kit = {};
   for (const id of DRUM_IDS) kit[id] = { tune: 0, decay: 1, level: 1 };
@@ -70,6 +84,7 @@ export function makeTrack(kind, opts = {}) {
     mute: false,
     solo: false,
     sends: { reverb: opts.reverb ?? 0.15, delay: opts.delay ?? 0 },
+    fx: opts.fx || defaultFx(),
     patterns: [pattern],
     clips: opts.clips || [],
     ...(kind === 'synth' ? { arp: opts.arp || defaultArp() } : {})
@@ -384,6 +399,7 @@ function normalizeTrack(t, i) {
   track.mute = !!t.mute;
   track.solo = !!t.solo;
   track.sends = { reverb: num(t.sends?.reverb, 0.15, 0, 1), delay: num(t.sends?.delay, 0, 0, 1) };
+  track.fx = normalizeFx(t.fx);
   if (kind === 'drums') {
     const kit = defaultKit();
     for (const id of DRUM_IDS) {
