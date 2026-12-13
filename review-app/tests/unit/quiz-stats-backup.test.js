@@ -176,3 +176,16 @@ test('backup: merge keeps both sides and the newer copy of shared records', () =
   assert.equal(m.wrong[0].updatedAt, 5, 'older incoming wrong entry does not overwrite');
   assert.deepEqual(m.settings, { masterThreshold: 3, shuffleOptions: true });
 });
+
+test('validateBackup: missing version has its own message; questions get the fields pages rely on', () => {
+  assert.match(validateBackup({ schema: 'review-app-backup', data: {} }).errors[0], /缺少版本信息/);
+  const v = validateBackup({ schema: 'review-app-backup', version: 1, data: {
+    banks: [{ id: 'b1', name: 'B' }],
+    questions: [{ id: 'q1', bankId: 'b1', type: 'single', stem: 'S', answer: ['A'], options: [{ key: 'A', text: 1 }, null, { key: 'B' }] }]
+  } });
+  assert.ok(v.ok);
+  const q = v.data.questions[0];
+  assert.deepEqual(q.tags, []);
+  assert.equal(q.explanation, '');
+  assert.deepEqual(q.options, [{ key: 'A', text: '1' }, { key: 'B', text: '' }]);
+});

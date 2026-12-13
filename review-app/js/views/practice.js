@@ -5,6 +5,7 @@ import { formatDuration, formatDateTime } from '../util.js';
 
 // ---------------------------------------------------------------- setup
 
+// count stays null until picked on this page, so a changed 默认题量 setting shows up here.
 const setup = { bankId: '', source: 'all', order: 'random', count: null, types: null };
 
 function seg(name, value, options) {
@@ -19,7 +20,6 @@ export function renderPracticeSetup(root, app, { params }) {
   if (params.bank !== undefined) setup.bankId = store.bank(params.bank) ? params.bank : '';
   if (params.source) setup.source = params.source;
   if (setup.bankId && !store.bank(setup.bankId)) setup.bankId = '';
-  if (setup.count === null) setup.count = st.settings.defaultCount;
 
   if (!st.banks.length) {
     root.innerHTML = `<div class="page"><div class="card empty"><h2>还没有题库</h2><a class="btn primary block" href="#/banks">去导入题库</a></div></div>`;
@@ -31,7 +31,8 @@ export function renderPracticeSetup(root, app, { params }) {
     const available = TYPES.filter(t => pool.some(q => q.type === t));
     const types = (setup.types || available).filter(t => available.includes(t));
     const matched = pool.filter(q => types.includes(q.type)).length;
-    const n = setup.count ? Math.min(setup.count, matched) : matched;
+    const count = setup.count ?? st.settings.defaultCount;
+    const n = count ? Math.min(count, matched) : matched;
 
     root.innerHTML = `
       <div class="page">
@@ -48,7 +49,7 @@ export function renderPracticeSetup(root, app, { params }) {
           </label>
           <div class="field"><span>范围</span>${seg('source', setup.source, [['all', '全部题目'], ['wrong', `错题（${st.wrong.size}）`], ['unseen', '没做过的']])}</div>
           <div class="field"><span>顺序</span>${seg('order', setup.order, [['random', '随机'], ['sequential', '按题库顺序']])}</div>
-          <div class="field"><span>题量</span>${seg('count', setup.count, [[10, '10'], [20, '20'], [50, '50'], [0, '全部']])}</div>
+          <div class="field"><span>题量</span>${seg('count', setup.count ?? st.settings.defaultCount, [[10, '10'], [20, '20'], [50, '50'], [0, '全部']])}</div>
           <div class="field"><span>题型</span>
             ${available.length ? `<div class="chips selectable" role="group">
               ${available.map(t => `<button type="button" class="chip ${types.includes(t) ? 'on' : ''}" data-type="${t}" aria-pressed="${types.includes(t)}">${TYPE_LABEL[t]}</button>`).join('')}
@@ -79,7 +80,7 @@ export function renderPracticeSetup(root, app, { params }) {
       });
     }
     root.querySelector('[data-action="start"]').addEventListener('click', () => app.startPractice({
-      source: setup.source, bankId: setup.bankId || null, order: setup.order, count: setup.count, types
+      source: setup.source, bankId: setup.bankId || null, order: setup.order, count: setup.count ?? st.settings.defaultCount, types
     }));
   };
   draw();
@@ -225,7 +226,10 @@ export function renderQuiz(root, app) {
     const fillEl = root.querySelector('#fill-input');
     if (fillEl && !rec) {
       fillEl.addEventListener('input', () => { ui.fill = fillEl.value; });
-      fillEl.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); submitFill(q); } });
+      // Enter also confirms a candidate in a Chinese input method; only a real Enter submits.
+      fillEl.addEventListener('keydown', e => {
+        if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); submitFill(q); }
+      });
     }
     const shortEl = root.querySelector('#short-input');
     if (shortEl && !rec) shortEl.addEventListener('input', () => { ui.shortText = shortEl.value; });
@@ -236,13 +240,14 @@ export function renderQuiz(root, app) {
     on('self-right', () => submit(q, { text: ui.shortText, self: true }));
     on('self-wrong', () => submit(q, { text: ui.shortText, self: false }));
     on('next', () => {
+      if (ui.busy) return; // an answer is still being saved
       const l = ids();
       const after = l.findIndex((id, i) => i > pos && !s.answers[id]);
       pos = after !== -1 ? after : Math.max(0, l.findIndex(id => !s.answers[id]));
       ui = fresh();
       draw();
     });
-    on('prev', () => { if (pos > 0) { pos--; ui = fresh(); draw(); } });
+    on('prev', () => { if (pos > 0 && !ui.busy) { pos--; ui = fresh(); draw(); } });
     on('finish', finish);
     on('exit', () => { toast('进度已保存，可以在首页继续', 'info'); app.go('#/'); });
     on('end', () => app.run(async () => {
@@ -260,11 +265,13 @@ export function renderQuiz(root, app) {
   async function submit(q, response) {
     if (ui.busy) return;
     if (Array.isArray(response) && !response.length) { toast('先选择答案', 'error'); return; }
-    ui.busy = true;
+    const mine = ui;
+    mine.busy = true;
     const res = await app.run(() => store.answer(s.id, q.id, response));
-    ui.busy = false;
+    mine.busy = false;
     if (!res) return;
     s = store.state.sessions.get(s.id);
+    if (ui !== mine) { draw({ scroll: false }); return; } // moved to another question meanwhile
     ui.change = res.change;
     draw({ scroll: false });
     root.querySelector('[data-testid="feedback"]')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });

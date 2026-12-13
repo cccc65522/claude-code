@@ -91,26 +91,38 @@ export async function renderData(root, app) {
       <p class="foot muted">复习本 v${esc(app.version)} · 存储方式：${app.storage === 'indexeddb' ? 'IndexedDB' : '内存（不会保存）'}</p>
     </div>`;
 
-  const backupText = async () => JSON.stringify(await store.exportBackup());
+  // Build the backup before any await: iOS only lets share() and clipboard writes run straight
+  // from the tap. The backup time is recorded only after the file was saved, shared or copied.
+  const prepareBackup = () => {
+    const { backup, at } = store.createBackup();
+    return { text: JSON.stringify(backup), at };
+  };
   // ASCII file names: some browsers replace non-ASCII download names with "download".
   const name = () => `review-backup-${fileStamp()}.json`;
 
   const on = (action, fn) => root.querySelector(`[data-action="${action}"]`)?.addEventListener('click', () => app.run(fn));
   on('export', async () => {
-    downloadText(name(), await backupText());
+    const { text, at } = prepareBackup();
+    downloadText(name(), text);
+    await store.markBackedUp(at);
     toast('备份文件已生成', 'ok');
     app.refresh();
   });
   on('share', async () => {
+    const { text, at } = prepareBackup();
     try {
-      await shareText(name(), await backupText());
-      app.refresh();
+      await shareText(name(), text);
     } catch (e) {
-      if (e.name !== 'AbortError') throw e;
+      if (e.name === 'AbortError') return; // share sheet closed: nothing was saved
+      throw e;
     }
+    await store.markBackedUp(at);
+    app.refresh();
   });
   on('copy', async () => {
-    await copyText(await backupText());
+    const { text, at } = prepareBackup();
+    await copyText(text);
+    await store.markBackedUp(at);
     toast('备份内容已复制，可以粘贴到备忘录保存', 'ok', 3500);
     app.refresh();
   });

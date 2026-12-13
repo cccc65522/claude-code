@@ -13,6 +13,18 @@ export const DEFAULT_SETTINGS = {
   defaultCount: 20
 };
 
+// Settings as the app expects them, whatever was stored or restored: known keys only,
+// numbers clamped, flags as booleans.
+export function normalizeSettings(s = {}) {
+  const out = { ...DEFAULT_SETTINGS };
+  if (s && typeof s === 'object') {
+    out.masterThreshold = Math.min(5, Math.max(1, Math.round(Number(s.masterThreshold) || DEFAULT_SETTINGS.masterThreshold)));
+    out.defaultCount = s.defaultCount === undefined ? DEFAULT_SETTINGS.defaultCount : Math.max(0, Math.round(Number(s.defaultCount) || 0));
+    for (const k of ['shuffleOptions', 'instantSingle']) if (typeof s[k] === 'boolean') out[k] = s[k];
+  }
+  return out;
+}
+
 export function createStore(db, { now = () => Date.now(), rng = Math.random } = {}) {
   const state = {
     banks: [],
@@ -35,7 +47,7 @@ export function createStore(db, { now = () => Date.now(), rng = Math.random } = 
     state.sessions = new Map((records.sessions || []).map(s => [s.id, s]));
     state.wrong = new Map((records.wrong || []).map(w => [w.qid, w]));
     const m = Object.fromEntries((records.meta || []).map(r => [r.key, r.value]));
-    state.settings = { ...DEFAULT_SETTINGS, ...(m.settings || {}) };
+    state.settings = normalizeSettings(m.settings);
     state.activeSessionId = m.activeSessionId ?? null;
     state.lastBackupAt = m.lastBackupAt ?? null;
     let maxSeq = 0;
@@ -156,7 +168,13 @@ export function createStore(db, { now = () => Date.now(), rng = Math.random } = 
     const bankName = opts.bankId ? bank(opts.bankId)?.name : '全部题库';
     const title = opts.title || (kind === 'wrong' ? `错题重练 · ${bankName}` : `${bankName}`);
     const s = createSession({ id: uid('s'), kind, title, bankIds: opts.bankId ? [opts.bankId] : [], qids, optionOrder, now: now() });
-    await db.batch([{ type: 'put', store: 'sessions', value: s }, meta('activeSessionId', s.id)]);
+    // The practice this one replaces is dropped if nothing was answered in it (as abandonSession does).
+    const prev = state.activeSessionId ? state.sessions.get(state.activeSessionId) : null;
+    const dropPrev = prev && prev.id !== s.id && !Object.keys(prev.answers).length;
+    const ops = [{ type: 'put', store: 'sessions', value: s }, meta('activeSessionId', s.id)];
+    if (dropPrev) ops.push({ type: 'delete', store: 'sessions', key: prev.id });
+    await db.batch(ops);
+    if (dropPrev) state.sessions.delete(prev.id);
     state.sessions.set(s.id, s);
     state.activeSessionId = s.id;
     return s;
@@ -164,7 +182,16 @@ export function createStore(db, { now = () => Date.now(), rng = Math.random } = 
 
   // Grades one answer, stores the attempt, updates the wrong book and the session.
   // Answering the same question twice in a session returns the first result unchanged.
-  async function answer(sessionId, qid, response) {
+  // Answers are saved one after another: each builds the session from the previous one's result,
+  // so two answers given quickly (another question tapped while the first is saving) both stay.
+  let answering = Promise.resolve();
+  function answer(sessionId, qid, response) {
+    const run = answering.then(() => answerNow(sessionId, qid, response));
+    answering = run.catch(() => {});
+    return run;
+  }
+
+  async function answerNow(sessionId, qid, response) {
     const s = state.sessions.get(sessionId);
     if (!s) throw new Error('练习不存在');
     const q = state.questions.get(qid);
@@ -229,9 +256,7 @@ export function createStore(db, { now = () => Date.now(), rng = Math.random } = 
 
   async function updateSettings(patch) {
     const prev = state.settings;
-    const next = { ...prev, ...patch };
-    next.masterThreshold = Math.min(5, Math.max(1, Math.round(Number(next.masterThreshold) || DEFAULT_SETTINGS.masterThreshold)));
-    next.defaultCount = Math.max(0, Math.round(Number(next.defaultCount) || 0));
+    const next = normalizeSettings({ ...prev, ...patch });
     // Update the state before the write, so a second change made while this one is still
     // being saved builds on it instead of overwriting it with the old value.
     state.settings = next;
@@ -255,11 +280,21 @@ export function createStore(db, { now = () => Date.now(), rng = Math.random } = 
     };
   }
 
+  // A backup of everything as it is now. Nothing is written: call markBackedUp(at) once the file
+  // has really been saved, so a cancelled share sheet leaves the backup reminder on.
+  function createBackup() {
+    const at = now();
+    return { backup: buildBackup(snapshot(), at), at };
+  }
+
+  async function markBackedUp(at) {
+    await db.batch([meta('lastBackupAt', at)]);
+    state.lastBackupAt = at;
+  }
+
   async function exportBackup() {
-    const t = now();
-    const backup = buildBackup(snapshot(), t);
-    await db.batch([meta('lastBackupAt', t)]);
-    state.lastBackupAt = t;
+    const { backup, at } = createBackup();
+    await markBackedUp(at);
     return backup;
   }
 
@@ -272,7 +307,7 @@ export function createStore(db, { now = () => Date.now(), rng = Math.random } = 
     const v = validateBackup(obj);
     if (!v.ok) throw new Error(v.errors.join('；'));
     const data = mode === 'merge' ? mergeData(snapshot(), v.data) : v.data;
-    const settings = { ...DEFAULT_SETTINGS, ...(mode === 'merge' ? state.settings : data.settings) };
+    const settings = normalizeSettings(mode === 'merge' ? state.settings : data.settings);
     const keepActive = mode === 'merge' && state.activeSessionId && data.sessions.some(s => s.id === state.activeSessionId);
     let seq = 0;
     for (const q of data.questions) seq = Math.max(seq, q.seq ?? 0);
@@ -300,6 +335,6 @@ export function createStore(db, { now = () => Date.now(), rng = Math.random } = 
     createBank, importQuestions, renameBank, deleteBank, deleteQuestion,
     activeSession, startSession, answer, finishSession, abandonSession,
     removeWrong, clearWrong,
-    updateSettings, snapshot, exportBackup, checkBackup, restoreBackup, clearAll
+    updateSettings, snapshot, createBackup, markBackedUp, exportBackup, checkBackup, restoreBackup, clearAll
   };
 }

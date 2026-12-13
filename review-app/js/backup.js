@@ -34,7 +34,8 @@ export function validateBackup(obj) {
   const warnings = [];
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return { ok: false, errors: ['文件内容不是备份对象'], warnings, data: null };
   if (obj.schema !== BACKUP_SCHEMA) return { ok: false, errors: ['这不是本应用导出的备份文件（如果是题库文件，请到“题库”页导入）'], warnings, data: null };
-  if (!isNum(obj.version) || obj.version > BACKUP_VERSION) return { ok: false, errors: [`备份文件版本 ${obj.version} 比当前应用新，请先更新应用`], warnings, data: null };
+  if (!isNum(obj.version)) return { ok: false, errors: ['备份文件缺少版本信息，可能不完整或被改动过'], warnings, data: null };
+  if (obj.version > BACKUP_VERSION) return { ok: false, errors: [`备份文件版本 ${obj.version} 比当前应用新，请先更新应用`], warnings, data: null };
   const src = obj.data && typeof obj.data === 'object' ? obj.data : null;
   if (!src) return { ok: false, errors: ['备份文件里没有 data 部分'], warnings, data: null };
 
@@ -47,6 +48,16 @@ export function validateBackup(obj) {
     if (dropped) warnings.push(`跳过了 ${dropped} 条格式不对的${LABELS[k]}`);
   }
   if (errors.length) return { ok: false, errors, warnings, data: null };
+
+  // The pages rely on these fields' types; an older or hand-edited backup may lack them.
+  const strings = v => (Array.isArray(v) ? v.filter(x => typeof x === 'string') : []);
+  data.questions = data.questions.map(q => ({
+    ...q,
+    answer: q.answer.map(a => String(a)),
+    options: q.options.filter(o => o && typeof o === 'object').map(o => ({ ...o, key: String(o.key ?? ''), text: String(o.text ?? '') })),
+    tags: strings(q.tags),
+    explanation: typeof q.explanation === 'string' ? q.explanation : ''
+  }));
 
   const bankIds = new Set(data.banks.map(b => b.id));
   const orphanQ = data.questions.filter(q => !bankIds.has(q.bankId)).length;
