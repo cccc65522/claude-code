@@ -20,7 +20,13 @@ export class History {
     let result;
     if (snapshot) {
       const before = this.wb.toJSON();
-      result = fn();
+      try {
+        result = fn();
+      } catch (e) {
+        // Don't leave a half-done structural change behind that undo can't reach.
+        this.wb.load(before);
+        throw e;
+      }
       entry = { label, type: 'snapshot', before, after: this.wb.toJSON(), meta };
     } else {
       this.wb.beginRecording();

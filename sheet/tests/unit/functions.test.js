@@ -386,3 +386,12 @@ test('a formula returning a blank cell shows 0', () => {
   assert.equal(calc('=B5', DATA), 0);
   assert.equal(calc('=IF(TRUE,B5)', DATA), 0);
 });
+
+test('XLOOKUP with a one-cell lookup range returns the matching row or column', () => {
+  check([
+    ['SUM(XLOOKUP("苹果",A2,B2:C2))', 10 + 3.5],
+    ['SUM(XLOOKUP("苹果",A2,C2:C4))', 3.5 + 2 + 4],
+    ['XLOOKUP("苹果",A2,B2:C3)', '#VALUE!'],
+    ['XLOOKUP("苹果",A2,C2)', 3.5]
+  ]);
+});

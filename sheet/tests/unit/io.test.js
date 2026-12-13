@@ -157,3 +157,13 @@ test('input parsing', () => {
   assert.equal(parseInput('1,23').value, '1,23', 'misplaced separators are text');
   assert.equal(parseInput('  ').value, '  ');
 });
+
+test('a sign is accepted once before a percent or currency number', () => {
+  assert.deepEqual(parseInput('-5%'), { kind: 'value', value: -0.05, format: '0%' });
+  assert.equal(parseInput('-$5').value, -5);
+  assert.equal(parseInput('$-5').value, -5);
+  // Two signs are not a number in Excel either: the text is kept.
+  assert.deepEqual(parseInput('--5%'), { kind: 'value', value: '--5%' });
+  assert.deepEqual(parseInput('-$-5'), { kind: 'value', value: '-$-5' });
+  assert.deepEqual(parseInput('+-5%'), { kind: 'value', value: '+-5%' });
+});
