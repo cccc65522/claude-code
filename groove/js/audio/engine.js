@@ -42,6 +42,22 @@ export function softClipCurve(n = 4096) {
   return c;
 }
 
+/**
+ * Drive curve: tanh saturation with unity gain at a typical level (0.3), so turning it up adds
+ * grit without a jump in loudness: quiet parts come up, peaks are squashed.
+ */
+export function driveCurve(amount, n = 2048) {
+  const k = 0.2 + 25 * amount;
+  const ref = 0.3;
+  const scale = ref / Math.tanh(k * ref);
+  const c = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const x = (i / (n - 1)) * 2 - 1;
+    c[i] = Math.tanh(k * x) * scale;
+  }
+  return c;
+}
+
 export class AudioEngine {
   constructor(ctx) {
     this.ctx = ctx;
@@ -114,8 +130,21 @@ export class AudioEngine {
     let ch = this.channels.get(trackId);
     if (ch) return ch;
     const ctx = this.ctx;
+    const band = (type, freq, q) => {
+      const f = ctx.createBiquadFilter();
+      f.type = type;
+      f.frequency.value = freq;
+      if (q) f.Q.value = q;
+      f.gain.value = 0;
+      return f;
+    };
     ch = {
       input: ctx.createGain(),
+      drive: ctx.createWaveShaper(), // no curve = passes straight through
+      driveAmount: 0,
+      low: band('lowshelf', 220),
+      mid: band('peaking', 1100, 0.8),
+      high: band('highshelf', 4500),
       fader: ctx.createGain(),
       pan: ctx.createStereoPanner(),
       reverb: ctx.createGain(),
@@ -123,7 +152,7 @@ export class AudioEngine {
       meter: ctx.createAnalyser()
     };
     ch.meter.fftSize = 512;
-    ch.input.connect(ch.fader).connect(ch.pan).connect(this.bus);
+    ch.input.connect(ch.drive).connect(ch.low).connect(ch.mid).connect(ch.high).connect(ch.fader).connect(ch.pan).connect(this.bus);
     ch.pan.connect(ch.reverb).connect(this.reverbIn);
     ch.pan.connect(ch.delay).connect(this.delayIn);
     ch.pan.connect(ch.meter);
@@ -145,6 +174,16 @@ export class AudioEngine {
       set(ch.pan.pan, tr.pan);
       set(ch.reverb.gain, tr.sends.reverb);
       set(ch.delay.gain, tr.sends.delay * 0.8);
+      const fx = tr.fx || {};
+      const drive = fx.drive || 0;
+      if (Math.abs(drive - ch.driveAmount) > 1e-4) {
+        ch.driveAmount = drive;
+        ch.drive.curve = drive > 0 ? driveCurve(drive) : null;
+        ch.drive.oversample = drive > 0 ? '4x' : 'none';
+      }
+      set(ch.low.gain, fx.low || 0);
+      set(ch.mid.gain, fx.mid || 0);
+      set(ch.high.gain, fx.high || 0);
     }
     for (const [id, ch] of this.channels) {
       if (!live.has(id)) { ch.input.disconnect(); ch.pan.disconnect(); this.channels.delete(id); }
@@ -193,6 +232,22 @@ export class AudioEngine {
     v.release(time + ev.len * stepDur * 0.98);
     this.voices.add(v);
     if (this.voices.size > 400) this.prune();
+  }
+
+  /** Metronome click (straight to the master, never into a track or an export). */
+  click(time, accent = false) {
+    const ctx = this.ctx;
+    const o = ctx.createOscillator();
+    const g = ctx.createGain();
+    o.frequency.value = accent ? 1760 : 1320;
+    g.gain.setValueAtTime(0, time);
+    g.gain.linearRampToValueAtTime(accent ? 0.45 : 0.28, time + 0.001);
+    g.gain.exponentialRampToValueAtTime(0.001, time + 0.045);
+    o.connect(g).connect(this.master);
+    o.start(time);
+    o.stop(time + 0.05);
+    this.voices.add({ end: time + 0.05, cancel: t => { try { o.stop(t); } catch { /* already stopped */ } } });
+    this.clicks = (this.clicks || 0) + 1;
   }
 
   /** Live input (on-screen keys, computer keyboard, MIDI). */

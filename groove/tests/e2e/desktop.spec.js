@@ -7,7 +7,9 @@ import { parseMidi, songToMidi } from '../../js/core/midi.js';
 import { collectEvents } from '../../js/core/schedule.js';
 import { songEndBar, audibleTrackIds } from '../../js/core/song.js';
 import { makeDemo } from '../../js/core/demos.js';
-import { freqToMidi } from '../../js/core/theory.js';
+import { freqToMidi, noteName } from '../../js/core/theory.js';
+import { encodeWav } from '../../js/core/wav.js';
+import { sing } from '../fixtures/sing.js';
 
 /** Every audible event of a song as comparable strings. */
 function signature(s) {
@@ -204,13 +206,21 @@ test('mixer: mute and solo change who is heard', async ({ page }) => {
   expect(gains.muted).toBe(4);
 });
 
-test('recording: keys played during playback land in the pattern', async ({ page }) => {
+test('recording: a bar of count-in clicks, then keys played land in the pattern', async ({ page }) => {
   await open(page);
   await page.locator('.thead', { hasText: '电钢' }).click();
   await page.getByRole('button', { name: '新建', exact: true }).click();
   await page.locator('#record').click();
   await page.locator('#play').click();
-  await page.waitForTimeout(400);
+  const lead = await page.evaluate(() => {
+    const { app } = window.__groove;
+    return { wait: app.transport.anchor.t0 - app.ctx.currentTime, bar: 16 * app.transport.anchor.sd, clicks: app.engine.clicks };
+  });
+  expect(lead.clicks).toBe(4); // one bar of quarter-note clicks
+  expect(Math.abs(lead.wait - lead.bar)).toBeLessThan(0.1);
+  // A key pressed during the count-in is heard but not written.
+  await page.keyboard.press('d');
+  await page.waitForFunction(() => { const { app } = window.__groove; return app.ctx.currentTime > app.transport.anchor.t0 + 0.4; });
   await page.keyboard.down('a'); // C4
   await page.waitForTimeout(450);
   await page.keyboard.up('a');
@@ -454,4 +464,124 @@ test('chord brush: one click writes a chord built from the key, a drag lengthens
   expect((await selected(page)).pattern.notes.filter(n => n.step === 8).map(n => n.pitch)).toEqual([64, 67, 71, 74]);
   await page.locator('#undo').click();
   expect((await selected(page)).pattern.notes).toHaveLength(3);
+});
+
+// ---------------------------------------------------------------- v3: metronome, effects, hum
+
+test('metronome: the button clicks every beat while playing, and is remembered', async ({ page }) => {
+  const problems = trackErrors(page);
+  await open(page);
+  const metro = page.getByRole('button', { name: '节拍器' });
+  await expect(metro).toHaveAttribute('aria-pressed', 'false');
+  await page.locator('#play').click();
+  await page.waitForTimeout(700);
+  expect(await page.evaluate(() => window.__groove.app.engine.clicks || 0)).toBe(0);
+  await page.locator('#play').click();
+  await metro.click();
+  await expect(metro).toHaveAttribute('aria-pressed', 'true');
+  await page.locator('#play').click();
+  await page.waitForFunction(() => { const { app } = window.__groove; return app.ctx.currentTime > app.transport.anchor.t0 + 1.9; });
+  const { clicks, beat, elapsed } = await page.evaluate(() => {
+    const { app } = window.__groove;
+    return { clicks: app.engine.clicks, beat: 4 * app.transport.anchor.sd, elapsed: app.ctx.currentTime - app.transport.anchor.t0 };
+  });
+  await page.locator('#play').click();
+  // Every beat so far, plus any within the scheduler's lookahead (0.12 s).
+  expect(clicks).toBeGreaterThanOrEqual(Math.floor(elapsed / beat) + 1);
+  expect(clicks).toBeLessThanOrEqual(Math.floor((elapsed + 0.12) / beat) + 1);
+  await page.reload();
+  await page.waitForFunction(() => window.__groove);
+  await expect(page.getByRole('button', { name: '节拍器' })).toHaveAttribute('aria-pressed', 'true');
+  expectNoProblems(problems);
+});
+
+test('effects: knobs in the sound panel edit the track; reset puts them back', async ({ page }) => {
+  await open(page);
+  await page.locator('.thead', { hasText: '贝斯' }).click();
+  await page.locator('.panel-tabs [data-tab="sound"]').click();
+  const card = page.locator('.card.fx');
+  await card.getByLabel('失真').fill('0.6');
+  await card.getByLabel('高音').fill('-9');
+  await expect(card.locator('output').nth(3)).toHaveText('-9.0dB');
+  expect((await song(page)).tracks[1].fx).toEqual({ drive: 0.6, low: 0, mid: 0, high: -9 });
+  await card.getByRole('button', { name: '复位' }).click();
+  expect((await song(page)).tracks[1].fx).toEqual({ drive: 0, low: 0, mid: 0, high: 0 });
+  await page.keyboard.press('Control+z');
+  expect((await song(page)).tracks[1].fx.drive).toBe(0.6);
+  // Drum tracks have them too.
+  await page.locator('.thead', { hasText: '鼓组' }).click();
+  await expect(page.locator('.card.fx')).toBeVisible();
+});
+
+test('offline render: drive adds overtones, the EQ cuts the band it should', async ({ page }) => {
+  await open(page);
+  // A pure 220 Hz sine through the drive: the 3rd harmonic appears.
+  const sine = fx => `m => { const s = m.createSong({ bpm: 120 }); const p = m.presetPatch('epiano');
+    p.fm.amount = 0; p.lfo.depth = 0; p.ampEnv = { a: 0.005, d: 0.1, s: 1, r: 0.05 };
+    const t = m.makeTrack('synth', { instrument: p, reverb: 0, delay: 0 }); t.fx = ${JSON.stringify(fx)};
+    m.addNote(t.patterns[0], { step: 0, len: 16, pitch: 57 }); m.placeClip(t, 0, t.patterns[0].id); s.tracks.push(t); return s; }`;
+  const harmonics = m => {
+    const size = 16384, mag = m.spectrum(m.x, size, Math.round(0.3 * m.sr));
+    const at = hz => { const i = Math.round(hz * size / m.sr); return Math.max(mag[i - 1], mag[i], mag[i + 1]); };
+    return { h1: at(220), h3: at(660), rms: m.rms(m.x, Math.round(0.3 * m.sr), Math.round(1.5 * m.sr)) };
+  };
+  const clean = await renderAndAnalyse(page, sine({ drive: 0, low: 0, mid: 0, high: 0 }), harmonics);
+  const driven = await renderAndAnalyse(page, sine({ drive: 0.8, low: 0, mid: 0, high: 0 }), harmonics);
+  const db = (a, b) => 20 * Math.log10(a / b);
+  expect(db(clean.h3, clean.h1)).toBeLessThan(-40);
+  expect(db(driven.h3, driven.h1)).toBeGreaterThan(-15);
+  // ... without a big jump in loudness.
+  expect(Math.abs(db(driven.rms, clean.rms))).toBeLessThan(6);
+
+  // A bright square wave: cutting the highs takes 4.5 kHz and up down, the lows stay.
+  const square = fx => `m => { const s = m.createSong({ bpm: 120 }); const p = m.presetPatch('chip'); p.ampEnv = { a: 0.005, d: 0.1, s: 1, r: 0.05 };
+    const t = m.makeTrack('synth', { instrument: p, reverb: 0, delay: 0 }); t.fx = ${JSON.stringify(fx)};
+    m.addNote(t.patterns[0], { step: 0, len: 16, pitch: 45 }); m.placeClip(t, 0, t.patterns[0].id); s.tracks.push(t); return s; }`;
+  const bands = m => {
+    const size = 16384, mag = m.spectrum(m.x, size, Math.round(0.3 * m.sr));
+    const band = (lo, hi) => { let e = 0; for (let i = Math.round(lo * size / m.sr); i < Math.round(hi * size / m.sr); i++) e += mag[i] ** 2; return Math.sqrt(e); };
+    return { low: band(80, 150), high: band(6000, 12000) };
+  };
+  const flat = await renderAndAnalyse(page, square({ drive: 0, low: 0, mid: 0, high: 0 }), bands);
+  const dark = await renderAndAnalyse(page, square({ drive: 0, low: 0, mid: 0, high: -15 }), bands);
+  const thin = await renderAndAnalyse(page, square({ drive: 0, low: -15, mid: 0, high: 0 }), bands);
+  expect(db(dark.high, flat.high)).toBeLessThan(-12);
+  expect(Math.abs(db(dark.low, flat.low))).toBeLessThan(1.5);
+  expect(db(thin.low, flat.low)).toBeLessThan(-10);
+  expect(Math.abs(db(thin.high, flat.high))).toBeLessThan(1.5);
+});
+
+test('hum: a recording of singing, opened as a file, becomes the notes of the pattern', async ({ page }, info) => {
+  const problems = trackErrors(page);
+  await open(page);
+  const { bpm, root } = await page.evaluate(() => ({ bpm: window.__groove.app.song.bpm, root: window.__groove.app.song.key.root }));
+  const sd = 60 / bpm / 4;
+  // root, 3rd-ish, 5th of the key, sung a little late and released early, with silence before.
+  const base = 60 + root - (root > 6 ? 12 : 0);
+  const mel = [[base, 0, 4], [base + 7, 4, 4], [base + 5, 8, 2], [base + 7, 10, 2], [base, 12, 4]];
+  const x = sing(mel.map(([midi, s, l]) => ({ midi, start: 0.6 + s * sd + 0.015, dur: l * sd - 0.05 })));
+  const file = info.outputPath('melody.wav');
+  fs.writeFileSync(file, Buffer.from(encodeWav([x], 44100)));
+
+  await page.locator('.thead', { hasText: '电钢' }).click();
+  await page.getByRole('button', { name: '新建', exact: true }).click();
+  await page.getByRole('button', { name: '哼唱' }).click();
+  const dlg = page.locator('dialog#hum');
+  await expect(dlg).toBeVisible();
+  await expect(dlg.locator('#hum-target')).toContainText('电钢');
+  await dlg.locator('#hum-file-input').setInputFiles(file);
+  await expect(dlg.locator('#hum-status')).toContainText('听出 5 个音');
+  const notes = (await selected(page)).pattern.notes.map(n => [n.step, n.len, n.pitch]);
+  expect(notes).toEqual(mel.map(([p, s, l]) => [s, l, p]));
+  await dlg.getByRole('button', { name: '关闭' }).click();
+  await page.locator('#undo').click();
+  expect((await selected(page)).pattern.notes).toEqual([]);
+  // Not audio at all: a clear message, nothing written.
+  await page.getByRole('button', { name: '哼唱' }).click();
+  const junk = info.outputPath('junk.wav');
+  fs.writeFileSync(junk, 'definitely not audio');
+  await dlg.locator('#hum-file-input').setInputFiles(junk);
+  await expect(dlg.locator('#hum-status')).toContainText('无法读取');
+  expect((await selected(page)).pattern.notes).toEqual([]);
+  expectNoProblems(problems.filter(p => !/decod|EncodingError/i.test(p)));
 });

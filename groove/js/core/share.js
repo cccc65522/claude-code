@@ -36,6 +36,8 @@ function packTrack(t) {
     s: [r2(t.sends.reverb), r2(t.sends.delay)],
     x: (t.mute ? 1 : 0) | (t.solo ? 2 : 0)
   };
+  const fx = t.fx;
+  if (fx && (fx.drive || fx.low || fx.mid || fx.high)) out.f = [r2(fx.drive), r2(fx.low), r2(fx.mid), r2(fx.high)];
   if (t.kind === 'drums') {
     const kit = {};
     const def = defaultKit();
@@ -122,6 +124,7 @@ function unpackTrack(t) {
     volume: t.v,
     pan: t.p,
     sends: { reverb: t.s?.[0], delay: t.s?.[1] },
+    fx: Array.isArray(t.f) ? { drive: t.f[0], low: t.f[1], mid: t.f[2], high: t.f[3] } : undefined,
     mute: !!(t.x & 1),
     solo: !!(t.x & 2),
     patterns,

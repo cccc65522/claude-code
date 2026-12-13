@@ -148,3 +148,27 @@ test('share dialog and arpeggiator fit the phone; the chord brush works by tap',
   expect(await noSideScroll(page)).toBeLessThanOrEqual(0);
   expectNoProblems(problems);
 });
+
+test('metronome, effects and the hum dialog fit the phone', async ({ page }) => {
+  const problems = trackErrors(page);
+  await open(page);
+  await expect(page.getByRole('button', { name: '节拍器' })).toBeInViewport();
+  await page.getByRole('button', { name: '节拍器' }).tap();
+  await expect(page.getByRole('button', { name: '节拍器' })).toHaveAttribute('aria-pressed', 'true');
+  await page.locator('.thead .tname', { hasText: '电钢' }).tap();
+  await page.locator('.bottom-nav [data-view="sound"]').tap();
+  const fx = page.locator('.card.fx');
+  await fx.scrollIntoViewIfNeeded();
+  await fx.getByLabel('低音').fill('6');
+  expect((await song(page)).tracks.find(t => t.name === '电钢').fx.low).toBe(6);
+  const box = await fx.boundingBox();
+  expect(box.x + box.width).toBeLessThanOrEqual(await page.evaluate(() => innerWidth));
+  await page.locator('.bottom-nav [data-view="edit"]').tap();
+  await page.getByRole('button', { name: '哼唱' }).tap();
+  const dlg = page.locator('dialog#hum');
+  for (const name of ['开始', '用音频文件…', '关闭']) await expect(dlg.getByRole('button', { name })).toBeInViewport();
+  await dlg.getByRole('button', { name: '关闭' }).tap();
+  await expect(dlg).toBeHidden();
+  expect(await noSideScroll(page)).toBeLessThanOrEqual(0);
+  expectNoProblems(problems);
+});
