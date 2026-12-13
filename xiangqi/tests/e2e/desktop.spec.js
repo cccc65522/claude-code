@@ -336,3 +336,34 @@ test('set up a position, get told what is wrong, then play from it', async ({ pa
   expect(fen).toBe('3k5/9/9/9/9/R8/9/9/9/4K4 b - - 0 1');
   expectNoProblems(problems);
 });
+
+test('draw offers: too early is refused, later the other player can accept', async ({ page }) => {
+  const problems = trackErrors(page);
+  await open(page);
+  await start(page, { mode: 'ai', humanSide: 0, levelId: 'novice' });
+  await page.click('[data-cmd=draw]');
+  await expect(page.locator('#toast')).toContainText('前 15 回合不能求和');
+  await start(page, { mode: 'pvp' });
+  // Play 15 moves each without ending the game (seeded random legal moves).
+  await page.evaluate(() => {
+    const { app, board } = window.__xq;
+    let seed = 3;
+    const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    while (app.game.records.length < 30) {
+      const ms = app.game.legalMoves();
+      const quiet = ms.filter(m => !app.game.pos.squares[m >> 8]);
+      app.game.play((quiet.length ? quiet : ms)[Math.floor(rnd() * (quiet.length || ms.length))]);
+      if (app.game.result) throw new Error('game ended early');
+    }
+    board.setPosition(app.game.pos, { animate: false });
+  });
+  await page.click('[data-cmd=draw]');
+  await expect(page.locator('.modal h2')).toHaveText('红方提议和棋');
+  await page.getByRole('button', { name: '同意', exact: true }).click();
+  await expect(page.locator('.modal')).toContainText('和棋（双方议和）');
+  await page.getByRole('button', { name: '再来一局' }).click();
+  await page.click('[data-cmd=menu]');
+  await page.getByRole('menuitem', { name: '历史对局' }).click();
+  await expect(page.locator('.history-item').first()).toContainText('双方议和');
+  expectNoProblems(problems);
+});

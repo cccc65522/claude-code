@@ -231,7 +231,7 @@ button { cursor: pointer; }
 @keyframes pop { from { transform: translate(-50%, -50%) scale(0.7); opacity: 0; } }
 
 .controls, .review { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; width: var(--board-w); max-width: 100%; }
-.controls .btn { flex: 1 1 0; min-width: 64px; }
+.controls .btn { flex: 1 1 0; min-width: 48px; padding-left: 6px; padding-right: 6px; }
 .review { align-items: center; }
 .review-label { min-width: 110px; text-align: center; color: var(--muted); }
 

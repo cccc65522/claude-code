@@ -1,7 +1,7 @@
 // 弈 · 中国象棋 — app controller.
 
 import { Position, START_FEN, RED, BLACK, ROOK, sideOf, typeOf, src, dst, sideTag } from './engine/board.js';
-import { Game, SIDE_NAME, parseMovetext } from './engine/game.js';
+import { Game, SIDE_NAME, parseMovetext, drawOfferAllowed, engineAcceptsDraw } from './engine/game.js';
 import { toChinese, fromChinese, fromIccs, toIccs, pieceName } from './engine/notation.js';
 import { LEVELS, MATE, WIN } from './engine/search.js';
 import { bookMoves } from './engine/book.js';
@@ -32,6 +32,7 @@ const app = {
   clock: null,        // Clock while a timed game is on
   history: [],        // finished games, newest first (history.js)
   edit: null,         // { squares, side, tool } while setting up a position (摆棋)
+  drawRefusedAt: null, // ply count when a draw offer was last turned down
   puzzleId: null,
   solved: [],
   manualFlip: false,
@@ -300,10 +301,61 @@ async function resign() {
   gameOver();
 }
 
+async function offerDraw() {
+  const g = app.game;
+  if (g.result || !isLive() || app.mode === 'puzzle' || app.demo) return;
+  if (app.thinking) { toast('等电脑走完这步再求和'); return; }
+  const allowed = drawOfferAllowed(g.records.length, app.drawRefusedAt);
+  if (!allowed.ok) { toast(allowed.reason); return; }
+  if (app.mode === 'pvp') {
+    const offerer = g.side;
+    const yes = await dialog({
+      title: `${SIDE_NAME[offerer]}提议和棋`,
+      body: `<p>${SIDE_NAME[offerer ^ 1]}，同意和棋吗？</p>`,
+      buttons: [{ label: '不同意', value: false }, { label: '同意', value: true, primary: true }]
+    });
+    if (yes) agreeDraw();
+    else if (yes === false) { app.drawRefusedAt = g.records.length; toast(`${SIDE_NAME[offerer ^ 1]}不同意和棋`); }
+    return;
+  }
+  if (g.side !== app.humanSide) return;
+  const token = ++app.busyToken;
+  app.thinking = true;
+  render();
+  toast('电脑在考虑你的求和…');
+  try {
+    const res = await engine.think({ startFen: g.startFen, moves: g.records.map(r => r.iccs), level: { timeMs: 800, maxDepth: 64, noise: 0, book: false } });
+    if (token !== app.busyToken) return;
+    app.thinking = false;
+    const engineScore = -res.score; // the search scored the position for the human, who is to move
+    if (engineAcceptsDraw(engineScore)) {
+      toast('电脑同意了和棋');
+      agreeDraw();
+    } else {
+      app.drawRefusedAt = g.records.length;
+      render();
+      toast(`电脑拒绝了和棋：它觉得自己占优（${scoreText({ side: g.side, score: res.score, depth: res.depth })}）`, 3500);
+    }
+  } catch (e) {
+    if (token !== app.busyToken) return;
+    app.thinking = false;
+    render();
+  }
+}
+
+function agreeDraw() {
+  stopEngine();
+  app.game.agreeDraw();
+  save();
+  render();
+  gameOver();
+}
+
 function startGame({ mode = app.mode, humanSide = app.humanSide, levelId = app.levelId, fen = START_FEN, puzzleId = null, timeId = app.timeId } = {}) {
   stopEngine();
   app.demo = false;
   app.edit = null;
+  app.drawRefusedAt = null;
   Object.assign(app, { mode, humanSide, levelId, puzzleId, timeId, reviewIndex: null, selected: null, hint: 0, info: null, opening: '' });
   const tc = TIME_CONTROLS.find(t => t.id === timeId);
   app.clock = mode !== 'puzzle' && tc && tc.base ? new Clock(tc) : null;
@@ -1107,6 +1159,7 @@ function render(animateMv = 0) {
   ctl.querySelector('[data-cmd=move-now]').hidden = !(app.thinking && app.mode !== 'pvp' && app.game.side === engineSide());
   ctl.querySelector('[data-cmd=hint]').hidden = app.thinking && app.game.side === engineSide();
   ctl.querySelector('[data-cmd=resign]').hidden = app.mode === 'puzzle';
+  ctl.querySelector('[data-cmd=draw]').hidden = app.mode === 'puzzle' || (app.thinking && app.game.side === engineSide());
   ctl.querySelector('[data-cmd=undo]').disabled = !app.game.records.length || app.demo;
   $('move-input').hidden = !live;
 }
@@ -1128,6 +1181,7 @@ const COMMANDS = {
   puzzles: () => puzzlesDialog(),
   menu: el => moreMenu(el),
   undo, hint, flip, resign,
+  draw: () => offerDraw(),
   'move-now': moveNow,
   'review-first': () => { if (isLive()) enterReview(-1); else { app.reviewIndex = -1; render(); } },
   'review-prev': () => reviewStep(-1),

@@ -181,4 +181,23 @@ export function parseMovetext(text) {
   return { game };
 }
 
+// Draw offers (求和). The computer takes a draw when it isn't better: `score` is its own
+// evaluation in centipawns. Offers count only after the opening, and not again right
+// after one was turned down.
+export const DRAW_MIN_PLIES = 30;     // 15 moves each
+export const DRAW_RETRY_PLIES = 10;   // 5 more moves each after a refusal
+export const DRAW_ACCEPT_BELOW = 50;  // half a pawn
+
+export function drawOfferAllowed(plies, lastRefusedAt = null) {
+  if (plies < DRAW_MIN_PLIES) return { ok: false, reason: `前 ${DRAW_MIN_PLIES / 2} 回合不能求和` };
+  if (lastRefusedAt !== null && plies - lastRefusedAt < DRAW_RETRY_PLIES) {
+    return { ok: false, reason: `刚被拒绝过，再走 ${Math.ceil((DRAW_RETRY_PLIES - (plies - lastRefusedAt)) / 2)} 回合才能再提` };
+  }
+  return { ok: true };
+}
+
+export function engineAcceptsDraw(score) {
+  return score < DRAW_ACCEPT_BELOW;
+}
+
 export { sideOf, src, dst };
