@@ -14,7 +14,7 @@
 | 方块小镇 | [打开](https://cccc65522.github.io/claude-code/voxel-world/) | 3D 方块世界，挖、放、合成、种地，有生存和创造模式 | 是 |
 | 造物 | [打开](https://cccc65522.github.io/claude-code/physics/) | 2D 物理沙盒，画东西、连机关、倒水，还能闯关 | 是 |
 | 门道 | [打开](https://cccc65522.github.io/claude-code/logic-lab/) | 数字电路实验台：逻辑门、触发器、自定义芯片、真值表、波形 | 是 |
-| 律动 | [打开](https://cccc65522.github.io/claude-code/groove/) | 音乐工作室：鼓机、钢琴卷帘、合成器、琶音器、编曲混音，声音全由代码合成；能导出 WAV、导入导出 MIDI、用链接分享曲子 | 是 |
+| 律动 | [打开](https://cccc65522.github.io/claude-code/groove/) | 音乐工作室：鼓机、钢琴卷帘、合成器、琶音器、编曲混音，声音全由代码合成；对着麦克风哼唱就能变成音符；有节拍器和每轨效果器；能导出 WAV、导入导出 MIDI、用链接分享曲子 | 是 |
 
 “离线可用”指打开过一次以后，没有网络也能再打开。
 

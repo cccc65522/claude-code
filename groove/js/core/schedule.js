@@ -98,9 +98,10 @@ export class Transport {
    * @param {() => number} o.now       audio clock in seconds
    * @param {(ev, time, stepDur) => void} o.onEvent
    * @param {() => void} [o.onEnd]     reached the end of an unlooped song
+   * @param {(step, time) => void} [o.onBeat] every quarter note (for the metronome)
    */
-  constructor({ getSong, now, onEvent, onEnd = () => {}, lookahead = 0.12 }) {
-    Object.assign(this, { getSong, now, onEvent, onEnd, lookahead });
+  constructor({ getSong, now, onEvent, onEnd = () => {}, onBeat = null, lookahead = 0.12 }) {
+    Object.assign(this, { getSong, now, onEvent, onEnd, onBeat, lookahead });
     this.playing = false;
     this.anchor = null;
     this.prevAnchor = null;
@@ -182,10 +183,14 @@ export class Transport {
         segEnd = Math.min(u1, seamU);
       }
       const sEnd = s + (segEnd - u);
-      for (const ev of collectEvents(song, s, Math.min(sEnd, a.loop ? Infinity : this.endStep))) {
+      const limit = Math.min(sEnd, a.loop ? Infinity : this.endStep);
+      for (const ev of collectEvents(song, s, limit)) {
         const evU = u + (ev.step - s);
         const time = a.t0 + (evU + swingOffset(ev.step, song.swing)) * a.sd;
         this.onEvent(ev, time, a.sd);
+      }
+      if (this.onBeat) {
+        for (let b = Math.ceil(s / 4) * 4; b < limit; b += 4) this.onBeat(b, a.t0 + (u + (b - s)) * a.sd);
       }
       if (segEnd === u) break; // safety: no progress possible
       u = segEnd;

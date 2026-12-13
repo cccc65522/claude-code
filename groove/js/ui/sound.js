@@ -2,7 +2,7 @@
 
 import { h } from './dom.js';
 import { PRESETS, presetPatch, presetKeyOf, WAVES, WAVE_NAMES, FILTER_TYPES, LFO_TARGETS } from '../core/patches.js';
-import { DRUM_ROWS, TRACK_COLORS, moveTrack } from '../core/song.js';
+import { DRUM_ROWS, TRACK_COLORS, moveTrack, defaultFx } from '../core/song.js';
 import { envAt } from '../audio/synth.js';
 import { ARP_MODES, ARP_RATES } from '../core/arp.js';
 
@@ -13,7 +13,8 @@ const fmt = {
   st: v => `${v > 0 ? '+' : ''}${Math.round(v)}`,
   ct: v => `${v > 0 ? '+' : ''}${Math.round(v)}¢`,
   x: v => v.toFixed(2),
-  oct: v => `${v > 0 ? '+' : ''}${v}`
+  oct: v => `${v > 0 ? '+' : ''}${v}`,
+  db: v => `${v > 0 ? '+' : ''}${v.toFixed(1)}dB`
 };
 
 /**
@@ -95,9 +96,10 @@ export class SoundView {
     const wrap = h('div.sound');
     wrap.append(this.trackCard(track));
     if (track.kind === 'drums') {
+      wrap.append(this.fxCard(track));
       for (const row of DRUM_ROWS) wrap.append(this.drumCard(track, row));
     } else {
-      wrap.append(this.presetCard(track), this.arpCard(track));
+      wrap.append(this.presetCard(track), this.fxCard(track), this.arpCard(track));
       const p = track.instrument;
       if (p.type === 'pluck') {
         wrap.append(h('div.card', h('h3', '拨弦模型（Karplus-Strong）'),
@@ -145,6 +147,20 @@ export class SoundView {
     h('option', { value: '', selected: !cur }, cur ? '— 选择预设 —' : '（已修改）'),
     Object.entries(PRESETS).map(([k, v]) => h('option', { value: k, selected: k === cur }, `${v.name}${v.patch.type === 'pluck' ? ' · 物理建模' : ''}`)));
     return h('div.card.wide', h('h3', '音色预设', h('button.chip', { onclick: () => app.audition(track, 60, 0.8, 0.6) }, '试听')), h('div.trow', sel));
+  }
+
+  fxCard(track) {
+    const { app } = this;
+    const fx = track.fx;
+    return h('div.card.fx',
+      h('h3', '效果器', h('button.chip', {
+        onclick: () => app.change(() => { track.fx = defaultFx(); })
+      }, '复位')),
+      knob(app, '失真', fx, 'drive', { min: 0, max: 1, format: fmt.pct }),
+      knob(app, '低音', fx, 'low', { min: -15, max: 15, step: 0.5, format: fmt.db }),
+      knob(app, '中音', fx, 'mid', { min: -15, max: 15, step: 0.5, format: fmt.db }),
+      knob(app, '高音', fx, 'high', { min: -15, max: 15, step: 0.5, format: fmt.db }),
+      h('p.note', '失真让声音更脏更厚；三段均衡分别在 220Hz 以下、1.1kHz 附近和 4.5kHz 以上提升或削减。'));
   }
 
   arpCard(track) {
