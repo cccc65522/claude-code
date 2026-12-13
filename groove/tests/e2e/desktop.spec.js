@@ -3,6 +3,19 @@ import fs from 'node:fs';
 import { trackErrors, expectNoProblems, open, song, selected, rollPoint, revealRoll, renderAndAnalyse } from './helpers.js';
 import { decodeWav } from '../../js/core/wav.js';
 import { rms } from '../../js/core/analysis.js';
+import { parseMidi, songToMidi } from '../../js/core/midi.js';
+import { collectEvents } from '../../js/core/schedule.js';
+import { songEndBar, audibleTrackIds } from '../../js/core/song.js';
+import { makeDemo } from '../../js/core/demos.js';
+import { freqToMidi } from '../../js/core/theory.js';
+
+/** Every audible event of a song as comparable strings. */
+function signature(s) {
+  const aud = audibleTrackIds(s);
+  const names = new Map(s.tracks.map(t => [t.id, t.name]));
+  return collectEvents(s, 0, songEndBar(s) * 16).filter(e => aud.has(e.track))
+    .map(e => `${names.get(e.track)}|${e.step}|${e.type === 'drum' ? e.row : `${e.pitch}/${e.len}`}|${Math.round(e.vel * 100)}`).sort();
+}
 
 test.beforeEach(({}, info) => {
   test.skip(info.project.name !== 'desktop', 'mouse and keyboard tests');
@@ -296,4 +309,149 @@ test('saving and reopening a project file', async ({ page }) => {
   await page.locator('#file-input').setInputFiles({ name: 'song.groove.json', mimeType: 'application/json', buffer: fs.readFileSync(path) });
   await expect(page.locator('#bpm')).toHaveValue('84');
   await expect(page.locator('.thead')).toHaveCount(5);
+});
+
+// ---------------------------------------------------------------- MIDI files, share links, arpeggiator, chord brush
+
+test('MIDI: export writes a Standard MIDI File that imports back note for note (and undo brings back what was there)', async ({ page }) => {
+  const problems = trackErrors(page);
+  await open(page);
+  const before = await song(page);
+  await page.locator('#menu-btn').click();
+  const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('menuitem', { name: '导出 MIDI 文件' }).click()]);
+  const bytes = fs.readFileSync(await download.path());
+  const midi = parseMidi(new Uint8Array(bytes));
+  expect(midi.format).toBe(1);
+  expect(midi.tracks).toHaveLength(1 + before.tracks.length);
+
+  await page.locator('#menu-btn').click();
+  await page.getByRole('menuitem', { name: '霓虹 · 合成器浪潮' }).click();
+  await expect(page.locator('#bpm')).toHaveValue('112');
+  await page.locator('#midi-input').setInputFiles({ name: 'night.mid', mimeType: 'audio/midi', buffer: bytes });
+  await expect(page.locator('#toast')).toContainText('已导入「夜行」：5 条音轨');
+  const after = await song(page);
+  expect(after.bpm).toBe(84);
+  expect(after.swing).toBe(before.swing);
+  expect(signature(after)).toEqual(signature(before));
+  await expect(page.locator('.thead')).toHaveCount(5);
+
+  await page.locator('#undo').click();
+  await expect(page.locator('#bpm')).toHaveValue('112');
+  expectNoProblems(problems);
+});
+
+test('MIDI: dropping a .mid file on the page imports it; a broken file says why', async ({ page }) => {
+  await open(page);
+  const bytes = Array.from(songToMidi(makeDemo('landscape')));
+  await page.evaluate(bytes => {
+    const dt = new DataTransfer();
+    dt.items.add(new File([new Uint8Array(bytes)], 'shanshui.mid', { type: 'audio/midi' }));
+    window.dispatchEvent(new DragEvent('dragover', { dataTransfer: dt, cancelable: true }));
+    window.__droppingShown = document.body.classList.contains('dropping');
+    window.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, cancelable: true }));
+  }, bytes);
+  expect(await page.evaluate(() => window.__droppingShown)).toBe(true);
+  await expect(page.locator('#bpm')).toHaveValue('72');
+  await expect(page.locator('body')).not.toHaveClass(/dropping/);
+  expect((await song(page)).tracks.map(t => t.name)).toEqual(['古筝', '拨弦', '钟琴', '鼓组', '弦乐']);
+
+  await page.locator('#midi-input').setInputFiles({ name: 'bad.mid', mimeType: 'audio/midi', buffer: Buffer.from('MThd not really') });
+  await expect(page.locator('#toast')).toContainText('无法导入');
+  await expect(page.locator('#bpm')).toHaveValue('72');
+});
+
+test('share link: copy it, open it in a fresh browser, get the same song', async ({ page, browser }) => {
+  const problems = trackErrors(page);
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await open(page);
+  await page.evaluate(() => window.__groove.app.change(s => {
+    s.title = '分享测试';
+    s.bpm = 97;
+    const t = s.tracks.find(x => x.name === '电钢');
+    t.arp.on = true;
+    t.arp.rate = '16t';
+  }));
+  const before = await song(page);
+  await page.locator('#menu-btn').click();
+  await page.getByRole('menuitem', { name: '分享链接…' }).click();
+  await expect(page.locator('#share')).toBeVisible();
+  const url = await page.locator('#share-url').inputValue();
+  expect(url).toMatch(/\/#s=z[A-Za-z0-9_-]+$/);
+  expect(url.length).toBeLessThan(2500);
+  await page.locator('#share-copy').click();
+  await expect(page.locator('#toast')).toHaveText('链接已复制');
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(url);
+  await page.getByRole('button', { name: '关闭' }).click();
+  await expect(page.locator('#share')).toBeHidden();
+
+  const other = await browser.newContext();
+  const friend = await other.newPage();
+  const friendProblems = trackErrors(friend);
+  await friend.goto(url);
+  await friend.waitForFunction(() => window.__groove?.app.song.title === '分享测试');
+  const got = await song(friend);
+  expect(got.bpm).toBe(97);
+  expect(signature(got)).toEqual(signature(before));
+  expect(got.tracks.find(t => t.name === '电钢').arp).toEqual(before.tracks.find(t => t.name === '电钢').arp);
+  expect(await friend.evaluate(() => location.hash)).toBe('');
+  await expect(friend.locator('#toast')).toContainText('已打开分享的「分享测试」');
+  // Their own song is one undo away.
+  await friend.locator('#undo').click();
+  await expect(friend.locator('#bpm')).toHaveValue('84');
+  // A link cut short by a chat app explains itself.
+  await friend.goto(url.slice(0, url.length - 200));
+  await expect(friend.locator('#toast')).toContainText('链接');
+  expectNoProblems(friendProblems);
+  await other.close();
+  expectNoProblems(problems);
+});
+
+test('arpeggiator: turned on in the sound panel, a held chord plays one rising note per 8th', async ({ page }) => {
+  const problems = trackErrors(page);
+  await open(page);
+  await page.locator('.thead', { hasText: '电钢' }).click();
+  await page.getByRole('tab', { name: '音色' }).click();
+  await page.getByRole('button', { name: '打开琶音器' }).click();
+  const card = page.locator('.card.arp');
+  await card.getByLabel('速度').selectOption('8');
+  await card.getByLabel('音域').selectOption('2');
+  await expect(card.getByRole('button', { name: '关闭琶音器' })).toHaveText('已开启');
+  const arp = (await song(page)).tracks.find(t => t.name === '电钢').arp;
+  expect(arp).toMatchObject({ on: true, rate: '8', octaves: 2 });
+  await page.getByRole('tab', { name: '编辑' }).click();
+  await expect(page.locator('.roll-canvas')).toBeVisible();
+
+  const res = await renderAndAnalyse(page,
+    `m => { const s = m.createSong({ bpm: 120 }); const t = m.makeTrack('synth', { instrument: m.presetPatch('chip'), reverb: 0 });
+            t.arp = { on: true, mode: 'up', rate: '8', octaves: 1, gate: 0.8 };
+            for (const p of [57, 60, 64]) m.addNote(t.patterns[0], { step: 0, len: 16, pitch: p });
+            m.placeClip(t, 0, t.patterns[0].id); s.tracks.push(t); return s; }`,
+    m => {
+      const on = m.detectOnsets(m.x, m.sr);
+      return { on, hz: on.map(t => m.detectPitch(m.x, m.sr, { offset: Math.round((t + 0.03) * m.sr), size: 2048 })) };
+    });
+  expect(res.on).toHaveLength(8);
+  res.on.slice(1).forEach((t, i) => expect(Math.abs(t - res.on[i] - 0.25)).toBeLessThan(0.006));
+  expect(res.hz.map(f => Math.round(freqToMidi(f)))).toEqual([57, 60, 64, 57, 60, 64, 57, 60]);
+  expectNoProblems(problems);
+});
+
+test('chord brush: one click writes a chord built from the key, a drag lengthens all of it', async ({ page }) => {
+  await open(page);
+  await page.locator('.thead', { hasText: '电钢' }).click();
+  await page.getByRole('button', { name: '新建', exact: true }).click();
+  await page.getByLabel('画笔').selectOption('triad');
+  await revealRoll(page, 0, 62);
+  const p0 = await rollPoint(page, 0, 62), p1 = await rollPoint(page, 3, 62); // D in A minor -> D F A
+  await page.mouse.move(p0.x, p0.y);
+  await page.mouse.down();
+  await page.mouse.move(p1.x, p1.y, { steps: 4 });
+  await page.mouse.up();
+  expect((await selected(page)).pattern.notes.map(n => [n.pitch, n.len])).toEqual([[62, 4], [65, 4], [69, 4]]);
+  await page.getByLabel('画笔').selectOption('seventh');
+  const q = await rollPoint(page, 8, 64); // E -> E G B D
+  await page.mouse.click(q.x, q.y);
+  expect((await selected(page)).pattern.notes.filter(n => n.step === 8).map(n => n.pitch)).toEqual([64, 67, 71, 74]);
+  await page.locator('#undo').click();
+  expect((await selected(page)).pattern.notes).toHaveLength(3);
 });

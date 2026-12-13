@@ -4,9 +4,9 @@
 import { h, $, toast } from './dom.js';
 import { DRUM_ROWS, STEPS_PER_BAR, addNote, clipAt, patternSteps, setStep, ACCENT } from '../core/song.js';
 import { isBlackKey, noteName } from '../core/theory.js';
+import { GM_DRUMS } from '../core/midi.js';
 
 // Computer keys -> semitone offset from the base octave (a piano-like layout on the home row).
-const GM_DRUMS = { 35: 'kick', 36: 'kick', 37: 'rim', 38: 'snare', 40: 'snare', 39: 'clap', 42: 'hatClosed', 44: 'hatClosed', 46: 'hatOpen', 41: 'tom', 43: 'tom', 45: 'tom', 47: 'tom', 48: 'tom', 50: 'tom', 56: 'cowbell' };
 const KEYMAP = { a: 0, w: 1, s: 2, e: 3, d: 4, f: 5, t: 6, g: 7, y: 8, h: 9, u: 10, j: 11, k: 12, o: 13, l: 14, p: 15, ';': 16 };
 
 export class Keyboard {

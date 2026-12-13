@@ -90,6 +90,7 @@ body.recording.playing .tbtn.rec svg { animation: blink 1s steps(2) infinite; }
 .menu {
   position: absolute; right: 12px; top: calc(100% + 6px);
   width: 250px; padding: 8px; border-radius: 12px;
+  max-height: calc(100dvh - 80px); overflow-y: auto; overscroll-behavior: contain;
   background: var(--panel-2); border: 1px solid var(--line-2);
   box-shadow: 0 18px 40px rgba(0, 0, 0, .5);
   display: flex; flex-direction: column; gap: 2px; z-index: 50;
@@ -225,6 +226,7 @@ body[data-tab="edit"] .view-edit, body[data-tab="sound"] .view-sound, body[data-
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 12px; }
 .card h3 { margin: 0 0 8px; font-size: 13px; color: var(--muted); font-weight: 600; display: flex; align-items: center; gap: 8px; }
 .card h3 .chip { margin-left: auto; }
+.card .note { color: var(--faint); font-size: 12px; margin: 8px 0 0; }
 .knob { display: grid; grid-template-columns: 68px 1fr 52px; align-items: center; gap: 8px; margin: 6px 0; font-size: 12px; color: var(--muted); }
 .knob output { text-align: right; color: var(--text); font-variant-numeric: tabular-nums; font-size: 12px; }
 .knob select { max-width: none; }
@@ -287,6 +289,19 @@ input[type=range] { width: 100%; accent-color: var(--accent); height: 22px; }
 .help::backdrop { background: rgba(0, 0, 0, .6); }
 .help h2 { margin-top: 0; }
 .help li { margin: 6px 0; color: #cfcddb; }
+.share textarea {
+  width: 100%; resize: none; border-radius: 8px; border: 1px solid var(--line-2); background: var(--bg);
+  color: var(--muted); padding: 8px 10px; font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; word-break: break-all;
+}
+.share-size { color: var(--faint); font-size: 12px; margin: 6px 0 14px; }
+.share-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.share-actions form { margin: 0 0 0 auto; }
+.share-actions button:not(.primary) { padding: 8px 14px; border-radius: 8px; border: 1px solid var(--line-2); background: var(--panel-2); }
+body.dropping::after {
+  content: "松手导入 MIDI 或工程文件"; position: fixed; inset: 12px; z-index: 90; pointer-events: none;
+  display: grid; place-items: center; font-size: 20px; color: var(--accent);
+  border: 2px dashed var(--accent); border-radius: 16px; background: rgba(18, 17, 24, .82);
+}
 
 @media (hover: none) {
   .tbtn:hover, .chip:hover { border-color: var(--line-2); }
@@ -341,7 +356,7 @@ input[type=range] { width: 100%; accent-color: var(--accent); height: 22px; }
   }
   .bottom-nav svg { width: 22px; height: 22px; }
   .bottom-nav button[aria-current="page"], .bottom-nav .keys-toggle[aria-pressed="true"] { color: var(--accent); }
-  .menu { right: 8px; left: 8px; width: auto; }
+  .menu { right: 8px; left: 8px; width: auto; max-height: calc(100dvh - 150px - var(--safe-b)); }
   .sound { grid-template-columns: 1fr; }
   /* Editor tools stay on one swipeable row so the grid keeps the screen. */
   .ebar { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding: 6px 8px; }
