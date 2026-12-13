@@ -206,7 +206,20 @@ test('opening book lines are all legal and give choices at the root', () => {
   const rnd = seeded(9);
   const picks = new Set(Array.from({ length: 50 }, () => toChinese(new Position(), pickBookMove(new Position(), rnd).mv)));
   assert.ok(picks.size >= 3, 'weighted random choice varies');
-  assert.equal(LINES.length, 13);
+  assert.equal(LINES.length, 28);
+  // Each line added later (index 13 on) is recognised by its own name at its last move.
+  // (Two of the first lines end in positions another line reaches too, so they're left out.)
+  for (const [name, line] of LINES.slice(13)) {
+    const p = new Position();
+    let last = '';
+    for (const t of line.split(' ')) {
+      const mv = fromChinese(p, t);
+      const e = bookMoves(p).find(x => x.mv === mv);
+      if (e) last = e.name;
+      p.makeMove(mv);
+    }
+    assert.equal(last, name);
+  }
 });
 
 test('the search finds proven mates in every puzzle, with the right length', () => {
