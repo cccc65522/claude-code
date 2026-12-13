@@ -16,6 +16,8 @@ import { PRESETS, presetPatch, presetKeyOf } from './core/patches.js';
 import { Transport } from './core/schedule.js';
 import { AudioEngine } from './audio/engine.js';
 import { renderSong, bufferToWav } from './audio/render.js';
+import { songToMidi, importMidi } from './core/midi.js';
+import { encodeShare, decodeShare, shareToken } from './core/share.js';
 
 const STORE = 'groove-song-v1';
 const MAX_TRACKS = 16;
@@ -29,6 +31,7 @@ class App {
     this.curPattern = new Map();
     this.noteLen = 2;
     this.snap = false;
+    this.brush = 'single';
     this.recording = false;
     this.startStep = 0;
     this.rollScroll = new Map();
@@ -48,6 +51,8 @@ class App {
     this.renderAll();
     this.frame = this.frame.bind(this);
     requestAnimationFrame(this.frame);
+    this.openShared();
+    window.addEventListener('hashchange', () => this.openShared());
   }
 
   // ------------------------------------------------------------------ state
@@ -305,6 +310,80 @@ class App {
     }
   }
 
+  /** A link with the whole song in its fragment. */
+  async share() {
+    let url;
+    try {
+      url = `${location.origin}${location.pathname}#s=${await encodeShare(this.song)}`;
+    } catch (err) {
+      console.error(err);
+      toast('生成链接失败');
+      return;
+    }
+    $('#share-url').value = url;
+    $('#share-size').textContent = url.length > 8000
+      ? `链接有 ${url.length} 个字符，比较长，有的聊天软件会截断它。也可以用「保存工程文件」发送。`
+      : `链接长度 ${url.length} 个字符。`;
+    const native = $('#share-native');
+    native.hidden = !navigator.share;
+    native.onclick = () => navigator.share({ title: `${this.song.title} · 律动`, url }).catch(() => {});
+    $('#share-copy').onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(url);
+        toast('链接已复制');
+      } catch {
+        const ta = $('#share-url');
+        ta.focus();
+        ta.select();
+        toast(document.execCommand?.('copy') ? '链接已复制' : '请长按链接手动复制');
+      }
+    };
+    $('#share').showModal();
+    $('#share-url').scrollTop = 0;
+  }
+
+  /** Opened from a share link: load the song in it (the previous song stays one undo away). */
+  async openShared() {
+    const token = shareToken(location.hash);
+    if (!token) return;
+    history.replaceState(null, '', location.pathname + location.search);
+    try {
+      const song = await decodeShare(token);
+      this.setSong(song, { message: `已打开分享的「${song.title}」，点 ▶ 播放（原来的工程可以撤销找回）` });
+    } catch (err) {
+      toast(err.message || '打不开这个分享链接');
+    }
+  }
+
+  exportMidi() {
+    const name = this.song.title || '律动';
+    download(new Blob([songToMidi(this.song)], { type: 'audio/midi' }), `${name}.mid`);
+    toast('已导出 MIDI：可以用库乐队、Logic、FL Studio、MuseScore 等打开');
+  }
+
+  /** Open a dropped or picked file: a .mid/.midi or a 律动 project. */
+  async openFile(file) {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const isMidi = /\.(mid|midi|kar|rmi)$/i.test(file.name) || (bytes[0] === 0x4d && bytes[1] === 0x54 && bytes[2] === 0x68 && bytes[3] === 0x64);
+    if (isMidi) {
+      try {
+        const { song, stats } = importMidi(bytes, { title: file.name.replace(/\.[^.]+$/, '') });
+        let msg = `已导入「${song.title}」：${stats.tracks} 条音轨、${stats.notes} 个音符`;
+        if (stats.voices > 16) msg += `（只保留了音符最多的 16 个声部）`;
+        else if (stats.dropped) msg += `（${stats.dropped} 个超出范围的音被略过）`;
+        this.setSong(song, { message: `${msg}，可撤销` });
+      } catch (err) {
+        toast(`无法导入：${err.message || '不是有效的 MIDI 文件'}`);
+      }
+      return;
+    }
+    try {
+      this.setSong(normalizeSong(JSON.parse(new TextDecoder().decode(bytes))), { message: `已打开「${file.name}」` });
+    } catch {
+      toast('无法读取：不是律动工程文件或 MIDI 文件');
+    }
+  }
+
   // ------------------------------------------------------------------ views
 
   renderAll(skip) {
@@ -399,19 +478,29 @@ class App {
       else if (act === 'export-loop') this.exportWav(true);
       else if (act === 'save-file') download(new Blob([JSON.stringify(this.song, null, 1)], { type: 'application/json' }), `${this.song.title || '律动'}.groove.json`);
       else if (act === 'open-file') $('#file-input').click();
+      else if (act === 'export-midi') this.exportMidi();
+      else if (act === 'share') this.share();
+      else if (act === 'open-midi') $('#midi-input').click();
       else if (act === 'midi') this.keys.connectMidi();
       else if (act === 'help') $('#help').showModal();
     });
-    $('#file-input').onchange = async e => {
-      const file = e.target.files[0];
-      e.target.value = '';
+    for (const input of [$('#file-input'), $('#midi-input')]) {
+      input.onchange = e => {
+        const file = e.target.files[0];
+        e.target.value = '';
+        if (file) this.openFile(file);
+      };
+    }
+    // Drop a .mid or a project file anywhere on the page.
+    window.addEventListener('dragover', e => { if (e.dataTransfer?.types.includes('Files')) { e.preventDefault(); document.body.classList.add('dropping'); } });
+    window.addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('dropping'); });
+    window.addEventListener('drop', e => {
+      document.body.classList.remove('dropping');
+      const file = e.dataTransfer?.files?.[0];
       if (!file) return;
-      try {
-        this.setSong(normalizeSong(JSON.parse(await file.text())), { message: `已打开「${file.name}」` });
-      } catch {
-        toast('无法读取：不是律动工程文件');
-      }
-    };
+      e.preventDefault();
+      this.openFile(file);
+    });
 
     window.addEventListener('keydown', e => {
       const a = document.activeElement;

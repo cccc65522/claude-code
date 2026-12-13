@@ -83,6 +83,7 @@ const pick = (v, options, def) => (options.includes(v) ? v : def);
 /** Repair a patch from storage/import: unknown fields dropped, numbers clamped. */
 export function normalizePatch(raw) {
   if (!raw || typeof raw !== 'object') return presetPatch('lead');
+  if (typeof raw.preset === 'string' && PRESETS[raw.preset]) return presetPatch(raw.preset); // share links name presets
   if (raw.type === 'pluck') {
     return {
       type: 'pluck',

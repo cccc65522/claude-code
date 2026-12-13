@@ -4,6 +4,7 @@ import { h } from './dom.js';
 import { PRESETS, presetPatch, presetKeyOf, WAVES, WAVE_NAMES, FILTER_TYPES, LFO_TARGETS } from '../core/patches.js';
 import { DRUM_ROWS, TRACK_COLORS, moveTrack } from '../core/song.js';
 import { envAt } from '../audio/synth.js';
+import { ARP_MODES, ARP_RATES } from '../core/arp.js';
 
 const fmt = {
   pct: v => `${Math.round(v * 100)}%`,
@@ -46,7 +47,7 @@ function choice(app, label, obj, key, options, onChange) {
     h('select', {
       'aria-label': label,
       onchange: e => { obj[key] = e.target.value; onChange?.(); app.commit({ skip: 'sound' }); }
-    }, Object.entries(options).map(([v, name]) => h('option', { value: v, selected: obj[key] === v }, name))),
+    }, Object.entries(options).map(([v, name]) => h('option', { value: v, selected: String(obj[key]) === v }, name))),
     h('span'));
 }
 
@@ -96,7 +97,7 @@ export class SoundView {
     if (track.kind === 'drums') {
       for (const row of DRUM_ROWS) wrap.append(this.drumCard(track, row));
     } else {
-      wrap.append(this.presetCard(track));
+      wrap.append(this.presetCard(track), this.arpCard(track));
       const p = track.instrument;
       if (p.type === 'pluck') {
         wrap.append(h('div.card', h('h3', '拨弦模型（Karplus-Strong）'),
@@ -144,6 +145,22 @@ export class SoundView {
     h('option', { value: '', selected: !cur }, cur ? '— 选择预设 —' : '（已修改）'),
     Object.entries(PRESETS).map(([k, v]) => h('option', { value: k, selected: k === cur }, `${v.name}${v.patch.type === 'pluck' ? ' · 物理建模' : ''}`)));
     return h('div.card.wide', h('h3', '音色预设', h('button.chip', { onclick: () => app.audition(track, 60, 0.8, 0.6) }, '试听')), h('div.trow', sel));
+  }
+
+  arpCard(track) {
+    const { app } = this;
+    const a = track.arp;
+    return h('div.card.arp',
+      h('h3', '琶音器', h('button.chip', {
+        'aria-pressed': String(a.on),
+        'aria-label': a.on ? '关闭琶音器' : '打开琶音器',
+        onclick: () => app.change(() => { a.on = !a.on; })
+      }, a.on ? '已开启' : '已关闭')),
+      choice(app, '顺序', a, 'mode', ARP_MODES),
+      choice(app, '速度', a, 'rate', Object.fromEntries(Object.entries(ARP_RATES).map(([k, v]) => [k, v.name]))),
+      choice(app, '音域', a, 'octaves', { 1: '1 个八度', 2: '2 个八度', 3: '3 个八度' }, () => { a.octaves = Number(a.octaves); }),
+      knob(app, '时值', a, 'gate', { min: 0.1, max: 1, format: fmt.pct }),
+      h('p.note', '片段里同时按住的音会被拆开，一个接一个地弹出来。在钢琴卷帘里写和弦，白色细线就是实际弹出的音。'));
   }
 
   synthCards(p) {

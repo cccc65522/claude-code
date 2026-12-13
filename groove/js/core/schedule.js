@@ -8,14 +8,20 @@
 // seam or a tempo change.
 
 import { STEPS_PER_BAR, findPattern, songEndBar, DRUM_IDS } from './song.js';
+import { arpeggiate } from './arp.js';
 
 export function stepDuration(bpm) {
   return 60 / bpm / 4;
 }
 
-/** Swing delays every odd 16th by `swing` of a step (1/3 gives a triplet shuffle). */
+/**
+ * Swing delays every odd 16th by `swing` of a step (1/3 gives a triplet shuffle). Positions in
+ * between (1/32 and triplet arpeggios) are stretched to match, so the order never changes.
+ */
 export function swingOffset(step, swing) {
-  return step % 2 === 1 ? swing : 0;
+  if (!swing) return 0;
+  const q = ((step % 2) + 2) % 2;
+  return q <= 1 ? q * swing : (2 - q) * swing;
 }
 
 /**
@@ -44,8 +50,16 @@ export function collectEvents(song, from, to) {
           }
         }
       } else if (pattern.notes) {
-        for (const n of pattern.notes) {
-          if (n.step >= lo && n.step < hi) out.push({ track: track.id, type: 'note', pitch: n.pitch, vel: n.vel, step: base + n.step, len: n.len });
+        if (track.arp?.on) {
+          // Arpeggiated notes can fall between steps: compare positions directly.
+          for (const n of arpeggiate(pattern.notes, len, track.arp)) {
+            const at = base + n.step;
+            if (at >= from && at < to) out.push({ track: track.id, type: 'note', pitch: n.pitch, vel: n.vel, step: at, len: n.len });
+          }
+        } else {
+          for (const n of pattern.notes) {
+            if (n.step >= lo && n.step < hi) out.push({ track: track.id, type: 'note', pitch: n.pitch, vel: n.vel, step: base + n.step, len: n.len });
+          }
         }
       }
     }
