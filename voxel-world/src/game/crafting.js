@@ -1,7 +1,7 @@
 import { BED, BRICK, CAMPFIRE, HIVE_BASE, CHEST, DIRT, FLOWER_BLUE, FLOWER_RED, FLOWER_YELLOW, STAINED_BLUE, STAINED_RED, STAINED_YELLOW, GLASS, IRON_ORE, LEAVES, LOG, PLANKS, SAND, SANDSTONE, STONE, TORCH } from './blocks.js';
 import {
   APPLE, BERRIES, BREAD, BUCKET, COAL, IRON_INGOT, IRON_PICKAXE, PIE, STICK, STONE_AXE, STONE_HOE, STONE_PICKAXE, STONE_SHOVEL, WHEAT,
-  RAW_MEAT, COOKED_MEAT, DUCK_EGG, EGG_PANCAKE, DOOR_ITEM, LADDER_ITEM, SCALE, SCALE_ARMOR, IRON_ARMOR, FISHING_ROD, RAW_FISH, GOLDFIN, COOKED_FISH, BOAT, EMPTY_JAR, SLINGSHOT, PEBBLE, addItem, countOf, takeItem,
+  RAW_MEAT, COOKED_MEAT, DUCK_EGG, EGG_PANCAKE, DOOR_ITEM, LADDER_ITEM, SCALE, SCALE_ARMOR, IRON_ARMOR, FISHING_ROD, RAW_FISH, GOLDFIN, COOKED_FISH, BOAT, EMPTY_JAR, SLINGSHOT, PEBBLE, SIGN_ITEM, addItem, countOf, takeItem,
 } from './items.js';
 
 // 合成配方：不用摆位置，材料够就能合成
@@ -21,6 +21,7 @@ export const RECIPES = [
   { id: 'bed', inputs: [[PLANKS, 3], [LEAVES, 4]], output: [BED, 1], hint: '晚上睡一觉就天亮；睡过的床就是重生点' },
   { id: 'chest', inputs: [[PLANKS, 8]], output: [CHEST, 1], hint: '右键打开，能存东西' },
   { id: 'door', inputs: [[PLANKS, 6]], output: [DOOR_ITEM, 1], hint: '两格高，右键开关；关着的门夜影进不来' },
+  { id: 'sign', inputs: [[PLANKS, 3], [STICK, 1]], output: [SIGN_ITEM, 2], hint: '立在方块上，能写四行字；右键改字' },
   { id: 'ladder', inputs: [[STICK, 7]], output: [LADDER_ITEM, 3], hint: '贴在墙上，往前走或跳就能往上爬' },
   { id: 'boat', inputs: [[PLANKS, 5]], output: [BOAT, 1], hint: '放到快捷栏最后一格，对着水右键放下；右键坐上去，C 下船' },
   { id: 'stonePickaxe', inputs: [[STONE, 3], [STICK, 2]], output: [STONE_PICKAXE, 1], hint: '挖石头、矿石快 4 倍，挖铁矿石必须有镐' },

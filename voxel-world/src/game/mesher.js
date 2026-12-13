@@ -250,6 +250,18 @@ export function buildChunkGeometry(world, cx, cz) {
           continue;
         }
 
+        if (def.shape === 'sign') {
+          // 告示牌：一根小木桩，上面一块木板（字另外画，见 Game.jsx 的 Signs）
+          const signLight = lightBrightness(world.lightAt(x, y, z));
+          const signSky = lightBrightness(world.skyAt(x, y, z));
+          addBox(solid, TILE.logSide, x, y, z, [0.45, 0, 0.45], [0.55, 0.5, 0.55], signLight, signSky);
+          const alongX = def.sign === 0 || def.sign === 2; // 牌面朝南北：木板沿 x 方向摆
+          const t = 0.06;
+          if (alongX) addBox(solid, TILE.planks, x, y, z, [0.06, 0.5, 0.5 - t], [0.94, 1, 0.5 + t], signLight, signSky);
+          else addBox(solid, TILE.planks, x, y, z, [0.5 - t, 0.5, 0.06], [0.5 + t, 1, 0.94], signLight, signSky);
+          continue;
+        }
+
         if (def.shape === 'campfire') {
           // 篝火：两根交叉的原木，上面一簇交叉的火苗（火苗自己发光）
           const fireSky = lightBrightness(world.skyAt(x, y, z));

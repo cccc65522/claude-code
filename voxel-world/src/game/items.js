@@ -1,5 +1,5 @@
 import {
-  AIR, BED, BLOCKS, CAMPFIRE, FIREFLY_JAR, HIVE_BASE, SAPLING, isHive, FLOWER_RED, FLOWER_BLUE, FLOWER_YELLOW, STAINED_RED, STAINED_BLUE, STAINED_YELLOW, BRICK, CHEST, COAL_ORE, DIRT, EGG, FARMLAND, ICE, isDoor, isLadder, GLASS, GRASS, IRON_ORE, LEAVES, LOG, PLANKS, SAND, SNOW, STONE, TILE, TORCH, isCrop,
+  AIR, BED, BLOCKS, CAMPFIRE, isSign, FIREFLY_JAR, HIVE_BASE, SAPLING, isHive, FLOWER_RED, FLOWER_BLUE, FLOWER_YELLOW, STAINED_RED, STAINED_BLUE, STAINED_YELLOW, BRICK, CHEST, COAL_ORE, DIRT, EGG, FARMLAND, ICE, isDoor, isLadder, GLASS, GRASS, IRON_ORE, LEAVES, LOG, PLANKS, SAND, SNOW, STONE, TILE, TORCH, isCrop,
 } from './blocks.js';
 
 // 物品 = 方块（id < 100）+ 不能放的材料（id >= 100）
@@ -37,6 +37,7 @@ export const EMPTY_JAR = 130;
 export const HONEY_JAR = 131;
 export const SLINGSHOT = 132;
 export const PEBBLE = 133;
+export const SIGN_ITEM = 134;
 
 export const ITEMS = {
   [STICK]: { name: '木棍', icon: TILE.stick },
@@ -62,6 +63,8 @@ export const ITEMS = {
   // 门和梯子放下去时会按朝向变成不同的方块，所以背包里是单独的物品
   [DOOR_ITEM]: { name: '门', icon: TILE.doorBottom, placeable: true },
   [LADDER_ITEM]: { name: '梯子', icon: TILE.ladder, placeable: true },
+  // 告示牌放下去时按朝向变成不同的方块
+  [SIGN_ITEM]: { name: '告示牌', icon: TILE.sign, placeable: true },
   [SCALE]: { name: '鳞片', icon: TILE.scale },
   // 护甲：放在背包里就自动穿上（用最好的那件），被咬、被撞、被扎时少受伤
   [SCALE_ARMOR]: { name: '鳞甲', icon: TILE.scaleArmor, armor: 0.25 },
@@ -101,6 +104,7 @@ export function dropFor(blockId) {
   if (blockId === ICE) return null; // 冰挖开变回水，不掉东西
   if (isDoor(blockId)) return DOOR_ITEM;
   if (isLadder(blockId)) return LADDER_ITEM;
+  if (isSign(blockId)) return SIGN_ITEM;
   if (isHive(blockId)) return HIVE_BASE; // 里面的蜂蜜就没了
   if (blockId === COAL_ORE) return COAL;
   const def = BLOCKS[blockId];
@@ -118,7 +122,7 @@ export const ITEM_ORDER = [
   SEEDS, WHEAT, APPLE, BERRIES, BREAD, PIE, RAW_MEAT, COOKED_MEAT, DUCK_EGG, EGG_PANCAKE, BED, CHEST, DOOR_ITEM, LADDER_ITEM, SCALE, SCALE_ARMOR, IRON_ARMOR,
   FISHING_ROD, RAW_FISH, GOLDFIN, COOKED_FISH, BOAT,
   FLOWER_RED, FLOWER_BLUE, FLOWER_YELLOW, STAINED_RED, STAINED_BLUE, STAINED_YELLOW,
-  EMPTY_JAR, FIREFLY_JAR, HIVE_BASE, HONEY_JAR, SAPLING, CAMPFIRE, SLINGSHOT, PEBBLE,
+  EMPTY_JAR, FIREFLY_JAR, HIVE_BASE, HONEY_JAR, SAPLING, CAMPFIRE, SLINGSHOT, PEBBLE, SIGN_ITEM,
 ];
 
 // ---------- 食物 ----------

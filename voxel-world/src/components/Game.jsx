@@ -6,7 +6,7 @@ import { lightBrightness } from '../game/light.js';
 import { sound, soundMaterial, stepFootsteps } from '../game/sound.js';
 import { raycast } from '../game/raycast.js';
 import { EYE_HEIGHT, eyeInWater, overlapsBlock, stepPlayer, touchesBlock } from '../game/player.js';
-import { AIR, BLOCKS, CACTUS, CAMPFIRE, CHEST, EGG, FARMLAND, ICE, TORCH, WATER, WHEAT_BASE, FIREFLY_JAR, HIVE_BASE, flowerSoil, isCrop, isFlower, isHive, isLiquid, isSapling, saplingSoil } from '../game/blocks.js';
+import { AIR, BLOCKS, CACTUS, CAMPFIRE, CHEST, isSign, EGG, FARMLAND, ICE, TORCH, WATER, WHEAT_BASE, FIREFLY_JAR, HIVE_BASE, flowerSoil, isCrop, isFlower, isHive, isLiquid, isSapling, saplingSoil } from '../game/blocks.js';
 import { BIOMES } from '../game/biomes.js';
 import { WEATHER, precipitationAt, sheltered, stepWeather } from '../game/weather.js';
 import { chestKey, emptyChestInto } from '../game/home.js';
@@ -18,9 +18,10 @@ import {
 import { digInfo, toolKindName } from '../game/tools.js';
 import { EXHAUSTION, addExhaustion, fallDamage, hurt, regenerate, updateAir, updateHunger } from '../game/health.js';
 import { attackDamage } from '../game/tools.js';
-import { HONEY_JAR, PEBBLE, SLINGSHOT, BOAT, COAL, DOOR_ITEM, EMPTY_JAR, FISHING_ROD, LADDER_ITEM, SEEDS, STONE_HOE, armorOf, armoredDamage, bonusDrop } from '../game/items.js';
+import { HONEY_JAR, PEBBLE, SIGN_ITEM, SLINGSHOT, BOAT, COAL, DOOR_ITEM, EMPTY_JAR, FISHING_ROD, LADDER_ITEM, SEEDS, STONE_HOE, armorOf, armoredDamage, bonusDrop } from '../game/items.js';
 import { CATCH_REACH, CATCH_SIZE, glowOf, isFireflyTime, updateFireflies } from '../game/fireflies.js';
 import { harvestHive, isBeeTime, updateBees } from '../game/bees.js';
+import { signFace, signKey, signPlacement } from '../game/signs.js';
 import { COOLDOWN as SHOT_COOLDOWN, MAX_SHOTS, PEBBLE_DAMAGE, createShot, stepShots } from '../game/slingshot.js';
 import { BURN_DAMAGE, campfireKey, describeCampfire, emptyCampfireInto, fleeDirection, stepCampfires, useCampfire } from '../game/campfire.js';
 import { boatPlacement, createBoat, dismountSpot, seatPosition, stepBoat } from '../game/boats.js';
@@ -332,7 +333,7 @@ function Highlight({ targetRef, digRef }) {
   );
 }
 
-function Controller({ world, sim, renderer, materials, input, playerRef, selectedRef, modeRef, inventory, onInventory, onEdit, onMessage, statsRef, activeRef, onFlyingChange, timeRef, underwaterRef, digUiRef, hurtUiRef, onHealth, onDeath, onAir, onHunger, monsters, animals, peacefulRef, chests, onOpenChest, onSleep, map, weatherRef, lineRef, boats, onRidingChange, fireflies, bees, campfires, shots }) {
+function Controller({ world, sim, renderer, materials, input, playerRef, selectedRef, modeRef, inventory, onInventory, onEdit, onMessage, statsRef, activeRef, onFlyingChange, timeRef, underwaterRef, digUiRef, hurtUiRef, onHealth, onDeath, onAir, onHunger, monsters, animals, peacefulRef, chests, onOpenChest, onSleep, map, weatherRef, lineRef, boats, onRidingChange, fireflies, bees, campfires, shots, signs, onEditSign }) {
   const { camera } = useThree();
   const lastRiding = useRef(false);
   const targetRef = useRef(null);
@@ -379,6 +380,9 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
         onInventory();
       }
     }
+    // 拆掉告示牌（或者它底下的方块）：上面的字就没了
+    if (isSign(t.block)) signs.delete(signKey(x, y, z));
+    if (fell.some(isSign)) signs.delete(signKey(x, y + 1, z));
     // 拆掉篝火（或者篝火底下的方块）：火上烤着的东西拿回来
     for (const key of [campfireKey(x, y, z), ...(fell.includes(CAMPFIRE) ? [campfireKey(x, y + 1, z)] : [])]) {
       const n = emptyCampfireInto(campfires, key, inventory);
@@ -642,6 +646,15 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
     return applyCells([r.cell], item, 'wood');
   };
 
+  // 立告示牌：牌子朝着自己，放好马上打开写字的框
+  const placeSign = (t) => {
+    if (!t) return;
+    const [x, y, z] = [0, 1, 2].map((a) => t.hit[a] + t.normal[a]);
+    const r = signPlacement(world, x, y, z, playerRef.current.yaw);
+    if (r.error) return onMessage(r.error);
+    if (applyCells([r.cell], SIGN_ITEM, 'wood')) onEditSign(signKey(x, y, z));
+  };
+
   // 开关门：站在门口时关不上
   const useDoor = (t) => {
     const cells = toggleDoor(world, ...t.hit);
@@ -667,6 +680,7 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
     if (use === 'sleep') return onSleep([...t.hit]);
     if (use === 'door') return useDoor(t);
     if (use === 'campfire') return cookOn(t);
+    if (use === 'sign') return onEditSign(signKey(...t.hit));
     if (survival && countOf(inventory, selected) <= 0) {
       if (selected === SEEDS) return onMessage('没有麦种了：挖草方块有时能挖到，收割小麦也会给');
       return onMessage(`没有${itemName(selected)}了，${selected < 100 ? '去背包里合成或者挖一些' : '可以在背包里合成'}`);
@@ -678,6 +692,7 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
     if (selected === EMPTY_JAR) return catchFirefly();
     if (selected === BUCKET) return fillBucket();
     if (selected === SEEDS) return plant(t);
+    if (selected === SIGN_ITEM) return placeSign(t);
     if (selected === DOOR_ITEM || selected === LADDER_ITEM) return build(t, selected);
     if (!t) return;
     const x = t.hit[0] + t.normal[0];
@@ -1546,6 +1561,76 @@ function Bees({ bees, world }) {
   );
 }
 
+// 告示牌上的字：每块有字的牌子一张小画布贴在牌面前面（32 格内才画，字改了就重画）
+const SIGN_DISTANCE = 32;
+function signTexture(text) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 144;
+  const ctx = canvas.getContext('2d');
+  const lines = text.split('\n');
+  ctx.fillStyle = '#3a2814';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = '600 26px system-ui, "PingFang SC", "Noto Sans CJK SC", sans-serif';
+  lines.forEach((line, i) => ctx.fillText(line, 128, 72 + (i - (lines.length - 1) / 2) * 32, 240));
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+function Signs({ signs, world }) {
+  const group = useRef();
+  const shown = useRef(new Map()); // key → { mesh, text }
+  const geometry = useMemo(() => new THREE.PlaneGeometry(0.86, 0.48), []);
+  useEffect(() => () => {
+    for (const { mesh } of shown.current.values()) {
+      mesh.material.map.dispose();
+      mesh.material.dispose();
+    }
+    shown.current.clear();
+    geometry.dispose();
+  }, [geometry]);
+  useFrame((state) => {
+    const g = group.current;
+    if (!g) return;
+    const cam = state.camera.position;
+    const want = new Set();
+    for (const [key, text] of signs) {
+      const [x, y, z] = key.split(',').map(Number);
+      const id = world.get(x, y, z);
+      if (!isSign(id) || !text || Math.hypot(x + 0.5 - cam.x, z + 0.5 - cam.z) > SIGN_DISTANCE) continue;
+      want.add(key);
+      let s = shown.current.get(key);
+      if (s && (s.text !== text || s.id !== id)) {
+        g.remove(s.mesh);
+        s.mesh.material.map.dispose();
+        s.mesh.material.dispose();
+        s = null;
+      }
+      if (!s) {
+        const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ map: signTexture(text), transparent: true, depthWrite: false }));
+        const { center, normal } = signFace(x, y, z, id);
+        mesh.position.set(...center);
+        mesh.rotation.y = Math.atan2(normal[0], normal[2]);
+        g.add(mesh);
+        s = { mesh, text, id };
+        shown.current.set(key, s);
+      }
+      const light = entityBrightness(world, [x + 0.5, y + 0.5, z + 0.5], 0.5);
+      s.mesh.material.color.setScalar(light);
+    }
+    for (const [key, s] of shown.current) {
+      if (want.has(key)) continue;
+      g.remove(s.mesh);
+      s.mesh.material.map.dispose();
+      s.mesh.material.dispose();
+      shown.current.delete(key);
+    }
+  });
+  return <group ref={group} />;
+}
+
 // 弹弓射出去的石子：灰色的小方块，边飞边转
 function Pebbles({ shots }) {
   const mesh = useMemo(() => {
@@ -1788,6 +1873,7 @@ function WorldScene(props) {
       <Bees bees={bees} world={world} />
       <Smoke sim={props.sim} world={world} />
       <Pebbles shots={shots} />
+      <Signs signs={props.signs} world={world} />
       <FishingLine lineRef={lineRef} selectedRef={props.selectedRef} />
       <Controller {...props} renderer={renderer} materials={materials} lineRef={lineRef} fireflies={fireflies} bees={bees} shots={shots} />
     </>

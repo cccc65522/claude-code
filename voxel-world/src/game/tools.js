@@ -23,6 +23,16 @@ export const TOOL_KIND = {
   [ICE]: 'pickaxe', [SANDSTONE]: 'pickaxe', [CACTUS]: 'axe', [CAMPFIRE]: 'axe',
 };
 for (let id = 32; id < 52; id++) TOOL_KIND[id] = 'axe';
+// 蜂箱（62–65）：木头做的
+for (let id = 62; id < 66; id++) {
+  HARDNESS[id] = 1;
+  TOOL_KIND[id] = 'axe';
+}
+// 告示牌（68–71）：小木牌，一下就倒
+for (let id = 68; id < 72; id++) {
+  HARDNESS[id] = 0.4;
+  TOOL_KIND[id] = 'axe';
+}
 
 // 没有对应工具就挖不动的方块
 export const NEEDS_TOOL = { [IRON_ORE]: 'pickaxe' };

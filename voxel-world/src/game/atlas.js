@@ -722,6 +722,20 @@ painters[TILE.emptyJar] = jar(null);
 painters[TILE.fireflyJar] = jar('glow');
 painters[TILE.honeyJar] = jar('honey');
 
+// 告示牌图标：一块木板钉在小木桩上，板上几道字的痕迹
+painters[TILE.sign] = (put, rand) => {
+  transparent(put);
+  for (let y = 10; y < 16; y++) for (let x = 7; x < 9; x++) put(x, y, 110, 78, 44);
+  for (let y = 2; y < 10; y++) {
+    for (let x = 1; x < 15; x++) {
+      const edge = y === 2 || y === 9 || x === 1 || x === 14;
+      const v = (edge ? 0.78 : 1) * (1 + (rand() - 0.5) * 0.1);
+      put(x, y, Math.round(196 * v), Math.round(156 * v), Math.round(98 * v));
+    }
+  }
+  for (const [y, from, to] of [[4, 3, 12], [6, 3, 10], [8, 3, 8]]) for (let x = from; x <= to; x++) if (rand() > 0.2) put(x, y, 92, 62, 34);
+};
+
 // 弹弓：Y 字形的木叉，两头之间一根皮筋，中间兜着一颗石子
 painters[TILE.slingshot] = (put, rand) => {
   transparent(put);

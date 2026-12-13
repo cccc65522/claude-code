@@ -44,6 +44,8 @@ export const HIVE_STAGES = 4;
 export const SAPLING = 66;
 // 篝火：放在方块上，发光、冒烟，右键烤东西（见 campfire.js）
 export const CAMPFIRE = 67;
+// 告示牌：68–71，4 个朝向（牌子正面朝哪边），上面能写字（见 signs.js）
+export const SIGN_BASE = 68;
 // 朝向：0 = 北（-z），1 = 东（+x），2 = 南（+z），3 = 西（-x）
 export const SIDES = [[0, -1], [1, 0], [0, 1], [-1, 0]];
 // 小麦：27–30，四个生长阶段（30 成熟）
@@ -136,6 +138,7 @@ export const TILE = {
   campfireFlame: 78,
   slingshot: 79,
   pebble: 80,
+  sign: 81,
 };
 
 const all = (t) => ({ top: t, side: t, bottom: t });
@@ -208,6 +211,11 @@ for (let half = 0; half < 2; half++) {
   }
 }
 
+// 告示牌：一根小木桩上一块木板，能穿过，要立在方块上；右键改上面的字
+for (let facing = 0; facing < 4; facing++) {
+  BLOCKS[SIGN_BASE + facing] = { name: '告示牌', tiles: all(TILE.planks), transparent: true, passable: true, shape: 'sign', sign: facing, interact: 'sign' };
+}
+
 // 梯子：贴在墙上的一层，能穿过，站在上面能爬
 for (let facing = 0; facing < 4; facing++) {
   BLOCKS[LADDER_BASE + facing] = { name: '梯子', tiles: all(TILE.ladder), transparent: true, passable: true, shape: 'ladder', ladder: facing };
@@ -267,6 +275,10 @@ export function doorId(half, open, facing) {
 
 export function isDoor(id) {
   return id >= DOOR_BASE && id < DOOR_BASE + 16;
+}
+
+export function isSign(id) {
+  return id >= SIGN_BASE && id < SIGN_BASE + 4;
 }
 
 export function isLadder(id) {

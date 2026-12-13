@@ -5,6 +5,8 @@ import Hud from './components/Hud.jsx';
 import TouchControls from './components/TouchControls.jsx';
 import Inventory from './components/Inventory.jsx';
 import Chest from './components/Chest.jsx';
+import SignEditor from './components/SignEditor.jsx';
+import { deserializeSigns, serializeSigns } from './game/signs.js';
 import MapView from './components/MapView.jsx';
 import { MapData, packExplored, unpackExplored } from './game/map.js';
 import { sanitizeWeather, setWeather } from './game/weather.js';
@@ -123,11 +125,12 @@ function buildSession(save) {
   const boats = deserializeBoats(save?.boats, world); // 小船
   const chests = deserializeChests(save?.chests, world); // 箱子里的东西
   const campfires = deserializeCampfires(save?.campfires, world); // 篝火上烤着的东西
+  const signs = deserializeSigns(save?.signs, world); // 告示牌上的字
   const custom = canUseCustomSlot(save?.custom) ? save.custom : SEEDS; // 快捷栏最后一格
   const map = new MapData(world, unpackExplored(save?.explored, world.sizeX * world.sizeZ)); // 地图和探索记录
   map.explore(player.pos[0], player.pos[2]);
   const weather = sanitizeWeather(save?.weather); // 天气
-  return { world, sim, player, time, mode, inventory, monsters, animals, boats, chests, campfires, custom, map, weather, id: Math.random().toString(36).slice(2) };
+  return { world, sim, player, time, mode, inventory, monsters, animals, boats, chests, campfires, signs, custom, map, weather, id: Math.random().toString(36).slice(2) };
 }
 
 export default function App() {
@@ -144,13 +147,14 @@ export default function App() {
   peacefulRef.current = peaceful;
   const [bagOpen, setBagOpen] = useState(false);
   const [chestOpen, setChestOpen] = useState(null); // 打开的箱子的坐标 "x,y,z"
+  const [signOpen, setSignOpen] = useState(null); // 正在写的告示牌的坐标 "x,y,z"
   const [custom, setCustom] = useState(session.custom);
   const [sleeping, setSleeping] = useState(false);
   const [audio, setAudio] = useState(loadVolume);
   const [mapOpen, setMapOpen] = useState(false);
   const [minimap, setMinimap] = useState(loadMinimap);
   const [, setTimeTick] = useState(0);
-  const panelOpen = bagOpen || chestOpen !== null || mapOpen;
+  const panelOpen = bagOpen || chestOpen !== null || signOpen !== null || mapOpen;
   const [health, setHealth] = useState(session.player.health);
   const [dead, setDead] = useState(null); // 死了的话是死因
   // The start or pause menu covers the game: the 3D view can stop redrawing (see Game).
@@ -248,6 +252,7 @@ export default function App() {
       boats: serializeBoats(session.boats),
       chests: serializeChests(session.chests),
       campfires: serializeCampfires(session.campfires),
+      signs: serializeSigns(session.signs),
       explored: packExplored(session.map.explored),
       weather: session.weather,
       custom: session.custom,
@@ -317,6 +322,11 @@ export default function App() {
     if (!isTouch && document.pointerLockElement) document.exitPointerLock();
   }, [session]);
 
+  const openSign = useCallback((key) => {
+    setSignOpen(key);
+    if (!isTouch && document.pointerLockElement) document.exitPointerLock();
+  }, []);
+
   // 把一样东西放到快捷栏最后一格
   const setCustomSlot = useCallback(
     (id) => {
@@ -338,6 +348,7 @@ export default function App() {
     (resume = true) => {
       setBagOpen(false);
       setChestOpen(null);
+      setSignOpen(null);
       setMapOpen(false);
       if (resume) lockPointer();
       else setPaused(true);
@@ -460,6 +471,9 @@ export default function App() {
   useEffect(() => {
     const onKeyDown = (e) => {
       if (bagOpenRef.current) {
+        // 正在写告示牌时，E 和 M 是要写的字，不是关面板
+        const typing = e.target instanceof HTMLElement && (e.target.tagName === 'TEXTAREA' || e.target.tagName === 'INPUT');
+        if (typing && e.code !== 'Escape') return;
         if (e.code === 'KeyE' || e.code === 'KeyM') closeBag(true);
         else if (e.code === 'Escape') closeBag(false);
         return;
@@ -615,6 +629,8 @@ export default function App() {
         onHunger={setHunger}
         chests={session.chests}
         campfires={session.campfires}
+        signs={session.signs}
+        onEditSign={openSign}
         onOpenChest={openChest}
         onSleep={onSleep}
         map={session.map}
@@ -684,6 +700,20 @@ export default function App() {
           onStore={(id, n) => moveChest(false, id, n)}
           onClose={() => closeBag(true)}
           isTouch={isTouch}
+        />
+      )}
+
+      {signOpen !== null && (
+        <SignEditor
+          text={session.signs.get(signOpen)}
+          isTouch={isTouch}
+          onClose={() => closeBag(true)}
+          onSave={(text) => {
+            if (text) session.signs.set(signOpen, text);
+            else session.signs.delete(signOpen);
+            onEdit();
+            closeBag(true);
+          }}
         />
       )}
 

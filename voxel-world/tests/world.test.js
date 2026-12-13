@@ -2288,6 +2288,7 @@ test('蜂箱：能合成、能放快捷栏，挖掉只掉空蜂箱；蜂蜜吃�
     assert.ok(hiveQ(HIVE_B + h));
     assert.equal(dropH(HIVE_B + h), HIVE_B);
     assert.ok(Number.isFinite(digH(HIVE_B + h, {}).time));
+    assert.ok(digH(HIVE_B + h, { 104: 1 }).time < digH(HIVE_B + h, {}).time, '斧头挖得快');
   }
   assert.ok(customH(HIVE_B));
   assert.ok(!customH(HIVE_B + HIVE_N - 1), '装满的蜂箱不单独列出来');
@@ -2567,4 +2568,65 @@ test('弹弓：石子沿抛物线飞，打中夜影，碰到墙就停，花挡�
   events = [];
   for (let i = 0; i < 20 && shots5.length; i++) events = events.concat(sling.stepShots(w2, shots5, 0.05, [ghost]));
   assert.ok(events.every((e) => e.kind !== 'hit'));
+});
+
+// ---------- 告示牌 ----------
+import * as signsMod from '../src/game/signs.js';
+import { SIGN_BASE as SIGN_B, isSign as signQ } from '../src/game/blocks.js';
+import { SIGN_ITEM as SIGN_I, dropFor as dropSg } from '../src/game/items.js';
+import { creativePalette as paletteSg } from '../src/game/home.js';
+
+test('告示牌：整理字（4 行、每行 12 个字、去掉控制字符和末尾空行）', () => {
+  const s = signsMod.sanitizeSignText;
+  assert.equal(s('我的家'), '我的家');
+  assert.equal(s('一二三四五六七八九十一二三四'), '一二三四五六七八九十一二', '每行最多 12 个字');
+  assert.equal(s('1\n2\n3\n4\n5\n6'), '1\n2\n3\n4');
+  assert.equal(s('往东走 →\r\n\n\n'), '往东走 →', '去掉末尾空行、统一换行');
+  assert.equal(s('a\u0007b'), 'ab');
+  assert.equal(s('🌸🌸🌸🌸🌸🌸🌸🌸🌸🌸🌸🌸🌸'), '🌸'.repeat(12), 'emoji 也算一个字');
+  assert.equal(s(42), '');
+});
+
+test('告示牌：朝着放的人、要立在方块上、能合成、挖掉掉告示牌、底下没了会倒；存档读档', () => {
+  // 面朝北（yaw 0）放的牌子朝南（对着人）
+  assert.equal(signsMod.signFacing(0), 2);
+  assert.equal(signsMod.signFacing(Math.PI / 2), 1); // 面朝西 → 牌子朝东
+  const w = saplingField();
+  const r = signsMod.signPlacement(w, 20, 11, 20, 0);
+  assert.deepEqual(r.cell, [20, 11, 20, SIGN_B + 2]);
+  assert.match(signsMod.signPlacement(w, 20, 15, 20, 0).error, /立在方块上面/);
+  assert.match(signsMod.signPlacement(w, 20, 10, 20, 0).error, /空着/);
+  // 牌面在木板朝南那一面的外面
+  const face = signsMod.signFace(20, 11, 20, SIGN_B + 2);
+  assert.deepEqual(face.normal, [0, 0, 1]);
+  assert.ok(face.center[2] > 20.56 && face.center[2] < 20.6);
+  assert.equal(face.center[1], 11.75);
+  // 合成、物品、掉落
+  const recipe = ALL_RECIPES.find((x) => x.output[0] === SIGN_I);
+  const inv = { [PLANKS]: 3, [STICK_F]: 1 };
+  assert.equal(craftRecipe(inv, recipe), 1);
+  assert.equal(inv[SIGN_I], 2);
+  for (let f = 0; f < 4; f++) {
+    assert.ok(signQ(SIGN_B + f));
+    assert.equal(dropSg(SIGN_B + f), SIGN_I);
+    assert.ok(!customS(SIGN_B + f), '朝向方块不单独列出来');
+  }
+  assert.ok(customS(SIGN_I));
+  assert.ok(paletteSg().includes(SIGN_I));
+  // 底下的方块没了，牌子倒
+  const sim = new Sim(w);
+  sim.edit(...r.cell);
+  sim.edit(20, 10, 20, AIR);
+  assert.equal(w.get(20, 11, 20), AIR);
+  assert.deepEqual(sim.lastRemoved, [SIGN_B + 2]);
+  // 存档读档：只留还是告示牌的位置，字重新整理一遍
+  w.set(20, 10, 20, GRASS);
+  w.set(20, 11, 20, SIGN_B + 1);
+  const signs = new Map([[signsMod.signKey(20, 11, 20), '你好'], [signsMod.signKey(5, 11, 5), '没了'], [signsMod.signKey(6, 11, 6), '']]);
+  const saved = JSON.parse(JSON.stringify(signsMod.serializeSigns(signs)));
+  assert.deepEqual(Object.keys(saved), ['20,11,20', '5,11,5']);
+  saved['20,11,20'] = '你好\n1\n2\n3\n4\n5';
+  const loaded = signsMod.deserializeSigns(saved, w);
+  assert.deepEqual([...loaded], [['20,11,20', '你好\n1\n2\n3']]);
+  assert.equal(signsMod.deserializeSigns(null, w).size, 0);
 });

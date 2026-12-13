@@ -1,4 +1,4 @@
-import { AIR, BLOCKS, CACTUS, CAMPFIRE, EGG, FIREFLY_JAR, LADDER_BASE, SAND, SIDES, TORCH, isCrop, isDoor, isHive, isPlant, isSapling } from './blocks.js';
+import { AIR, BLOCKS, CACTUS, CAMPFIRE, EGG, FIREFLY_JAR, LADDER_BASE, SAND, SIDES, TORCH, isCrop, isDoor, isHive, isPlant, isSapling, isSign } from './blocks.js';
 import { fillHives } from './bees.js';
 import { growCrops, growSaplings, supportedBy } from './farming.js';
 import { Fluids } from './fluid.js';
@@ -77,7 +77,7 @@ export class Sim {
     // 脚下的方块没了，上面的火把、蛋、门掉下来；耕地没了，上面的庄稼也没了
     const solid = world.isSolidBlock(x, y, z);
     const above = world.get(x, y + 1, z);
-    const needsFloor = above === TORCH || above === EGG || above === FIREFLY_JAR || above === CAMPFIRE || (isDoor(above) && BLOCKS[above].door.half === 0);
+    const needsFloor = above === TORCH || above === EGG || above === FIREFLY_JAR || above === CAMPFIRE || isSign(above) || (isDoor(above) && BLOCKS[above].door.half === 0);
     if ((needsFloor && !solid) || (isPlant(above) && !supportedBy(above, world.get(x, y, z)))) {
       remove(x, y + 1, z);
       if (isDoor(above) && isDoor(world.get(x, y + 2, z))) remove(x, y + 2, z, false);

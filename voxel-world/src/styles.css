@@ -510,3 +510,22 @@ kbd {
   .slot { width: 28px; height: 28px; padding: 2px; }
   .hotbar { gap: 2px; padding: 3px; }
 }
+
+/* 告示牌编辑框 */
+.sign-editor .sign-text {
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 12px;
+  padding: 10px 12px;
+  font: 600 18px/1.5 system-ui, sans-serif;
+  text-align: center;
+  color: #3a2814;
+  background: #d9b47c;
+  border: 3px solid #8a6236;
+  border-radius: 6px;
+  resize: none;
+}
+.sign-editor .sign-text:focus { outline: 2px solid var(--accent, #4a90e2); outline-offset: 2px; }
+.sign-count { margin: 6px 0 0; font-size: 12px; color: var(--muted); text-align: right; }
+.sign-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+.panel .sign-actions button { width: auto; flex: 0 0 auto; min-width: 96px; white-space: nowrap; margin: 0; }
