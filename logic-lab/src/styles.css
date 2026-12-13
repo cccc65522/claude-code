@@ -1971,3 +1971,61 @@ pre.asm-term {
 .kbd-input input {
   font-family: ui-monospace, Menlo, monospace;
 }
+
+/* Verilog export */
+.modal.verilog-modal {
+  width: min(940px, 100%);
+}
+pre.code.verilog {
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  margin: 8px 0;
+  font: 12.5px/1.45 ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  max-height: min(52vh, 540px);
+  overflow: auto;
+  white-space: pre;
+}
+.v-kw {
+  color: var(--accent);
+  font-weight: 600;
+}
+.v-com {
+  color: var(--dim);
+  font-style: italic;
+}
+.v-num {
+  color: var(--warn);
+}
+.v-str {
+  color: var(--ok);
+}
+.v-sys {
+  color: var(--danger);
+}
+.verilog-opts {
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin-top: 8px;
+}
+.verilog-opts label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+.verilog-opts input[type='number'] {
+  width: 90px;
+}
+.verilog-opts input[type='text'] {
+  width: 140px;
+}
+.verilog-modal .row.end {
+  flex-wrap: wrap;
+}
+@media (max-width: 600px) {
+  .verilog-modal .row.end .tip {
+    flex-basis: 100%;
+  }
+}

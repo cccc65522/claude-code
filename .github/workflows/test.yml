@@ -57,6 +57,10 @@ jobs:
           cache: npm
           cache-dependency-path: ${{ matrix.app }}/package-lock.json
       - run: npm ci
+      # logic-lab runs its Verilog export in Icarus Verilog and compares it with its own simulator.
+      - name: Install Icarus Verilog
+        if: matrix.app == 'logic-lab'
+        run: sudo apt-get update -q && sudo apt-get install -y -q iverilog
       - name: Unit tests and build
         run: ${{ matrix.check }}
       - name: Install Chromium for Playwright

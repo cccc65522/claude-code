@@ -38,6 +38,7 @@ import { CpuPanel } from './ui/CpuPanel.tsx';
 import { exportPng, exportSvg } from './ui/exportImage.ts';
 import { ChipsPanel } from './ui/ChipsPanel.tsx';
 import { AsmDialog, cpuRoms } from './ui/AsmDialog.tsx';
+import { VerilogDialog } from './ui/VerilogDialog.tsx';
 import { ExamplesDialog, ExprDialog, HelpDialog } from './ui/Dialogs.tsx';
 import { Inspector } from './ui/Inspector.tsx';
 import { LevelsPanel } from './ui/LevelsPanel.tsx';
@@ -233,6 +234,9 @@ function FileMenu() {
           </button>
           <button role="menuitem" onClick={run(() => exportImage('png'))}>
             导出图片（PNG）
+          </button>
+          <button role="menuitem" onClick={run(() => store.set({ dialog: 'verilog' }))} data-testid="menu-verilog">
+            导出 Verilog…
           </button>
         </div>
       )}
@@ -584,6 +588,7 @@ export function App() {
       {dialog === 'expr' && <ExprDialog />}
       {dialog === 'help' && <HelpDialog />}
       {dialog === 'asm' && <AsmDialog />}
+      {dialog === 'verilog' && <VerilogDialog />}
       {toastMsg && (
         <div key={toastMsg.id} className={`toast ${toastMsg.kind}`} role="status" data-testid="toast">
           {toastMsg.text}

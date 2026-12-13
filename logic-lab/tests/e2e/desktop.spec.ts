@@ -824,3 +824,46 @@ test('门道-8 with a keyboard: type two digits and the gate-level CPU prints th
   await expect(screen.nth(2)).toHaveText('1+2=3');
   await expect(page.locator('.canvas [data-part="kbd"] .kbd-count')).toHaveText('空');
 });
+
+test('export Verilog: the CPU as modules plus a testbench', async ({ page }) => {
+  await fresh(page);
+  await openExample(page, 'cpu8');
+  await page.getByTestId('file-menu').click();
+  await page.getByTestId('menu-verilog').click();
+  const code = page.getByTestId('verilog-code');
+  await expect(code).toContainText('module top (');
+  await expect(code).toContainText('module ALU (');
+  await expect(code).toContainText('always @(posedge CLK) if (ALOAD) acc <= R;');
+  await expect(page.getByTestId('verilog-warning')).toHaveCount(0);
+
+  // Testbench options: stops on the halt light by default; ticks and typed keys go into the code.
+  await page.getByTestId('verilog-tab-tb').click();
+  await expect(page.getByTestId('verilog-stop')).toHaveValue('halted');
+  await expect(code).toContainText('always @(posedge halted) begin');
+  await page.getByTestId('verilog-ticks').fill('5000');
+  await expect(code).toContainText('#5000;');
+  await page.getByTestId('verilog-keys').fill('34');
+  await expect(code).toContainText('localparam [8*2-1:0] KEYS = "34";');
+
+  const download = page.waitForEvent('download');
+  await page.getByTestId('verilog-save').click();
+  const file = await download;
+  expect(file.suggestedFilename()).toBe('top.v');
+  const v = readFileSync((await file.path())!, 'utf8');
+  expect(v).toContain('`timescale 1ns / 1ps');
+  expect(v.match(/^module /gm)).toHaveLength(6);
+  expect(v.trimEnd().endsWith('endmodule')).toBe(true);
+});
+
+test('export Verilog: a combinational circuit gets a truth-table testbench', async ({ page }) => {
+  await fresh(page);
+  await page.getByTestId('file-menu').click();
+  await page.getByTestId('menu-verilog').click();
+  const code = page.getByTestId('verilog-code');
+  await expect(code).toContainText('assign S = A ^ B;');
+  await page.getByTestId('verilog-tab-tb').click();
+  await expect(page.locator('.verilog-opts')).toContainText('打印真值表');
+  await expect(code).toContainText('{A, B} = tb_i;');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.modal')).toHaveCount(0);
+});

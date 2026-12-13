@@ -3,7 +3,7 @@ import { EXAMPLES } from '../engine/examples.ts';
 import { checkNames, ExprError, parseEquations, synthesize, tableToEquations, variables, type Cell, type Equation } from '../engine/expr.ts';
 import { createChip, insertCircuit, loadProject, store, toast, useEditor } from '../store/store.ts';
 
-export function Modal({ title, children, onClose, wide }: { title: string; children: ReactNode; onClose: () => void; wide?: boolean }) {
+export function Modal({ title, children, onClose, wide, className }: { title: string; children: ReactNode; onClose: () => void; wide?: boolean; className?: string }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
@@ -13,7 +13,7 @@ export function Modal({ title, children, onClose, wide }: { title: string; child
   }, [onClose]);
   return (
     <div className="modal-backdrop" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className={`modal${wide ? ' wide' : ''}`} role="dialog" aria-modal="true" aria-label={title} ref={ref}>
+      <div className={`modal${wide ? ' wide' : ''}${className ? ` ${className}` : ''}`} role="dialog" aria-modal="true" aria-label={title} ref={ref}>
         <div className="modal-head">
           <h2>{title}</h2>
           <button className="icon-btn" onClick={onClose} aria-label="关闭">

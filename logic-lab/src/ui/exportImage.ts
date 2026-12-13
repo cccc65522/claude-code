@@ -56,7 +56,7 @@ export function circuitSvg(): string | null {
   ].join('\n');
 }
 
-function download(blob: Blob, name: string): void {
+export function download(blob: Blob, name: string): void {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = name;
