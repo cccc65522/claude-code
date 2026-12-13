@@ -4,7 +4,7 @@ import { panelBox } from './building.js';
 import { CHUNK } from './world.js';
 
 export const ATLAS_COLS = 4;
-export const ATLAS_ROWS = 22; // 4×22 = 88 格；TILE 编号要小于这个数（有测试检查）
+export const ATLAS_ROWS = 23; // 4×23 = 92 格；TILE 编号要小于这个数（有测试检查）
 
 // 每个面的四个角。三角形用 (0,1,2)(2,1,3)，从外面看是逆时针。
 // uv 的 v=1 是贴图上方，所以侧面的草在上面。
@@ -259,6 +259,19 @@ export function buildChunkGeometry(world, cx, cz) {
           const t = 0.06;
           if (alongX) addBox(solid, TILE.planks, x, y, z, [0.06, 0.5, 0.5 - t], [0.94, 1, 0.5 + t], signLight, signSky);
           else addBox(solid, TILE.planks, x, y, z, [0.5 - t, 0.5, 0.06], [0.5 + t, 1, 0.94], signLight, signSky);
+          continue;
+        }
+
+        if (def.shape === 'bell') {
+          // 警铃：两根木桩架一根横梁，中间挂一口铃（上窄下宽两截）
+          const bl = lightBrightness(world.lightAt(x, y, z));
+          const bs = lightBrightness(world.skyAt(x, y, z));
+          const log = { top: TILE.logTop, side: TILE.logSide, bottom: TILE.logTop };
+          addBox(solid, log, x, y, z, [0.06, 0, 0.42], [0.2, 1, 0.58], bl, bs);
+          addBox(solid, log, x, y, z, [0.8, 0, 0.42], [0.94, 1, 0.58], bl, bs);
+          addBox(solid, TILE.planks, x, y, z, [0.06, 0.86, 0.4], [0.94, 1, 0.6], bl, bs);
+          addBox(solid, TILE.bell, x, y, z, [0.38, 0.62, 0.38], [0.62, 0.86, 0.62], bl, bs);
+          addBox(solid, TILE.bell, x, y, z, [0.32, 0.42, 0.32], [0.68, 0.62, 0.68], bl, bs);
           continue;
         }
 

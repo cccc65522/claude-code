@@ -21,6 +21,7 @@ import { attackDamage } from '../game/tools.js';
 import { FERTILIZER, HONEY_JAR, PEBBLE, SIGN_ITEM, SLINGSHOT, BOAT, COAL, DOOR_ITEM, EMPTY_JAR, FISHING_ROD, LADDER_ITEM, SEEDS, STONE_HOE, armorOf, armoredDamage, bonusDrop } from '../game/items.js';
 import { CATCH_REACH, CATCH_SIZE, glowOf, isFireflyTime, updateFireflies } from '../game/fireflies.js';
 import { harvestHive, isBeeTime, updateBees } from '../game/bees.js';
+import { HEAR_DISTANCE, RING_COOLDOWN, bellAlarms, bellKey, directionText, scareMonsters, scaredDirection } from '../game/bell.js';
 import { READY as COMPOST_READY, compostLevel, describeComposter, fertilizePlan, useComposter } from '../game/compost.js';
 import { signFace, signKey, signPlacement } from '../game/signs.js';
 import { COOLDOWN as SHOT_COOLDOWN, MAX_SHOTS, PEBBLE_DAMAGE, createShot, stepShots } from '../game/slingshot.js';
@@ -351,6 +352,9 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
   const spawnTimer = useRef(0);
   const attackTimer = useRef(0);
   const shotTimer = useRef(0); // 弹弓两发之间的间隔
+  const bellTimers = useRef(new Map()); // 警铃自己响过以后的冷却
+  const ringTimers = useRef(new Map()); // 手动敲铃的间隔
+  const alarmToast = useRef(0); // 警铃提示别刷屏
   const lastFlying = useRef(playerRef.current.flying);
   // 生存模式挖方块的进度：key 是正在挖的方块坐标
   const digRef = useRef({ key: null, progress: 0, warned: null });
@@ -569,6 +573,18 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
     onEdit();
   };
 
+  // ---------- 警铃 ----------
+  // 右键敲铃：当的一声，8 格内的夜影吓得往外跑几秒
+  const ringBell = (t) => {
+    const key = bellKey(...t.hit);
+    const now = performance.now() / 1000;
+    if (now - (ringTimers.current.get(key) ?? -99) < RING_COOLDOWN) return;
+    ringTimers.current.set(key, now);
+    sound.bell([t.hit[0] + 0.5, t.hit[1] + 0.7, t.hit[2] + 0.5]);
+    const n = scareMonsters(monsters, t.hit);
+    onMessage(n ? `当——！${n} 只夜影被吓跑了` : '当——！');
+  };
+
   // ---------- 小船 ----------
   const placeBoat = () => {
     const w = raycast(world, camera.position.toArray(), lookDir().toArray(), REACH, { liquids: true });
@@ -729,6 +745,7 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
     if (use === 'campfire') return cookOn(t);
     if (use === 'sign') return onEditSign(signKey(...t.hit));
     if (use === 'compost') return fillComposter(t);
+    if (use === 'bell') return ringBell(t);
     if (survival && countOf(inventory, selected) <= 0) {
       if (selected === SEEDS) return onMessage('没有麦种了：挖草方块有时能挖到，收割小麦也会给');
       return onMessage(`没有${itemName(selected)}了，${selected < 100 ? '去背包里合成或者挖一些' : '可以在背包里合成'}`);
@@ -1042,7 +1059,8 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
         for (const m of monsters) {
           // 只有晒得到太阳的才会消散（洞里的不会）
           const sunlit = day && world.skyAt(Math.floor(m.pos[0]), Math.floor(m.pos[1] + 0.4), Math.floor(m.pos[2])) >= SUNLIT;
-          const bite = stepMonster(world, m, p, dt, { day: sunlit, flee: fleeDirection(m.pos, firePositions) });
+          const scared = scaredDirection(m, dt); // 被警铃吓到了
+          const bite = stepMonster(world, m, p, dt, { day: sunlit, flee: fleeDirection(m.pos, firePositions) ?? scared });
           // 离得近时偶尔咕噜一声
           m.growl = (m.growl ?? 2 + Math.random() * 4) - dt;
           if (m.growl <= 0 && m.dissolve === 0) {
@@ -1063,6 +1081,18 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
         }
         for (let i = monsters.length - 1; i >= 0; i--) {
           if (shouldRemove(monsters[i], p)) monsters.splice(i, 1);
+        }
+        // 警铃：夜影走近就自己响，告诉玩家夜影在哪边
+        alarmToast.current = Math.max(0, alarmToast.current - dt);
+        for (const { bell, monster } of bellAlarms(sim.bellPositions(), monsters, bellTimers.current, dt)) {
+          const at = [bell[0] + 0.5, bell[1] + 0.7, bell[2] + 0.5];
+          const far = Math.hypot(at[0] - p.pos[0], at[1] - p.pos[1], at[2] - p.pos[2]);
+          if (far > HEAR_DISTANCE) continue;
+          sound.bell(at, far < 24);
+          if (alarmToast.current <= 0) {
+            alarmToast.current = 6;
+            onMessage(`警铃响了：夜影在你${directionText(p.pos, monster.pos)}`);
+          }
         }
       }
       if (active && p.health === health0 && regenerate(p, dt)) onHealth(p.health);

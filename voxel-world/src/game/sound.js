@@ -1,5 +1,5 @@
 import {
-  TRAMPOLINE, BED, BEDROCK, BRICK, CACTUS, CAMPFIRE, CHEST, COAL_ORE, DIRT, EGG, FARMLAND, GLASS, GRASS, ICE, IRON_ORE, LEAVES, LOG, PLANKS, SAND,
+  TRAMPOLINE, BELL, BED, BEDROCK, BRICK, CACTUS, CAMPFIRE, CHEST, COAL_ORE, DIRT, EGG, FARMLAND, GLASS, GRASS, ICE, IRON_ORE, LEAVES, LOG, PLANKS, SAND,
   SANDSTONE, SNOW, STONE, TORCH, STAINED_RED, STAINED_BLUE, STAINED_YELLOW, isComposter, isCrop, isDoor, isFlower, isHive, isLadder, isLiquid, isSapling, isSign,
 } from './blocks.js';
 
@@ -11,7 +11,7 @@ import {
 // 方块听起来像什么材质
 export function soundMaterial(id) {
   if (id === STONE || id === COAL_ORE || id === IRON_ORE || id === BRICK || id === BEDROCK || id === SANDSTONE) return 'stone';
-  if (id === LOG || id === PLANKS || id === CHEST || id === BED || id === TORCH || isDoor(id) || isLadder(id) || isHive(id) || isSign(id) || isComposter(id) || id === CAMPFIRE || id === TRAMPOLINE) return 'wood';
+  if (id === LOG || id === PLANKS || id === CHEST || id === BED || id === TORCH || isDoor(id) || isLadder(id) || isHive(id) || isSign(id) || isComposter(id) || id === CAMPFIRE || id === TRAMPOLINE || id === BELL) return 'wood';
   if (id === ICE) return 'glass';
   if (id === CACTUS) return 'leaves';
   if (id === SAND) return 'sand';
@@ -321,6 +321,17 @@ class SoundEngine {
     const d = this.out(null, 0.6);
     if (!d) return;
     for (let i = 0; i < 6; i++) this.burst(d, { type: 'highpass', freq: 4000, q: 1, gain: 0.12, decay: 0.02, delay: i * 0.04 });
+  }
+
+  // 警铃：“当——当——”两下，余音很长；离得远（24 格外）也听得到，只是小声、不分左右
+  bell(at, near = true) {
+    const d = this.out(near ? at : null, near ? 0.9 : 0.35);
+    if (!d) return;
+    for (const [i, f] of [[0, 784], [1, 659]]) {
+      this.tone(d, { type: 'sine', from: f, gain: 0.25, decay: 1.4, delay: i * 0.45 });
+      this.tone(d, { type: 'sine', from: f * 2.76, gain: 0.06, decay: 0.5, delay: i * 0.45 });
+      this.tone(d, { type: 'triangle', from: f / 2, gain: 0.08, decay: 1, delay: i * 0.45 });
+    }
   }
 
   // 蹦床：弹簧“嘣”一声，弹得越高音越高

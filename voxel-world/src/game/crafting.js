@@ -1,4 +1,4 @@
-import { BED, BRICK, CAMPFIRE, COMPOSTER_BASE, TRAMPOLINE, HIVE_BASE, CHEST, DIRT, FLOWER_BLUE, FLOWER_RED, FLOWER_YELLOW, STAINED_BLUE, STAINED_RED, STAINED_YELLOW, GLASS, IRON_ORE, LEAVES, LOG, PLANKS, SAND, SANDSTONE, STONE, TORCH } from './blocks.js';
+import { BED, BRICK, CAMPFIRE, COMPOSTER_BASE, TRAMPOLINE, BELL, HIVE_BASE, CHEST, DIRT, FLOWER_BLUE, FLOWER_RED, FLOWER_YELLOW, STAINED_BLUE, STAINED_RED, STAINED_YELLOW, GLASS, IRON_ORE, LEAVES, LOG, PLANKS, SAND, SANDSTONE, STONE, TORCH } from './blocks.js';
 import {
   APPLE, BERRIES, BREAD, BUCKET, COAL, IRON_INGOT, IRON_PICKAXE, PIE, STICK, STONE_AXE, STONE_HOE, STONE_PICKAXE, STONE_SHOVEL, WHEAT,
   RAW_MEAT, COOKED_MEAT, DUCK_EGG, EGG_PANCAKE, DOOR_ITEM, LADDER_ITEM, SCALE, SCALE_ARMOR, IRON_ARMOR, FISHING_ROD, RAW_FISH, GOLDFIN, COOKED_FISH, BOAT, EMPTY_JAR, SLINGSHOT, PEBBLE, SIGN_ITEM, addItem, countOf, takeItem,
@@ -17,6 +17,7 @@ export const RECIPES = [
   { id: 'beehive', inputs: [[PLANKS, 6], [FLOWER_YELLOW, 1]], output: [HIVE_BASE, 1], hint: '放在花多的地方（5 格以内），白天蜜蜂会去采蜜；装满以后拿空瓶右键装蜂蜜' },
   { id: 'composter', inputs: [[PLANKS, 5], [STICK, 2]], output: [COMPOSTER_BASE, 1], hint: '右键往里放树叶、麦种、花、小麦这些，攒满了出肥料；肥料让小麦、树苗马上长，撒在草地上会开花' },
   { id: 'trampoline', inputs: [[PLANKS, 2], [STICK, 4], [WHEAT, 5]], output: [TRAMPOLINE, 1], hint: '跳上去会弹起来，按住跳弹得更高（大约 3 格半），落在上面不会摔伤；按住 C 落上去就不弹' },
+  { id: 'bell', inputs: [[IRON_INGOT, 2], [STICK, 4]], output: [BELL, 1], hint: '立在方块上；夜影走到 12 格内会自己响，告诉你它在哪边；右键敲一下，8 格内的夜影吓跑 4 秒' },
   { id: 'campfire', inputs: [[LOG, 3], [STICK, 3], [COAL, 1]], output: [CAMPFIRE, 1], hint: '放在方块上，右键把生肉、生鱼放上去烤（不用煤炭）；夜影不敢靠近' },
   { id: 'brick', inputs: [[DIRT, 2], [SAND, 1], [COAL, 1]], output: [BRICK, 2], hint: '泥和沙子烧成砖' },
   { id: 'sandstone', inputs: [[SAND, 4]], output: [SANDSTONE, 1], hint: '沙漠里沙子下面也挖得到砂岩' },

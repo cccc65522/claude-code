@@ -2793,3 +2793,67 @@ test('蹦床：从高处掉上去不摔伤、弹起来，越弹越低最后停�
   for (let t = 0; t < 120; t++) stepPlayer(w, r, { ...idle, down: true }, 1 / 60);
   assert.ok(r.onGround && !r.bounced);
 });
+
+// ---------- 警铃 ----------
+import * as bellM from '../src/game/bell.js';
+import { BELL as BELL_B, BLOCKS as BLOCKS_BL, TILE as TILE_BELL } from '../src/game/blocks.js';
+import { RECIPES as RECIPES_BL } from '../src/game/crafting.js';
+import { dropFor as dropBL, ITEM_ORDER as ORDER_BL } from '../src/game/items.js';
+import { ATLAS_COLS as COLS_BL, ATLAS_ROWS as ROWS_BL } from '../src/game/mesher.js';
+
+test('警铃：夜影走近自己响，响过要冷却；正在消散、太远、上下离太远的不算', () => {
+  const timers = new Map();
+  const bells = [[10, 10, 10]];
+  const m = (x, y, z, dissolve = 0) => ({ pos: [x, y, z], dissolve });
+  assert.deepEqual(bellM.bellAlarms(bells, [m(30, 10, 10)], timers, 0.1), [], '20 格外不响');
+  assert.deepEqual(bellM.bellAlarms(bells, [m(15, 30, 10)], timers, 0.1), [], '上下差太多不响');
+  assert.deepEqual(bellM.bellAlarms(bells, [m(15, 10, 10, 0.5)], timers, 0.1), [], '正在消散的不算');
+  const near = m(14, 10, 10);
+  const far = m(20, 10, 10);
+  const r = bellM.bellAlarms(bells, [far, near], timers, 0.1);
+  assert.equal(r.length, 1);
+  assert.equal(r[0].monster, near, '报离得最近的那只');
+  assert.deepEqual(bellM.bellAlarms(bells, [near], timers, 1), [], '冷却中不响');
+  assert.equal(bellM.bellAlarms(bells, [near], timers, bellM.ALARM_COOLDOWN).length, 1, '冷却完了再响');
+});
+
+test('警铃：方向文字、手动敲铃吓跑附近的夜影；方块、配方、掉落', () => {
+  assert.equal(bellM.directionText([0, 0, 0], [0, 0, -20]), '北边 20 格');
+  assert.equal(bellM.directionText([0, 0, 0], [10, 0, -10]), '东北边 14 格');
+  assert.equal(bellM.directionText([0, 0, 0], [0, 0, 5]), '南边 5 格');
+  assert.equal(bellM.directionText([0, 0, 0], [-7, 0, 0]), '西边 7 格');
+  assert.equal(bellM.directionText([0, 0, 0], [1, 0, 0]), '身边');
+  const a = { pos: [14.5, 10, 10.5], dissolve: 0 };
+  const b = { pos: [30, 10, 10], dissolve: 0 };
+  const c = { pos: [11, 10, 11], dissolve: 1 };
+  assert.equal(bellM.scareMonsters([a, b, c], [10, 10, 10]), 1);
+  assert.equal(a.scared, bellM.SCARE_SECONDS);
+  assert.equal(b.scared, undefined);
+  const dir = bellM.scaredDirection(a, 1);
+  assert.ok(Math.abs(dir[0] - 1) < 1e-9 && Math.abs(dir[1]) < 1e-9, '往离铃远的方向跑');
+  a.scared = 0.01;
+  bellM.scaredDirection(a, 0.1);
+  assert.equal(bellM.scaredDirection(a, 0.1), null, '吓完就不跑了');
+  assert.equal(bellM.scaredDirection(b, 0.1), null);
+  // 被吓到的夜影不追人：往外跳
+  const world = saplingField(STONE);
+  const mon = createMonster([20.5, 11, 20.5]);
+  bellM.scareMonsters([mon], [21, 10, 20]);
+  const player = { pos: [24.5, 11, 20.5], health: 20 };
+  for (let t = 0; t < 120; t++) stepMonster(world, mon, player, 1 / 60, { flee: bellM.scaredDirection(mon, 1 / 60) });
+  assert.ok(mon.pos[0] < 20.5, `往铃的反方向跑了（x=${mon.pos[0].toFixed(2)}）`);
+
+  assert.ok(BLOCKS_BL[BELL_B].passable && BLOCKS_BL[BELL_B].interact === 'bell');
+  assert.equal(dropBL(BELL_B), BELL_B);
+  assert.ok(customS(BELL_B) && ORDER_BL.includes(BELL_B));
+  assert.ok(RECIPES_BL.some((r) => r.output[0] === BELL_B));
+  assert.ok(TILE_BELL.bellIcon < COLS_BL * ROWS_BL);
+  // Sim 记着铃的位置；底下没了会掉
+  const w = saplingField();
+  const sim = new Sim(w);
+  sim.edit(20, 11, 20, BELL_B);
+  assert.deepEqual(sim.bellPositions(), [[20, 11, 20]]);
+  sim.edit(20, 10, 20, AIR);
+  assert.equal(w.get(20, 11, 20), AIR);
+  assert.deepEqual(sim.bellPositions(), []);
+});

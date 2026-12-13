@@ -28,6 +28,9 @@ for (let id = 62; id < 66; id++) {
   HARDNESS[id] = 1;
   TOOL_KIND[id] = 'axe';
 }
+// 警铃（78）
+HARDNESS[78] = 0.8;
+TOOL_KIND[78] = 'axe';
 // 蹦床（77）
 HARDNESS[77] = 0.6;
 TOOL_KIND[77] = 'axe';

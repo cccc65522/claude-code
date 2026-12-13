@@ -51,6 +51,8 @@ export const COMPOSTER_BASE = 72;
 export const COMPOST_STAGES = 5;
 // 蹦床：落上去会弹起来，不会摔伤（见 player.js 的 bounce）
 export const TRAMPOLINE = 77;
+// 警铃：木架子上挂一口铜铃，夜影走近会自己响（见 bell.js）
+export const BELL = 78;
 // 朝向：0 = 北（-z），1 = 东（+x），2 = 南（+z），3 = 西（-x）
 export const SIDES = [[0, -1], [1, 0], [0, 1], [-1, 0]];
 // 小麦：27–30，四个生长阶段（30 成熟）
@@ -150,6 +152,8 @@ export const TILE = {
   fertilizer: 85,
   trampolineTop: 86,
   trampoline: 87,
+  bell: 88,
+  bellIcon: 89,
 };
 
 const all = (t) => ({ top: t, side: t, bottom: t });
@@ -188,6 +192,8 @@ export const BLOCKS = {
   [CAMPFIRE]: { name: '篝火', tiles: all(TILE.campfire), transparent: true, passable: true, shape: 'campfire', light: 13, interact: 'campfire' },
   // 蹦床：side 是背包里的图标，网格是四条腿、一圈木框和一张麦秆编的垫子
   [TRAMPOLINE]: { name: '蹦床', tiles: { top: TILE.trampolineTop, side: TILE.trampoline, bottom: TILE.planks }, transparent: true, shape: 'trampoline', bouncy: true },
+  // 警铃：side 是背包里的图标；能穿过，要立在方块上
+  [BELL]: { name: '警铃', tiles: { top: TILE.bell, side: TILE.bellIcon, bottom: TILE.bell }, transparent: true, passable: true, shape: 'bell', interact: 'bell' },
   [SAPLING]: { name: '树苗', tiles: all(TILE.sapling), transparent: true, passable: true, shape: 'crop', sapling: true },
   [FIREFLY_JAR]: { name: '萤火虫瓶', tiles: all(TILE.fireflyJar), transparent: true, passable: true, shape: 'jar', light: 11 },
   [EGG]: { name: '鸭蛋', tiles: all(TILE.eggBlock), transparent: true, passable: true, shape: 'egg' },

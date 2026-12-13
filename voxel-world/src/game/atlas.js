@@ -924,6 +924,31 @@ painters[TILE.trampoline] = (put, rand) => {
   for (const x of [3, 7, 11]) put(x, 2, 236, 206, 118);
 };
 
+// 铃的铜面：暖黄色，上亮下暗，带几道竖着的高光
+painters[TILE.bell] = (put, rand) => {
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    const shine = x === 4 || x === 5 ? 1.25 : 1;
+    const v = shine * (1.1 - y / 40) * (1 + (rand() - 0.5) * 0.08);
+    put(x, y, Math.round(214 * v), Math.round(160 * v), Math.round(64 * v));
+  }
+  for (let x = 0; x < 16; x++) put(x, 13, 150, 104, 40); // 下沿一道箍
+};
+// 警铃图标：木架子上挂一口铃
+painters[TILE.bellIcon] = (put, rand) => {
+  transparent(put);
+  for (let y = 2; y < 16; y++) for (const x of [1, 2, 13, 14]) put(x, y, 110, 78, 44);
+  for (let x = 1; x < 15; x++) for (let y = 1; y < 3; y++) put(x, y, 150, 112, 66);
+  for (let y = 3; y < 13; y++) {
+    const half = y < 5 ? 1 : y < 7 ? 2 : Math.min(4, 2 + Math.floor((y - 6) / 2));
+    for (let x = 8 - half; x < 8 + half; x++) {
+      const v = (x === 8 - half + 1 ? 1.25 : 1) * (1 + (rand() - 0.5) * 0.1);
+      put(x, y, Math.round(214 * v), Math.round(160 * v), Math.round(64 * v));
+    }
+  }
+  put(7, 13, 120, 84, 40);
+  put(8, 13, 120, 84, 40); // 铃舌
+};
+
 export function createAtlasCanvas(seed = 2024) {
   const canvas = document.createElement('canvas');
   canvas.width = ATLAS_COLS * TILE_PX;
