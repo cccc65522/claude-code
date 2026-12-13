@@ -49,7 +49,9 @@ export class Searcher {
     let v = this.ttValue[i];
     if (v > WIN) v -= ply;
     else if (v < -WIN) v += ply;
-    const usable = this.ttDepth[i] >= depth || Math.abs(v) > WIN;
+    // Mate scores need the same depth as any other: a mate stored from a shallower search
+    // may be longer than one a deeper search would find, and taking it would hide that.
+    const usable = this.ttDepth[i] >= depth;
     let value = null;
     if (usable) {
       const f = this.ttFlag[i];
@@ -287,6 +289,40 @@ export class Searcher {
     return pv;
   }
 
+  // The table can lose entries along a mating line (they get overwritten), which cuts the
+  // reconstructed line short. When five plies or fewer are missing, finish it with an exact
+  // search (no pruning, no table), which is cheap at that length and can't be misled.
+  completeMate(pos, pv, score) {
+    const total = MATE - Math.abs(score);
+    const line = [];
+    for (const m of pv) {
+      if (line.length >= total || !pos.isPseudoLegalFast(m) || !pos.makeMove(m)) break;
+      line.push(m);
+    }
+    const made = line.length;
+    if (total - made <= 5) {
+      while (line.length < total) {
+        const moves = pos.legalMoves();
+        if (!moves.length) break;
+        const left = total - line.length;
+        // The mating side needs a move that still mates in time; the defender any reply
+        // (all lose in time), preferring one that survives longest.
+        let pick = 0;
+        if (left % 2 === 1) {
+          pick = moves.find(mv => { pos.makeMove(mv); const ok = mateFollows(pos, left - 1); pos.undoMove(); return ok; }) || 0;
+        } else {
+          // a reply after which the attacker can't mate any faster than the score says
+          pick = (left > 3 && moves.find(mv => { pos.makeMove(mv); const fast = winsWithin(pos, left - 3); pos.undoMove(); return !fast; })) || moves[0];
+        }
+        if (!pick) break;
+        pos.makeMove(pick);
+        line.push(pick);
+      }
+    }
+    for (let i = 0; i < line.length; i++) pos.undoMove();
+    return line;
+  }
+
   // Search `pos` (which keeps its game history for repetition rules).
   //   timeMs: budget; maxDepth: depth cap; noise: random eval jitter for easy levels;
   //   onInfo({ depth, score, mv, pv, nodes, timeMs }) after each completed iteration.
@@ -330,10 +366,38 @@ export class Searcher {
       if (Math.abs(r.score) > WIN && depth > MATE - Math.abs(r.score)) break; // mate found and proven
       if (elapsed > timeMs * 0.45) break; // the next iteration would not finish in time
     }
+    if (Math.abs(result.score) > WIN && result.pv?.length) result.pv = this.completeMate(pos, result.pv, result.score);
     result.nodes = this.nodes;
     result.timeMs = Math.round(performance.now() - start);
     return result;
   }
+}
+
+// Exact mate checks for completeMate. winsWithin: the side to move mates within `plies`
+// plies (odd). mateFollows: the side to move (the defender) is lost within `plies` plies.
+// In Xiangqi having no legal move loses, in check or not.
+function winsWithin(pos, plies) {
+  if (plies <= 0) return false;
+  for (const mv of pos.legalMoves()) {
+    pos.makeMove(mv);
+    const ok = mateFollows(pos, plies - 1);
+    pos.undoMove();
+    if (ok) return true;
+  }
+  return false;
+}
+
+function mateFollows(pos, plies) {
+  const replies = pos.legalMoves();
+  if (!replies.length) return true;
+  if (plies <= 0) return false;
+  for (const mv of replies) {
+    pos.makeMove(mv);
+    const ok = winsWithin(pos, plies - 1);
+    pos.undoMove();
+    if (!ok) return false;
+  }
+  return true;
 }
 
 // Convenience: search with a fresh searcher (tests, one-off hints).
