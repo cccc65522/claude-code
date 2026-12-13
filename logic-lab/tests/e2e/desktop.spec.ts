@@ -221,6 +221,12 @@ test('clock, counter and waveform', async ({ page }) => {
   for (let i = 0; i < 6; i++) await page.getByTestId('step').click();
   await expect(page.locator('.canvas .hex-digit')).toHaveText('3');
   await expect(page.getByTestId('status')).toContainText('第 6 拍');
+  // The recorded waveform as a VCD file (1 tick = 1000ps): at tick 5 the clock rises and Q0 turns on (count 3).
+  const download = page.waitForEvent('download');
+  await page.getByTestId('wave-vcd').click();
+  const vcd = readFileSync((await (await download).path())!, 'utf8');
+  expect(vcd).toContain('$var wire 1 ! CLK $end\n$var wire 1 " Q0 $end');
+  expect(vcd).toContain('#5000\n1!\n1"\n#6000\n0!\n');
   await page.getByTestId('run').click();
   await expect(page.locator('.canvas .hex-digit')).not.toHaveText('3', { timeout: 5000 });
   await page.getByTestId('run').click();

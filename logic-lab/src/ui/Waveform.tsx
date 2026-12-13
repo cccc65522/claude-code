@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, type ReactElement } from 'react';
 import { VAL_NAME, type Val } from '../engine/values.ts';
 import { simctl, useSimVersion } from '../store/simctl.ts';
 import { saveUI, store } from '../store/store.ts';
+import { toVCD } from '../store/vcd.ts';
+import { download } from './exportImage.ts';
 
 const ROW = 24;
 const LABEL_W = 76;
@@ -105,6 +107,18 @@ export function Waveform() {
           {hoverSample ? ` · 第 ${hoverSample.t} 拍${simctl.stepMode ? ` 第 ${hoverSample.d} 级` : ''}` : ''}
         </span>
         <span className="grow" />
+        <button
+          className="btn small"
+          disabled={all.length === 0}
+          onClick={() => {
+            const name = store.get().project.main.name || '电路';
+            download(new Blob([toVCD(signals, all, name)], { type: 'text/plain' }), `${name}.vcd`);
+          }}
+          title="VCD 文件可以用 GTKWave 等波形查看器打开"
+          data-testid="wave-vcd"
+        >
+          导出 VCD
+        </button>
         <button className="btn small" onClick={() => simctl.clearWave()}>
           清空
         </button>
