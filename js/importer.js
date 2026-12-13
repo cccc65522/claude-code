@@ -47,6 +47,12 @@ export function normalizeType(value) {
   return undefined;
 }
 
+// A bare 1, 0, x, y, n, t or f can mean true/false, but it is just as likely the answer to a
+// fill-in blank: with a ____ in the stem, such a question is a fill-in.
+const AMBIGUOUS_JUDGE = new Set(['1', '0', 'x', 'y', 'n', 't', 'f']);
+const BLANK_MARK = /_{2,}/;
+const normWord = v => String(v ?? '').normalize('NFKC').trim().toLowerCase();
+
 export function judgeValue(value) {
   if (typeof value === 'boolean') return value;
   const s = String(value ?? '').normalize('NFKC').trim().toLowerCase();
@@ -148,9 +154,10 @@ export function normalizeQuestion(raw) {
   const answerEmpty = answerRaw == null || (Array.isArray(answerRaw) ? !answerRaw.length : String(answerRaw).trim() === '');
 
   if (!type) {
+    const first = Array.isArray(answerRaw) ? answerRaw[0] : answerRaw;
     if (options.length >= 2) {
       type = choiceAnswer(answerRaw, options).length > 1 ? 'multiple' : 'single';
-    } else if (judgeValue(Array.isArray(answerRaw) ? answerRaw[0] : answerRaw) !== null) {
+    } else if (judgeValue(first) !== null && !(BLANK_MARK.test(stem) && AMBIGUOUS_JUDGE.has(normWord(first)))) {
       type = 'judge';
     } else {
       type = String(answerRaw ?? '').trim().length > 40 ? 'short' : 'fill';
@@ -260,7 +267,7 @@ function parseCSVItems(text) {
   };
 }
 
-const NUMBERED = /^\s*(\d{1,4})\s*[.．、)）](?!\d)\s*/;
+const NUMBERED = /^\s*(\d{1,4})\s*([.．、)）])(?!\d)\s*/;
 const TYPE_TAG = /^[【\[(（]\s*(单选|单项选择|多选|多项选择|不定项选择?|判断|填空|简答|问答)题?\s*[】\])）]\s*/;
 const SECTION = /^[一二三四五六七八九十]+\s*[、.．]\s*(单项选择|单选|多项选择|多选|不定项选择?|判断|填空|简答|问答)/;
 const LABEL = (words) => new RegExp(`^(?:【\\s*(?:${words})\\s*】|\\[\\s*(?:${words})\\s*\\]|(?:${words})\\s*[:：])\\s*`);
@@ -292,8 +299,8 @@ function parseTextItems(text) {
   const blocks = [];
   let cur = null;
   let sectionType = null;
-  const open = (lineNo, num) => {
-    cur = { start: lineNo, lines: [], type: sectionType, num, answered: false, explaining: false };
+  const open = (lineNo, num, paren = false) => {
+    cur = { start: lineNo, lines: [], type: sectionType, num, paren, answered: false, explaining: false };
     blocks.push(cur);
   };
 
@@ -307,10 +314,13 @@ function parseTextItems(text) {
       const n = t.match(NUMBERED);
       if (n) {
         const num = Number(n[1]);
+        const paren = ')）'.includes(n[2]);
         // A smaller number inside a question is usually a numbered point in its stem or
         // explanation; it starts a new question only after a finished, unexplained answer.
-        const next = !cur || cur.num == null || num > cur.num || (cur.answered && !cur.explaining);
-        if (next) open(lineNo, num);
+        // So is "1) … 2) …" inside a question numbered "1.", in its stem or its explanation.
+        const subPoint = cur && cur.num != null && !cur.paren && paren && (!cur.answered || cur.explaining);
+        const next = !subPoint && (!cur || cur.num == null || num > cur.num || (cur.answered && !cur.explaining));
+        if (next) open(lineNo, num, paren);
       } else if (TYPE_TAG.test(t)) {
         open(lineNo, cur ? cur.num : null);
       } else if (!cur) {
