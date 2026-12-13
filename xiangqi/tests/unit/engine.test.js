@@ -223,6 +223,26 @@ test('the search finds proven mates in every puzzle, with the right length', () 
   }
 });
 
+test('generated puzzles have exactly one winning first move', () => {
+  for (const pz of PUZZLES.filter(p => Number(p.id.slice(1)) >= 10)) {
+    const pos = new Position(pz.fen);
+    const plies = 2 * pz.moves - 1;
+    const winning = pos.legalMoves().filter(mv => {
+      pos.makeMove(mv);
+      let ok = true;
+      for (const r of pos.legalMoves()) {
+        pos.makeMove(r);
+        if (!forcedWin(pos, plies - 2)) ok = false;
+        pos.undoMove();
+        if (!ok) break;
+      }
+      pos.undoMove();
+      return ok;
+    });
+    assert.equal(winning.length, 1, `${pz.name}: one key move`);
+  }
+});
+
 test('the search wins free material and avoids hanging its own', () => {
   // Black rook hangs to the red cannon jumping the pawn screen.
   let p = new Position('5k3/9/9/4r4/4p4/9/9/4C4/9/3K5 w - - 0 1');
