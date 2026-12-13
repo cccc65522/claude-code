@@ -114,6 +114,10 @@ function passCache(M) {
 
 const isCirc = v => isError(v) && v.code === ERR.CIRC.code;
 
+// Building an index costs more than one scan, so a range read by only one or two formulas in a
+// pass is just scanned; the index is built on the third read and serves all the rest.
+const INDEX_AFTER = 2;
+
 // Look up (or build) an index for range M. build() returns the index, or null to refuse;
 // a refused or re-entrant build is never stored, and the caller falls back to scanning.
 function cachedIndex(M, kind, build) {
@@ -122,15 +126,18 @@ function cachedIndex(M, kind, build) {
   const key = `${kind}:${M.sheetId}:${M.r1}:${M.c1}:${M.r2}:${M.c2}`;
   const hit = cache.get(key);
   if (hit === BUILDING) return null;
-  if (hit !== undefined) return hit;
+  if (typeof hit === 'number' || hit === undefined) {
+    const reads = (hit ?? 0) + 1;
+    if (reads <= INDEX_AFTER) { cache.set(key, reads); return null; }
+  } else return hit;
   cache.set(key, BUILDING);
   let index = null;
   try {
     index = build();
     if (index) M.source.stats.indexBuilds++;
   } finally {
-    if (index) cache.set(key, index);
-    else cache.delete(key);
+    // A refused build is not retried in this pass (the range holds a circular reference).
+    cache.set(key, index || -Infinity);
   }
   return index;
 }
@@ -167,6 +174,10 @@ function indexedLookup(M, x, last = false) {
 // a non-ASCII unit into ASCII (ECMAScript Canonicalize). Folding the same way makes "equal
 // folded text" mean exactly "the criterion's regex matches".
 function foldCase(s) {
+  // Fast paths: ASCII folds with toUpperCase, and text without letter case (Chinese, digits) is
+  // unchanged. Only other scripts need the unit-by-unit rule below.
+  if (/^[\x00-\x7f]*$/.test(s)) return s.toUpperCase();
+  if (s.toUpperCase() === s && s.toLowerCase() === s) return s;
   let out = '';
   for (let i = 0; i < s.length; i++) {
     const ch = s[i];
@@ -921,8 +932,17 @@ def('INDEX', 'r n? n?', ([ref, row, col]) => {
 def('XLOOKUP', 'v r r v? n? n?', ([x, look, ret, notFound, mode = 0, search = 1]) => {
   const L = asMatrix(look), R = asMatrix(ret);
   if (L.rows !== 1 && L.cols !== 1) throw ERR.VALUE;
-  const vertical = L.cols === 1 && L.rows > 1 || (L.rows === 1 && L.cols === 1 && R.rows >= 1 && R.cols === 1);
-  if (vertical ? R.rows !== L.rows : R.cols !== L.cols) throw ERR.VALUE;
+  // The return range must line up with the lookup range. A one-cell lookup range lines up with a
+  // one-row return range (the whole row comes back) or a one-column one (the whole column).
+  let vertical;
+  if (L.rows === 1 && L.cols === 1) {
+    if (R.rows === 1) vertical = true;
+    else if (R.cols === 1) vertical = false;
+    else throw ERR.VALUE;
+  } else {
+    vertical = L.cols === 1;
+    if (vertical ? R.rows !== L.rows : R.cols !== L.cols) throw ERR.VALUE;
+  }
   // The whole lookup vector is only read when the pass's index can't answer.
   let list = null, order = null;
   const scan = () => {
