@@ -622,7 +622,8 @@
     }
 
     // Lines stream in like a reply, newest at the bottom; at most three on screen.
-    const lines = s.caps.filter(l => l.start >= s.B[2] - .01 && l.start < s.B[3] && l.start <= s.t).slice(-3);
+    // A line still being sung when the scene starts (loaded lyrics don't follow the cuts) counts too.
+    const lines = s.caps.filter(l => (l.start >= s.B[2] - .01 || l.end > s.B[2]) && l.start < s.B[3] && l.start <= s.t).slice(-3);
     lines.forEach((l, j) => {
       const y = 650 + j * 128;
       const chars = [...(l.zh || '')];
@@ -704,6 +705,8 @@
     else if (p >= .32 && p < .68) hvis = false;
     else if (p >= .68) { const q = seg(p, .68, .84); hy = lerp(712, fly, E.back(q)); hr = E.out(q) * TAU; }
 
+    if (p < .42) st.puff = false; // seeking back before the effects re-arms them
+    if (p < .64) st.pop = false;
     if (!st.puff && p >= .42) { st.puff = true; if (p < .46) { for (const dx of [-280, 280]) burst(bx + dx, top, 5, 260, [COL.ivory, COL.kraft], 'dot', [4, 8]); } }
     if (!st.pop && p >= .64) { st.pop = true; if (p < .68) {
       burst(bx, top - 40, 12, 1000, [COL.red, COL.clay, COL.ivory, COL.slate]);
@@ -863,7 +866,9 @@
       for (let i = 0; i < lyricLines.length; i++) {
         const L = lyricLines[i];
         if (!L.zh && !L.en) continue;
-        const next = lyricLines[i + 1];
+        let j = i + 1;
+        while (j < lyricLines.length && lyricLines[j].t <= L.t) j++;
+        const next = lyricLines[j];
         out.push({ start: L.t, end: Math.min(next ? next.t : L.t + 6, L.t + 9), zh: L.zh, en: L.en });
       }
       return out;
@@ -931,7 +936,23 @@
         src.connect(analyser); analyser.connect(actx.destination);
       } catch (e) { analyser = null; }
     }
-    if (actx && actx.state === 'suspended') actx.resume().catch(() => {});
+    if (actx && actx.state === 'suspended') {
+      actx.resume().catch(() => {}).finally(() => { if (actx.state === 'suspended') armResume(); });
+    }
+  }
+  // All sound goes through the graph, so a context the browser keeps suspended (it was created
+  // outside a tap, e.g. by a dropped file) means silent playback until the next tap or key.
+  let resumeArmed = false;
+  function armResume() {
+    if (resumeArmed) return;
+    resumeArmed = true;
+    if (!audio.paused) srcStatus.textContent = '浏览器还没允许出声，点一下页面就有声音了。';
+    const go = () => {
+      resumeArmed = false;
+      for (const ev of ['pointerdown', 'keydown']) document.removeEventListener(ev, go, true);
+      actx.resume().catch(() => {});
+    };
+    for (const ev of ['pointerdown', 'keydown']) document.addEventListener(ev, go, true);
   }
 
   const beat = { pulse: 0, count: 0, last: -10, interval: .75, now: false, ivals: [], hist: [], idx: 0, lastT: 0 };
@@ -1348,12 +1369,17 @@
     bigplay.hidden = playing;
   }
 
+  let sourceToken = 0; // bumped by every change of source, so a slow one can't override a newer pick
   async function usePreview(autoplay) {
     ensureGraph();
+    const token = ++sourceToken;
     srcStatus.textContent = '正在生成原创预览伴奏，大约需要几秒…';
     try {
       const url = await ensurePreview();
+      if (token !== sourceToken) return; // a song was picked while the preview was rendering
       if (mode !== 'preview') {
+        ++analysisToken; songBounds = null; songBeats = null; // a song still being analysed is no longer playing
+        if (fileURL) { URL.revokeObjectURL(fileURL); fileURL = null; }
         mode = 'preview'; pendingSeek = userScrubbed ? virtualT : 0;
         audio.src = url;
       }
@@ -1367,6 +1393,7 @@
   }
   function loadAudioFile(file) {
     if (!file) return;
+    ++sourceToken;
     if (fileURL) URL.revokeObjectURL(fileURL);
     fileURL = URL.createObjectURL(file);
     mode = 'file'; pendingSeek = 0;
@@ -1392,12 +1419,12 @@
     if (mode === 'none') { await usePreview(true); return; }
     if (isPlaying()) { audio.pause(); return; }
     if (audio.ended || audio.currentTime >= songD() - .05) audio.currentTime = 0;
-    try { await audio.play(); } catch (e) { srcStatus.textContent = '浏览器拦下了播放，请再点一次播放键。'; }
+    try { await audio.play(); } catch (e) { if (e.name !== 'AbortError') srcStatus.textContent = '浏览器拦下了播放，请再点一次播放键。'; }
     syncButtons();
   }
   function seekBy(d) {
     if (mode === 'none') { virtualT = clamp(virtualT + d, 0, PREVIEW_LEN); userScrubbed = true; }
-    else audio.currentTime = clamp(audio.currentTime + d, 0, songD());
+    else if (lengthKnown()) audio.currentTime = clamp(audio.currentTime + d, 0, songD());
   }
   function toggleFullscreen() {
     const doc = document;
@@ -1410,8 +1437,15 @@
   ['play', 'pause', 'ended', 'playing'].forEach(ev => audio.addEventListener(ev, () => { if (ev !== 'pause') ensureGraph(); syncButtons(); }));
   audio.addEventListener('error', () => { if (mode === 'file') srcStatus.textContent = '这个文件播放不了，换一个 mp3 或 m4a 试试。'; });
 
-  stage.addEventListener('click', togglePlay);
-  stage.addEventListener('dblclick', e => { e.preventDefault(); toggleFullscreen(); });
+  // A single click toggles playback after a short wait, so the two clicks of a double-click
+  // (fullscreen) don't start and stop the video.
+  let clickTimer = 0;
+  stage.addEventListener('click', e => {
+    if (e.detail > 1) return;
+    clearTimeout(clickTimer);
+    clickTimer = setTimeout(togglePlay, 250);
+  });
+  stage.addEventListener('dblclick', e => { e.preventDefault(); clearTimeout(clickTimer); toggleFullscreen(); });
   playBtn.addEventListener('click', togglePlay);
   document.getElementById('fsBtn').addEventListener('click', toggleFullscreen);
   document.getElementById('pickAudio').addEventListener('click', () => { ensureGraph(); audioFile.click(); });
@@ -1420,8 +1454,12 @@
 
   let dragging = false;
   seek.addEventListener('pointerdown', () => { dragging = true; });
-  window.addEventListener('pointerup', () => { dragging = false; });
+  // A touch the browser takes over for scrolling ends with pointercancel, not pointerup.
+  for (const ev of ['pointerup', 'pointercancel']) window.addEventListener(ev, () => { dragging = false; });
+  seek.addEventListener('change', () => { dragging = false; });
+  const lengthKnown = () => mode !== 'file' || (isFinite(audio.duration) && audio.duration > 0);
   seek.addEventListener('input', () => {
+    if (!lengthKnown()) return; // the song's length isn't loaded yet
     const v = seek.value / 1000 * songD();
     if (mode === 'none') { virtualT = v; userScrubbed = true; } else audio.currentTime = v;
   });
@@ -1450,8 +1488,10 @@
     const out = [];
     for (const r of raw) {
       const prev = out[out.length - 1];
-      if (prev && Math.abs(prev.t - r.t) < .02 && r.text && !prev.en) { if (!prev.zh) prev.zh = r.text; else prev.en = r.text; }
-      else out.push({ t: Math.max(0, r.t), zh: r.text, en: '' });
+      if (prev && Math.abs(prev.t - r.t) < .02 && r.text) {
+        // Same timestamp: the first line is the lyric, the second its translation; more are dropped.
+        if (!prev.zh) prev.zh = r.text; else if (!prev.en) prev.en = r.text;
+      } else out.push({ t: Math.max(0, r.t), zh: r.text, en: '' });
     }
     return out;
   }
@@ -1484,7 +1524,7 @@
     e.preventDefault(); dragDepth = 0; stage.classList.remove('dragging');
     for (const f of (e.dataTransfer && e.dataTransfer.files) || []) {
       if (/\.(lrc|txt)$/i.test(f.name) || f.type === 'text/plain') readLrcFile(f);
-      else if (f.type.startsWith('audio/') || /\.(mp3|m4a|flac|wav|ogg|aac)$/i.test(f.name)) { ensureGraph(); loadAudioFile(f); }
+      else if (f.type.startsWith('audio/') || /\.(mp3|m4a|flac|wav|ogg|aac)$/i.test(f.name)) loadAudioFile(f); // a drop is not a tap: no ensureGraph here
     }
   });
 
