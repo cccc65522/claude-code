@@ -1,6 +1,6 @@
 // 造物 — the app: one world, a camera, tools, playback with a fixed time step, undo, rewind, levels.
 
-import { buildWorld, saveScene, addBody, addJointBetween, setMaterial } from './engine/scene.js';
+import { buildWorld, saveScene, addBody, addJointBetween, setMaterial, shapesFor } from './engine/scene.js';
 import { ropePieces } from './engine/build.js';
 import { MATERIALS, MATERIAL_KEYS, material } from './engine/materials.js';
 import { Recorder } from './engine/recorder.js';
@@ -8,6 +8,7 @@ import { WATER } from './engine/fluid.js';
 import { traceLasers } from './engine/optics.js';
 import { Heat, HEAT, reacts, flammable } from './engine/heat.js';
 import { blast, BOMB } from './engine/blast.js';
+import { PORTAL, portalColor, surfaceNear } from './engine/portal.js';
 import { DEMOS, demo } from './engine/demos.js';
 import { allLevels, level as getLevel } from './engine/levels.js';
 import { LevelRun, levelScene, usage, placementProblem } from './engine/level-run.js';
@@ -26,8 +27,8 @@ const MAX_HISTORY = 60;
 const BLANK = { v: 1, g: [0, -10], bodies: [{ shape: { t: 'box', w: 80, h: 1 }, x: 0, y: -0.5, a: 0, m: 'stone', fixed: true }], joints: [] };
 const SHAPE_NAMES = { circle: '圆', box: '方块', poly: '多边形', line: '线条' };
 const JOINT_NAMES = { pin: '钉子', spring: '弹簧', rod: '连杆', weld: '粘合', rope: '绳子' };
-const LIMIT_NAMES = { shapes: '形状', pins: '钉子', motors: '马达', ropes: '绳子', springs: '弹簧', welds: '粘合', water: '水' };
-const TOOL_LIMIT = { pin: 'pins', motor: 'motors', rope: 'ropes', spring: 'springs', weld: 'welds', water: 'water' };
+const LIMIT_NAMES = { shapes: '形状', pins: '钉子', motors: '马达', ropes: '绳子', springs: '弹簧', welds: '粘合', water: '水', portals: '传送门' };
+const TOOL_LIMIT = { pin: 'pins', motor: 'motors', rope: 'ropes', spring: 'springs', weld: 'welds', water: 'water', portal: 'portals' };
 const params = new URLSearchParams(location.search);
 const TOOL_KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '-', '='];
 // where new drops go around the pointer, in units of the drop spacing
@@ -330,6 +331,44 @@ class App {
     const b = addBody(this.world, { shape: { t: 'box', w: 0.6, h: 0.26 }, x: r4(x), y: r4(y), a: r4(angle), m: 'metal', tag: 'laser', beam: 'red', fixed: true, col: '#3a3f4a' });
     this.committed();
     toast('激光器放好了：选中它可以换成白光、转方向，取消「固定」它就会掉下去', 3000);
+    return b;
+  }
+
+  // A portal at (x, y). Tapped near a fixed surface, it opens on that surface, facing out of it; otherwise it
+  // stands in the air facing `dir` (radians; straight up when not given). It links up with the newest portal
+  // that has no partner yet, or starts a new pair.
+  addPortal(x, y, dir = null) {
+    const limit = this.limitReached('portal');
+    if (limit) { toast(limit); this.invalidate(); return null; }
+    const r4 = v => Math.round(v * 1e4) / 1e4;
+    let width = PORTAL.width, nx = 0, ny = 1;
+    const surf = surfaceNear(this.world, x, y, dir === null ? 0.8 : 0.3);
+    if (surf) {
+      nx = surf.nx; ny = surf.ny;
+      x = surf.x + nx * 0.01; y = surf.y + ny * 0.01;
+      if (surf.edge) width = Math.max(0.6, Math.min(PORTAL.width, surf.edge * 0.95));
+    } else if (dir !== null) {
+      nx = Math.cos(dir); ny = Math.sin(dir);
+    }
+    // count pairs: the newest portal still waiting for a partner gets this one
+    const portals = this.world.bodies.filter(b => b.tag === 'portal');
+    const counts = new Map();
+    for (const b of portals) counts.set(b.pid, (counts.get(b.pid) || 0) + 1);
+    let pid = 0;
+    for (let i = portals.length - 1; i >= 0; i--) if (counts.get(portals[i].pid) === 1) { pid = portals[i].pid; break; }
+    const fresh = !pid;
+    if (fresh) pid = 1 + portals.reduce((m, b) => Math.max(m, b.pid), 0);
+    this.beginEdit();
+    const b = addBody(this.world, { shape: { t: 'box', w: r4(width), h: PORTAL.thick }, x: r4(x), y: r4(y), a: r4(Math.atan2(-nx, ny)), m: 'stone', tag: 'portal', pid, fixed: true });
+    if (this.levelMode) {
+      const problem = placementProblem(this.world, b, this.level);
+      if (problem) { this.removeBody(b); this.dropEdit(); toast(problem); return null; }
+    }
+    this.flash(b);
+    this.committed();
+    if (fresh) toast(this.portalTip ? '再放一个传送门，和它连成一对' : '传送门：再放一个，两个连成一对。从一个的正面进去，就从另一个的正面出来，速度不变。贴着固定的墙或地面点一下，门就开在那面上', this.portalTip ? 2000 : 4200);
+    else toast('连通了！从一个门进去，就从另一个门出来', 2200);
+    this.portalTip = true;
     return b;
   }
 
@@ -725,6 +764,17 @@ class App {
       }
       if (gone && this.selection?.body && !this.selection.body.world) this.select(null);
     }
+    const portals = this.world.portals;
+    if (portals && (portals.events.length || portals.waterMoved)) {
+      for (const e of portals.events) {
+        this.sound.warp(e.speed);
+        for (const end of portals.active) {
+          if (end.body.pid !== e.pid) continue;
+          this.renderer.addEffect({ kind: 'warp', x: end.x, y: end.y, tx: end.tx, ty: end.ty, hw: end.hw, color: portalColor(e.pid), seed: Math.random(), life: 450 });
+        }
+      }
+      if (portals.waterMoved) { this.sound.warp(2); portals.waterMoved = 0; }
+    }
   }
 
   frame(now) {
@@ -1014,10 +1064,34 @@ class App {
       if (this.editable(s.body)) parts.push(h('div', { class: 'row actions' }, h('button', { class: 'btn small danger', 'data-icon': 'trash', onclick: () => this.deleteSelection() }, h('span', {}, '删除'))));
     } else if (s.body) {
       const b = s.body, sp = b.shapeSpec;
-      const name = b.tag === 'link' ? '绳子的一节' : b.tag === 'ball' ? '小球' : b.tag === 'laser' ? '激光器' : b.tag === 'magnet' ? '磁铁' : SHAPE_NAMES[sp.t];
+      const portal = b.tag === 'portal';
+      const name = b.tag === 'link' ? '绳子的一节' : b.tag === 'ball' ? '小球' : b.tag === 'laser' ? '激光器' : b.tag === 'magnet' ? '磁铁' : portal ? '传送门' : SHAPE_NAMES[sp.t];
       const size = sp.t === 'circle' ? `半径 ${sp.r.toFixed(2)} 米` : sp.t === 'box' ? `${sp.w.toFixed(2)} × ${sp.h.toFixed(2)} 米` : `${b.fixtures.length} 块凸多边形`;
       parts.push(h('h3', {}, name, close));
-      parts.push(h('div', { class: 'sub' }, b.isStatic ? `固定 · ${size}` : `${material(b.mat).name} · ${b.mass.toFixed(2)} 千克 · ${size}`));
+      if (portal) {
+        const linked = this.world.bodies.filter(o => o.tag === 'portal' && o.pid === b.pid).length >= 2;
+        parts.push(h('div', { class: 'sub' }, h('span', { class: 'pair-dot', style: `background:${portalColor(b.pid)}` }), linked ? ` 第 ${b.pid} 对 · 开口 ${sp.w.toFixed(2)} 米` : ` 还没连上：再放一个传送门和它配对`));
+      } else parts.push(h('div', { class: 'sub' }, b.isStatic ? `固定 · ${size}` : `${material(b.mat).name} · ${b.mass.toFixed(2)} 千克 · ${size}`));
+      if (this.editable(b) && portal) {
+        const width = (w, label) => h('button', { class: 'chip', role: 'radio', 'aria-checked': String(Math.abs(sp.w - w) < 1e-6), onclick: () => {
+          if (this.running) return;
+          this.beginEdit();
+          // a new shape of the same kind, so the opening is wider or narrower
+          const spec = { ...sp, w };
+          for (const f of b.fixtures) this.world.removeProxy(f);
+          b.fixtures.length = 0;
+          b.shapeSpec = spec;
+          for (const s of shapesFor(spec)) b.addFixture(s, { sensor: true });
+          this.committed();
+        } }, label);
+        const flip = h('button', { class: 'chip', onclick: () => {
+          if (this.running) return;
+          this.beginEdit();
+          b.setTransform(b.x, b.y, b.angle + Math.PI);
+          this.committed();
+        } }, '翻转朝向');
+        parts.push(h('div', { class: 'mats' }, width(0.8, '窄'), width(1.4, '中'), width(2.2, '宽'), flip));
+      }
       if (this.editable(b) && b.tag === 'laser') {
         const beam = k => h('button', { class: 'chip', role: 'radio', 'aria-checked': String(b.beam === k), onclick: () => {
           this.beginEdit();
@@ -1045,7 +1119,7 @@ class App {
       }
       if (this.editable(b)) {
         // a rigid body can't turn into jelly in place (jelly is made of particles)
-        const mats = b.tag === 'laser' || b.tag === 'magnet' ? null : h('div', { class: 'mats' }, ...MATERIAL_KEYS.filter(k => !MATERIALS[k].soft).map(k => {
+        const mats = b.tag === 'laser' || b.tag === 'magnet' || portal ? null : h('div', { class: 'mats' }, ...MATERIAL_KEYS.filter(k => !MATERIALS[k].soft).map(k => {
           const c = h('button', { class: 'chip', role: 'radio', 'aria-checked': String(b.mat === k), onclick: () => {
             this.beginEdit();
             setMaterial(this.world, b, k);
@@ -1054,7 +1128,7 @@ class App {
           return c;
         }));
         parts.push(mats);
-        if (!this.levelMode) {
+        if (!this.levelMode && !portal) {
           const cb = h('input', { type: 'checkbox' });
           cb.checked = b.isStatic;
           cb.addEventListener('change', () => { this.beginEdit(); b.setType(cb.checked ? 'static' : 'dynamic'); this.committed(); });
@@ -1075,7 +1149,7 @@ class App {
         parts.push(h('div', { class: 'row actions' },
           h('button', { class: 'btn small', 'data-icon': 'rotl', title: '逆时针转 15°（Q）', onclick: rot(1) }, h('span', {}, '转')),
           h('button', { class: 'btn small', 'data-icon': 'rotr', title: '顺时针转 15°（E）', onclick: rot(-1) }, h('span', {}, '转')),
-          this.levelMode ? null : h('button', { class: 'btn small', 'data-icon': 'copy', onclick: () => this.duplicate(b) }, h('span', {}, '复制')),
+          this.levelMode || portal ? null : h('button', { class: 'btn small', 'data-icon': 'copy', onclick: () => this.duplicate(b) }, h('span', {}, '复制')),
           h('button', { class: 'btn small danger', 'data-icon': 'trash', onclick: () => this.deleteSelection() }, h('span', {}, '删除'))));
       }
     } else {

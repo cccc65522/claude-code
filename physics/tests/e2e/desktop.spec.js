@@ -587,3 +587,45 @@ test('TNT: light a charge with the fire tool, it blasts a box away and sets off 
   await expect(page.getByRole('dialog', { name: '过关：炸柱' })).toBeVisible({ timeout: 15000 });
   expectNoProblems(problems);
 });
+
+test('portals: open one on the floor and one in the air, a ball dropped in flies out of the other; flip it in the inspector; level 穿墙', async ({ page }) => {
+  const problems = trackErrors(page);
+  await open(page);
+  await setView(page, VIEW);
+  await tool(page, 'portal');
+  // tapped just above the floor: it opens on the floor, facing up
+  await click(page, -4, 0.3);
+  await expect(page.locator('#toast')).toContainText('传送门');
+  let portals = await page.evaluate(() => window.__zw.app.world.bodies.filter(b => b.tag === 'portal').map(b => ({ x: b.x, y: b.y, a: b.angle, pid: b.pid })));
+  expect(portals).toHaveLength(1);
+  expect(Math.abs(portals[0].y - 0.01)).toBeLessThan(1e-6);
+  expect(Math.abs(portals[0].a)).toBeLessThan(1e-6);
+  // dragged in the air: faces the way it was dragged (right)
+  await drag(page, [[2, 3], [3.5, 3]]);
+  await expect(page.locator('#toast')).toContainText('连通');
+  portals = await page.evaluate(() => window.__zw.app.world.bodies.filter(b => b.tag === 'portal').map(b => ({ x: b.x, y: b.y, a: b.angle, pid: b.pid })));
+  expect(portals).toHaveLength(2);
+  expect(portals[1].pid).toBe(portals[0].pid);
+  await tool(page, 'circle');
+  await click(page, -4, 3);
+  await page.locator('#play').click();
+  // in through the floor, out of the air portal heading right
+  await page.waitForFunction(() => { const b = window.__zw.app.world.bodies.find(b => b.shapeSpec.t === 'circle'); return b.x > 3 && b.vx > 3; }, null, { timeout: 8000 });
+  await page.locator('[data-cmd="reset"]').click();
+  // select the floor portal and turn it round
+  await tool(page, 'hand');
+  await click(page, -4, 0.02);
+  await expect(page.locator('#inspector h3')).toContainText('传送门');
+  await page.locator('#inspector button', { hasText: '翻转朝向' }).click();
+  const a = await page.evaluate(() => window.__zw.app.world.bodies.find(b => b.tag === 'portal').angle);
+  expect(Math.abs(Math.abs(a) - Math.PI)).toBeLessThan(1e-6);
+
+  // level 穿墙: one portal on the slope
+  await page.goto('/?fresh&level=portal');
+  await page.waitForFunction(() => window.__zw && window.__zw.app.levelMode);
+  await tool(page, 'portal');
+  await click(page, -1.5, 1.1);
+  await page.locator('#play').click();
+  await expect(page.getByRole('dialog', { name: '过关：穿墙' })).toBeVisible({ timeout: 15000 });
+  expectNoProblems(problems);
+});

@@ -474,6 +474,39 @@ LEVELS.push({
   }
 });
 
+LEVELS.push({
+  id: 'portal',
+  name: '穿墙',
+  hint: '小球关在一个封死的竖井里，井底有一个传送门，可它还没有另一头。放一个传送门和它连上：小球掉进井底的门，就从你放的门里原速飞出来。贴着斜坡点一下，门就开在坡面上，小球会斜着飞出去。',
+  tools: ['portal'],
+  limits: { portals: 1 },
+  time: 10,
+  view: { x: 2, y: 3.6, w: 21, h: 9 },
+  goal: { x: 10, y: 0.85, w: 1.7, h: 1.3 },
+  noDraw: [{ x: 8.75, y: 4.5, w: 10.5, h: 9 }],
+  build() {
+    const b = new SceneBuilder();
+    b.box(0, -0.5, 40, 1, S);
+    // the sealed shaft, the ball at the top and the portal at the bottom
+    b.box(-7.15, 3.5, 0.3, 7, S);
+    b.box(-4.85, 3.5, 0.3, 7, S);
+    b.box(-6, 7.15, 2.6, 0.3, S);
+    b.portal(-6, 0.01, 0, 1, 1.4, L);
+    b.ball(-6, 5.6, 0.3, { ...BALL, m: 'stone' });
+    // a slope to launch from, and the basket
+    b.poly([[-2.6, 0], [-0.4, 0], [-2.6, 2.2]], S);
+    b.box(9.05, 0.7, 0.2, 1.4, S);
+    b.box(10.95, 0.7, 0.2, 1.4, S);
+    return b.scene();
+  },
+  solution() {
+    const u = user();
+    const n = Math.SQRT1_2;
+    u.add({ shape: { t: 'box', w: 1.4, h: 0.16 }, x: -1.5 + n * 0.01, y: 1.1 + n * 0.01, a: -Math.PI / 4, m: 'stone', tag: 'portal', pid: 1, fixed: true });
+    return { bodies: u.bodies, joints: [] };
+  }
+});
+
 function prepare(l) {
   if (!l.scene) {
     l.scene = l.build();

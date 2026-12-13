@@ -6,8 +6,12 @@
 // wavelength (a Cauchy-style term, made a few times stronger than real glass so the rainbow is easy to see),
 // so a prism fans white light out into a spectrum. Everything else absorbs the light.
 //
+// A beam that goes into the front of a linked portal comes out of the other one (portal.js).
+//
 // Only arithmetic and Math.sqrt are used, so tracing is deterministic like the rest of the engine; levels can
 // ask whether the beam reaches a sensor.
+
+import { PORTAL } from './portal.js';
 
 export const OPTICS = { maxDepth: 28, maxSegments: 700, far: 120, minIntensity: 0.06, eps: 1e-6 };
 
@@ -86,7 +90,7 @@ const tmpHit = { t: 0, nx: 0, ny: 0 };
 function targets(world) {
   const list = [];
   for (const b of world.bodies) {
-    if (!b.fixtures.length || b.tag === 'jelly') continue;
+    if (!b.fixtures.length || b.tag === 'jelly' || b.tag === 'portal') continue;
     list.push({ body: b, mat: b.mat, cx: b.cx, cy: b.cy, r: b.extent + 0.01, kind: 'rigid' });
   }
   for (const sb of world.softBodies) {
@@ -148,6 +152,23 @@ function nearest(list, px, py, dx, dy, skip, hit) {
   return true;
 }
 
+// The nearest linked portal whose front the ray enters before `best`.
+function portalHit(ends, px, py, dx, dy, best, hit) {
+  let found = null;
+  for (const e of ends) {
+    const den = dx * e.nx + dy * e.ny;
+    if (den >= 0) continue; // parallel, or coming at its back
+    const t = ((e.x - px) * e.nx + (e.y - py) * e.ny) / den;
+    if (t <= OPTICS.eps || t >= best) continue;
+    const u = (px + dx * t - e.x) * e.tx + (py + dy * t - e.y) * e.ty;
+    if (u <= -e.hw || u >= e.hw) continue;
+    best = t; found = e;
+  }
+  if (!found) return false;
+  hit.t = best; hit.end = found;
+  return true;
+}
+
 // Trace every laser in the world. Returns {segments: [{x0, y0, x1, y1, color, i}], spots: [{x, y, color, i}],
 // hits: [{body, e, through}]}: where light was absorbed (e: its share of the laser's power; a white laser's
 // power is split over its colours), or went into a transparent body (through), for heating.
@@ -157,6 +178,10 @@ export function traceLasers(world) {
   if (!lasers.length) return out;
   const list = targets(world);
   const hit = { t: 0, nx: 0, ny: 0, target: null };
+  const portals = world.portals;
+  if (portals) portals.update();
+  const ends = portals ? portals.active : [];
+  const ph = { t: 0, end: null }, mp = {}, md = {};
   for (const L of lasers) {
     const sp = L.shapeSpec, half = (sp.w || 0.6) / 2;
     const o = L.toWorld(half + 0.02, 0);
@@ -170,7 +195,21 @@ export function traceLasers(world) {
       const stack = [[o.x, o.y, dx, dy, intensity, null, 0, L]];
       while (stack.length && budget.n < OPTICS.maxSegments) {
         const [px, py, rx, ry, I, inside, depth, skip] = stack.pop();
-        if (!nearest(list, px, py, rx, ry, skip, hit)) {
+        const any = nearest(list, px, py, rx, ry, skip, hit);
+        // a portal in front of the first surface (or on it: the surface a portal sits on doesn't block it)
+        const limit = !any ? Infinity : hit.t + (hit.target.body.type === 2 ? 0 : PORTAL.laserSlack);
+        if (ends.length && !inside && portalHit(ends, px, py, rx, ry, limit, ph)) {
+          const e = ph.end, hx = px + rx * ph.t, hy = py + ry * ph.t;
+          out.segments.push({ x0: px, y0: py, x1: hx, y1: hy, color, i: I, lambda });
+          budget.n++;
+          if (depth >= OPTICS.maxDepth) continue;
+          portals.mapPoint(e, hx, hy, mp);
+          portals.mapDir(e, rx, ry, md);
+          const o = e.other;
+          stack.push([mp.x + o.nx * 1e-4, mp.y + o.ny * 1e-4, md.x, md.y, I, null, depth + 1, null]);
+          continue;
+        }
+        if (!any) {
           out.segments.push({ x0: px, y0: py, x1: px + rx * OPTICS.far, y1: py + ry * OPTICS.far, color, i: I, lambda });
           budget.n++;
           continue;

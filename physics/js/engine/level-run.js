@@ -85,9 +85,13 @@ export function runLevel(level, user) {
 
 // What the player has used so far (for the level's limits).
 export function usage(world, level = null) {
-  const u = { shapes: 0, pins: 0, motors: 0, ropes: 0, springs: 0, welds: 0 };
+  const u = { shapes: 0, pins: 0, motors: 0, ropes: 0, springs: 0, welds: 0, portals: 0 };
   u.water = world.fluid.n - (level?.scene.water ? level.scene.water.length / 4 : 0);
-  for (const b of world.bodies) if (!b.locked && b.tag !== 'link' && b.tag !== 'jelly') u.shapes++;
+  for (const b of world.bodies) {
+    if (b.locked || b.tag === 'link' || b.tag === 'jelly') continue;
+    if (b.tag === 'portal') u.portals++;
+    else u.shapes++;
+  }
   for (const sb of world.softBodies) if (sb.particles.length && !sb.particles[0].locked) u.shapes++;
   for (const j of world.joints) {
     if (j.locked || !j.kind) continue;
@@ -110,6 +114,7 @@ export function placementProblem(world, body, level) {
       if (f.maxX > z.x - z.w / 2 && f.minX < z.x + z.w / 2 && f.maxY > z.y - z.h / 2 && f.minY < z.y + z.h / 2) return '不能画在斜线区域里';
     }
   }
+  if (body.tag === 'portal') return null; // a portal sits on the level's walls: that's the point of it
   let hit = false;
   for (const f of body.fixtures) {
     world.queryBox(f.minX, f.minY, f.maxX, f.maxY, g => {

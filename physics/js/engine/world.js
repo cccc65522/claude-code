@@ -35,6 +35,7 @@ export class Fixture {
     this.friction = def.friction ?? 0.6;
     this.restitution = def.restitution ?? 0;
     this.group = def.group ?? 0; // fixtures with the same negative group never collide
+    this.sensor = !!def.sensor; // touches nothing (portals)
     this.id = 0;
     this.proxy = -1;
     this.minX = this.minY = this.maxX = this.maxY = 0;
@@ -278,6 +279,7 @@ export class World {
     this.softSeq = 0;
     this.heat = null; // fire, melting ice (heat.js), created by scene.js when something can burn or melt
     this.magnetism = null; // magnets (magnet.js), created by scene.js when there is a magnet
+    this.portals = null; // portals (portal.js), created by scene.js when there is a portal
     this.ground = new Body(this, { type: 'static' });
     this.ground.id = 0;
     this.stats = { contacts: 0, awake: 0, ms: 0 };
@@ -303,6 +305,7 @@ export class World {
     this.bodies.splice(i, 1);
     if (b.soft) b.soft.remove(b);
     if (this.magnetism) this.magnetism.dirty = true;
+    if (this.portals && b.tag === 'portal') this.portals.dirty = true;
     b.world = null;
   }
 
@@ -434,6 +437,7 @@ export class World {
     const a = fA.body, b = fB.body;
     if (a === b) return false;
     if (a.type !== DYNAMIC && b.type !== DYNAMIC) return false;
+    if (fA.sensor || fB.sensor) return false;
     if (fA.group !== 0 && fA.group === fB.group && fA.group < 0) return false;
     const joints = a.joints.length < b.joints.length ? a.joints : b.joints;
     for (const j of joints) {
@@ -490,6 +494,7 @@ export class World {
   // Narrow phase for every contact whose fat boxes still overlap and that has an awake body.
   updateContacts(dt) {
     const nodes = this.tree.nodes;
+    const portals = this.portals && this.portals.active.length ? this.portals : null;
     for (let i = this.contacts.length - 1; i >= 0; i--) {
       const c = this.contacts[i];
       const bA = c.bA, bB = c.bB;
@@ -506,6 +511,7 @@ export class World {
         bA.extent * Math.abs(bA.w) + bB.extent * Math.abs(bB.w));
       if (spec > MAX_SPECULATIVE) spec = MAX_SPECULATIVE;
       collide(c.fA, c.fB, scratch, spec);
+      if (portals) portals.filter(c.fA, c.fB, scratch); // a body going through a portal in a wall
       // carry accumulated impulses over by feature id (warm starting)
       let n0i = 0, n0t = 0, n1i = 0, n1t = 0;
       for (let k = 0; k < scratch.count; k++) {
@@ -537,6 +543,7 @@ export class World {
   step(dt = 1 / 60) {
     const t0 = typeof performance !== 'undefined' ? performance.now() : 0;
     this.impacts.length = 0;
+    if (this.portals) this.portals.begin();
     if (this.moveBuffer.length) this.updatePairs();
     this.updateContacts(dt);
     for (const sb of this.softBodies) sb.apply(dt);
@@ -627,6 +634,7 @@ export class World {
         this.moveProxy(f, dx, dy);
       }
     }
+    if (this.portals) this.portals.afterSolve(bodies);
     this.updateSleep(bodies, contacts, joints, dt);
   }
 

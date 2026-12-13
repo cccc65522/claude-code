@@ -196,6 +196,28 @@ export class Sound {
     src.start(now, 0, 0.6);
   }
 
+  // Something going through a portal: a short rising "whoop" with a breath of noise (throttled: water pours
+  // through in streams).
+  warp(speed = 3) {
+    if (!this.enabled || !this.ctx || this.ctx.state !== 'running') return;
+    const ctx = this.ctx, now = ctx.currentTime;
+    if (now - (this.lastWarp || 0) < 0.08) return;
+    this.lastWarp = now;
+    const o = ctx.createOscillator();
+    o.type = 'sine';
+    const f0 = 260 + Math.min(300, speed * 18);
+    o.frequency.setValueAtTime(f0, now);
+    o.frequency.exponentialRampToValueAtTime(f0 * 3.2, now + 0.16);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.exponentialRampToValueAtTime(0.22, now + 0.03);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.22);
+    o.connect(g).connect(this.master);
+    o.start(now);
+    o.stop(now + 0.25);
+    this.burst('bandpass', 2400, 2, 0.12, 0.14);
+  }
+
   chime() {
     if (!this.enabled || !this.ctx || this.ctx.state !== 'running') return;
     const ctx = this.ctx, now = ctx.currentTime;

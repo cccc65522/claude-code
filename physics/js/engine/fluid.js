@@ -242,6 +242,7 @@ export class Fluid {
     }
 
     this.collideBodies(hs, dt);
+    if (this.world.portals) this.world.portals.warpWater(this);
 
     const inv = 1 / hs;
     for (let i = 0; i < n; i++) {
@@ -288,11 +289,13 @@ export class Fluid {
     const W = this.walls, { x, y } = this;
     const tree = this.world.tree, nodes = tree.nodes, half = WATER.h / 2, h = WATER.h;
     const hit = { nx: 0, ny: 0, sep: 0 };
+    const holes = this.world.portals && this.world.portals.active.length ? this.world.portals : null;
     W.n = 0;
     for (let i = 0; i < this.n; i++) {
       const xi = x[i], yi = y[i];
       tree.query(xi - half, yi - half, xi + half, yi + half, id => {
         const f = nodes[id].data;
+        if (f.sensor || (holes && f.body.type !== 2 && holes.atHole(f, xi, yi, h))) return;
         if (!pointSeparation(f, xi, yi, half, hit)) return;
         const d = Math.max(0, hit.sep + half); // distance to the surface
         const k = W.n++;
@@ -318,10 +321,12 @@ export class Fluid {
     const r = WATER.radius, inv = 1 / hs, mass = this.mass;
     const hit = { nx: 0, ny: 0, sep: 0 };
     const heat = world.heat;
+    const holes = world.portals && world.portals.active.length ? world.portals : null;
     for (let i = 0; i < this.n; i++) {
       let xi = x[i], yi = y[i];
       tree.query(xi - r, yi - r, xi + r, yi + r, id => {
         const f = nodes[id].data;
+        if (f.sensor || (holes && f.body.type !== 2 && holes.atHole(f, xi, yi, WATER.h))) return;
         if (!pointSeparation(f, xi, yi, r, hit)) return;
         const b = f.body;
         if (b.hot && heat) heat.touch(i, b);

@@ -4,6 +4,7 @@
 import { material } from '../engine/materials.js';
 import { fuelOf, THERMAL } from '../engine/heat.js';
 import { Magnetism, isMagnet, polesOf } from '../engine/magnet.js';
+import { passable, portalColor } from '../engine/portal.js';
 
 const TAU = Math.PI * 2;
 
@@ -102,9 +103,16 @@ export class Renderer {
   }
 
   // Transform the context so drawing happens in a body's local coordinates (interpolated between steps).
+  // With this.warp set to a portal end, the body is drawn where the portal pair maps it (its "ghost").
   bodyTransform(b, alpha) {
     const cam = this.camera, ctx = this.ctx;
-    const x = b.px + (b.x - b.px) * alpha, y = b.py + (b.y - b.py) * alpha, a = b.pa + (b.angle - b.pa) * alpha;
+    let x = b.px + (b.x - b.px) * alpha, y = b.py + (b.y - b.py) * alpha, a = b.pa + (b.angle - b.pa) * alpha;
+    if (this.warp) {
+      const e = this.warp, o = e.other, rx = x - e.x, ry = y - e.y;
+      x = o.x + e.rc * rx - e.rs * ry;
+      y = o.y + e.rs * rx + e.rc * ry;
+      a += e.theta;
+    }
     const s = cam.scale;
     const c = Math.cos(a), sn = Math.sin(a);
     const sx = (x - cam.x) * s + cam.width / 2, sy = cam.height / 2 - (y - cam.y) * s;
@@ -393,6 +401,126 @@ export class Renderer {
     ctx.lineWidth = (spec.t === 'line' ? spec.w + 5 * px : 3 * px);
     ctx.globalAlpha = spec.t === 'line' ? 0.45 : 1;
     ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
+
+  // Drawing in world coordinates (metres, y up).
+  worldTransform() {
+    const cam = this.camera, s = cam.scale, d = this.dpr;
+    this.ctx.setTransform(d * s, 0, 0, -d * s, d * (cam.width / 2 - cam.x * s), d * (cam.height / 2 + cam.y * s));
+  }
+
+  // Clip to the side a portal faces (what is behind an opening is on its way out of the other end).
+  clipFront(e) {
+    const ctx = this.ctx, L = 1e4;
+    this.worldTransform();
+    ctx.beginPath();
+    ctx.moveTo(e.x - e.tx * L, e.y - e.ty * L);
+    ctx.lineTo(e.x + e.tx * L, e.y + e.ty * L);
+    ctx.lineTo(e.x + e.tx * L + e.nx * L, e.y + e.ty * L + e.ny * L);
+    ctx.lineTo(e.x - e.tx * L + e.nx * L, e.y - e.ty * L + e.ny * L);
+    ctx.closePath();
+    ctx.clip();
+  }
+
+  // The linked portal a body is partly through (its centre in line with the opening, its outline across it).
+  portalOf(b, ends) {
+    if (!ends.length || b.type !== 2 || !passable(b)) return null;
+    for (const e of ends) {
+      const rx = b.cx - e.x, ry = b.cy - e.y;
+      const u = rx * e.tx + ry * e.ty;
+      if (u <= -e.hw || u >= e.hw) continue;
+      const s = rx * e.nx + ry * e.ny;
+      if (s >= b.extent || s <= -b.extent) continue;
+      return e;
+    }
+    return null;
+  }
+
+  // A body going through a portal: the part in front of this end, and the part already out of the other end.
+  drawThrough(b, e, alpha, highlight) {
+    const ctx = this.ctx;
+    ctx.save();
+    this.clipFront(e);
+    this.drawBody(b, alpha, highlight);
+    ctx.restore();
+    ctx.save();
+    this.clipFront(e.other);
+    this.warp = e;
+    try { this.drawBody(b, alpha, false); } finally { this.warp = null; }
+    ctx.restore();
+  }
+
+  // A portal seen edge-on: a glowing oval on the surface it sits on, brighter on the side it faces. back: the
+  // dark inside and the glow (drawn behind moving things); otherwise the rim (drawn over them).
+  drawPortal(e, now, back, selected) {
+    const ctx = this.ctx, px = 1 / this.camera.scale;
+    const linked = !!e.other;
+    const color = linked ? portalColor(e.body.pid) : '#8a8f99';
+    const hw = e.hw, rv = Math.max(0.12, hw * 0.2);
+    this.worldTransform();
+    ctx.translate(e.x, e.y);
+    ctx.transform(e.tx, e.ty, e.nx, e.ny, 0, 0); // local: x along the opening, y the way it faces
+    if (back) {
+      if (linked) {
+        // light spilling out of the front
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(-hw * 1.6, 0, hw * 3.2, hw * 1.6);
+        ctx.clip();
+        ctx.scale(1, 0.55);
+        const g = ctx.createRadialGradient(0, 0, hw * 0.2, 0, 0, hw * 1.5);
+        g.addColorStop(0, color + '66');
+        g.addColorStop(1, color + '00');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(0, 0, hw * 1.5, 0, TAU);
+        ctx.fill();
+        ctx.restore();
+      }
+      ctx.beginPath();
+      ctx.ellipse(0, 0, hw, rv, 0, 0, TAU);
+      const g2 = ctx.createRadialGradient(0, 0, 0, 0, 0, hw);
+      g2.addColorStop(0, this.theme.dark ? '#05030a' : '#1b1426');
+      g2.addColorStop(0.7, this.theme.dark ? '#120a22' : '#2c2140');
+      g2.addColorStop(1, color);
+      ctx.fillStyle = g2;
+      ctx.globalAlpha = linked ? 0.92 : 0.5;
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      return;
+    }
+    ctx.lineWidth = Math.max(3 * px, 0.04);
+    ctx.strokeStyle = color;
+    ctx.globalAlpha = linked ? 1 : 0.7;
+    if (!linked) ctx.setLineDash([0.12, 0.08]);
+    ctx.beginPath();
+    ctx.ellipse(0, 0, hw, rv, 0, 0, TAU);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    if (linked) {
+      // a swirl running round the rim
+      ctx.lineWidth = Math.max(2 * px, 0.025);
+      ctx.strokeStyle = '#ffffff';
+      ctx.globalAlpha = 0.75;
+      ctx.setLineDash([hw * 0.35, hw * 0.5]);
+      ctx.lineDashOffset = -now * 0.0012;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, hw * 0.86, rv * 0.7, 0, 0, TAU);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.lineDashOffset = 0;
+    }
+    if (selected) {
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = this.theme.accent || '#4f9de0';
+      ctx.lineWidth = 2 * px;
+      ctx.setLineDash([5 * px, 4 * px]);
+      ctx.beginPath();
+      ctx.ellipse(0, 0, hw + 6 * px, rv + 6 * px, 0, 0, TAU);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
     ctx.globalAlpha = 1;
   }
 
@@ -918,6 +1046,26 @@ export class Renderer {
           ctx.lineTo(c.x + Math.cos(a) * r1, c.y + Math.sin(a) * r1);
           ctx.stroke();
         }
+      } else if (e.kind === 'warp') {
+        // a flash of the portal's rim and a few sparks thrown out of its front
+        const k = cam.scale, rot = Math.atan2(e.ty, e.tx);
+        ctx.save();
+        ctx.translate(c.x, c.y);
+        ctx.rotate(-rot);
+        ctx.globalAlpha = 1 - t;
+        ctx.strokeStyle = e.color;
+        ctx.lineWidth = 4 * (1 - t) + 1;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, e.hw * k * (1 + 0.25 * t), Math.max(0.12, e.hw * 0.2) * k * (1 + 1.5 * t), 0, 0, TAU);
+        ctx.stroke();
+        ctx.fillStyle = '#ffffff';
+        for (let i = 0; i < 7; i++) {
+          const u = ((i * 0.618 + e.seed) % 1) * 2 - 1, d = (0.15 + 0.9 * t) * k * (0.6 + (i % 3) * 0.2);
+          ctx.beginPath();
+          ctx.arc(u * e.hw * k * 0.8, -d, 2.2 * (1 - t) + 0.6, 0, TAU);
+          ctx.fill();
+        }
+        ctx.restore();
       } else if (e.kind === 'win') {
         for (let i = 0; i < 24; i++) {
           const a = i / 24 * TAU, d = 20 + 160 * t;
@@ -1099,15 +1247,27 @@ export class Renderer {
     const view = this.camera.bounds();
     if (world.magnetism && this.showField !== false) this.drawField(world, view);
     const pad = 2;
+    if (world.portals) world.portals.update();
+    const portals = world.portals && world.portals.ends.length ? world.portals : null;
+    const ends = portals ? portals.active : [], now = performance.now();
+    const visible = b => {
+      if (!b.fixtures.length) return true;
+      const bb = b.bounds();
+      return !(bb.maxX < view.minX - pad || bb.minX > view.maxX + pad || bb.maxY < view.minY - pad || bb.minY > view.maxY + pad);
+    };
     for (const sb of world.softBodies) this.drawSoft(sb, alpha, selection && selection.body && selection.body.soft === sb);
-    for (const b of world.bodies) {
-      if (b.tag === 'jelly' && b.soft) continue; // drawn with its soft body
-      if (b.fixtures.length) {
-        const bb = b.bounds();
-        if (bb.maxX < view.minX - pad || bb.minX > view.maxX + pad || bb.maxY < view.minY - pad || bb.minY > view.maxY + pad) continue;
+    // with portals: fixed things first, then the portals' insides, then what moves (it can be partly through one)
+    const order = portals ? [b => b.type !== 2 && b.tag !== 'portal', b => b.type === 2] : [b => true];
+    for (let pass = 0; pass < order.length; pass++) {
+      if (pass === 1) for (const e of portals.ends) this.drawPortal(e, now, true, false);
+      for (const b of world.bodies) {
+        if (!order[pass](b) || (b.tag === 'jelly' && b.soft) || !visible(b)) continue; // jelly: drawn with its soft body
+        const e = this.portalOf(b, ends);
+        if (e) this.drawThrough(b, e, b.awake ? alpha : 1, selection && selection.body === b);
+        else this.drawBody(b, b.awake ? alpha : 1, selection && selection.body === b);
       }
-      this.drawBody(b, b.awake ? alpha : 1, selection && selection.body === b);
     }
+    if (portals) for (const e of portals.ends) this.drawPortal(e, now, false, selection && selection.body === e.body);
     this.screenTransform();
     if (world.magnetism) this.drawPoleLetters(world, alpha);
     this.drawWater(world.fluid, view);

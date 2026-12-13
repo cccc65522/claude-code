@@ -100,6 +100,11 @@ export class SceneBuilder {
     return this.add({ shape: { t: 'poly', pts: points.flatMap(p => [r4(p[0] - cx), r4(p[1] - cy)]) }, x: r4(cx), y: r4(cy), a: 0, m: opt.m || 'wood', ...extra(opt) });
   }
 
+  // A portal at (x, y) facing angle a + 90° (a = 0: facing up), linked to the other portal with the same pid.
+  portal(x, y, a, pid, w = 1.4, opt = {}) {
+    return this.add({ shape: { t: 'box', w, h: 0.16 }, x, y, a, m: 'stone', tag: 'portal', pid, fixed: true, ...extra(opt) });
+  }
+
   // Thick polyline from world points.
   line(points, w = 0.2, opt = {}) {
     let cx = 0, cy = 0;

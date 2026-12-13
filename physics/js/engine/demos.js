@@ -497,3 +497,36 @@ DEMOS.push({
     return b.scene();
   }
 });
+
+DEMOS.push({
+  id: 'portals',
+  name: '传送门',
+  desc: '同色的两个传送门连成一对，从一个门的正面进去，就从另一个门的正面出来，速度不变。左边：玻璃管里的水掉进地上的门，从天花板上的门流出来，又掉回去，永远流不完；中间：石球掉进地上的门，从柱子侧面的门横着飞出去，撞倒木塔；右边：白光照进地上的门，从墙上的门射出来，穿过棱镜变成彩虹。',
+  view: { x: 0, y: 4.2, w: 25, h: 11 },
+  build() {
+    const b = new SceneBuilder();
+    const S = { m: 'stone', fixed: true };
+    b.box(0, -0.5, 50, 1, S);
+    // a waterfall that never runs out: the water drains through the floor and pours out of the ceiling again
+    b.box(-9.95, 3.75, 0.12, 7.5, { m: 'glass', fixed: true }); // a glass tube round it
+    b.box(-8.05, 3.75, 0.12, 7.5, { m: 'glass', fixed: true });
+    b.box(-9, 7.7, 3, 0.4, S);
+    b.portal(-9, 0.01, 0, 1);
+    b.portal(-9, 7.49, Math.PI, 1);
+    b.water(-9.75, 0.1, -8.25, 1.6);
+    // a ball dropped into the floor flies out of the side of a pillar into a wooden tower
+    b.ball(-3, 4.5, 0.35, { m: 'stone' });
+    b.portal(-3, 0.01, 0, 2);
+    b.box(-1.2, 1.5, 0.6, 3, S);
+    b.portal(-0.89, 2.2, -Math.PI / 2, 2);
+    for (let k = 0; k < 5; k++) b.box(3.2, 0.3 + k * 0.6, 0.6, 0.6);
+    // white light down into the floor and out of a wall, through a prism
+    b.add({ shape: { t: 'box', w: 0.6, h: 0.26 }, x: 8.1, y: 4.5, a: -Math.PI / 2, m: 'metal', tag: 'laser', beam: 'white', fixed: true, col: '#3a3f4a' });
+    b.portal(8.1, 0.01, 0, 3);
+    b.box(12, 3, 0.6, 6, S);
+    b.portal(11.69, 3.2, Math.PI / 2, 3);
+    b.poly([[9.2, 2.6], [10.4, 2.6], [9.8, 3.7]], { m: 'glass', fixed: true });
+    b.box(5.9, 1.2, 0.3, 2.4, S); // keeps the flying tower out of the light's portal
+    return b.scene();
+  }
+});
