@@ -6,19 +6,19 @@ import { lightBrightness } from '../game/light.js';
 import { sound, soundMaterial, stepFootsteps } from '../game/sound.js';
 import { raycast } from '../game/raycast.js';
 import { EYE_HEIGHT, eyeInWater, overlapsBlock, stepPlayer, touchesBlock } from '../game/player.js';
-import { AIR, BLOCKS, CACTUS, CAMPFIRE, CHEST, isSign, EGG, FARMLAND, ICE, TORCH, WATER, WHEAT_BASE, FIREFLY_JAR, HIVE_BASE, COMPOSTER_BASE, TREASURE, flowerSoil, isComposter, isCrop, isFlower, isHive, isLiquid, isSapling, saplingSoil } from '../game/blocks.js';
+import { AIR, BLOCKS, CACTUS, CAMPFIRE, CHEST, isSign, EGG, FARMLAND, ICE, TORCH, WATER, FIREFLY_JAR, HIVE_BASE, COMPOSTER_BASE, TREASURE, flowerSoil, isComposter, isCrop, isFlower, isHive, isLiquid, isSapling, saplingSoil } from '../game/blocks.js';
 import { BIOMES } from '../game/biomes.js';
 import { WEATHER, precipitationAt, sheltered, stepWeather } from '../game/weather.js';
 import { chestKey, emptyChestInto } from '../game/home.js';
 import { doorPlacement, ladderPlacement, toggleDoor } from '../game/building.js';
-import { GROW_STEP, cropDrops, plantTarget } from '../game/farming.js';
+import { GROW_STEP, SEED_CROPS, cropDrops, plantTarget } from '../game/farming.js';
 import {
   BUCKET, SURVIVAL_HOTBAR, WATER_BUCKET, addItem, countOf, dropFor, itemName, takeItem,
 } from '../game/items.js';
 import { digInfo, toolKindName } from '../game/tools.js';
 import { EXHAUSTION, addExhaustion, fallDamage, hurt, regenerate, updateAir, updateHunger } from '../game/health.js';
 import { attackDamage } from '../game/tools.js';
-import { DRIFT_BOTTLE, FERTILIZER, HONEY_JAR, PEBBLE, SIGN_ITEM, SLINGSHOT, BOAT, COAL, DOOR_ITEM, EMPTY_JAR, FISHING_ROD, LADDER_ITEM, SEEDS, STONE_HOE, armorOf, armoredDamage, bonusDrop } from '../game/items.js';
+import { SWEET_POTATO, DRIFT_BOTTLE, FERTILIZER, HONEY_JAR, PEBBLE, SIGN_ITEM, SLINGSHOT, BOAT, COAL, DOOR_ITEM, EMPTY_JAR, FISHING_ROD, LADDER_ITEM, SEEDS, STONE_HOE, armorOf, armoredDamage, bonusDrop } from '../game/items.js';
 import { CATCH_REACH, CATCH_SIZE, glowOf, isFireflyTime, updateFireflies } from '../game/fireflies.js';
 import { harvestHive, isBeeTime, updateBees } from '../game/bees.js';
 import { NEAR_HINT, openBottle, removeSite, siteKey, treasureLoot } from '../game/treasure.js';
@@ -665,8 +665,8 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
     onEdit();
   };
 
-  // 用麦种对着草地 / 泥土 / 耕地右键：需要的话先用锄头翻土，再种下
-  const plant = (t) => {
+  // 用麦种或红薯对着草地 / 泥土 / 耕地右键：需要的话先用锄头翻土，再种下
+  const plant = (t, seed = SEEDS) => {
     if (!t) return;
     const survival = modeRef.current === 'survival';
     const target = plantTarget(world, t.hit);
@@ -677,12 +677,12 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
     const dirty = new Set();
     const add = (d) => d && d.forEach((k) => dirty.add(k));
     if (target.till) add(sim.edit(...target.base, FARMLAND));
-    add(sim.edit(...target.above, WHEAT_BASE));
+    add(sim.edit(...target.above, SEED_CROPS[seed]));
     if (!dirty.size) return;
     renderer.rebuildKeys(dirty);
     sound.block('leaves', [target.above[0] + 0.5, target.above[1] + 0.5, target.above[2] + 0.5], 'place');
     if (survival) {
-      takeItem(inventory, SEEDS);
+      takeItem(inventory, seed);
       addExhaustion(playerRef.current, EXHAUSTION.dig);
       onInventory();
     }
@@ -778,6 +778,7 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
     if (use === 'bell') return ringBell(t);
     if (survival && countOf(inventory, selected) <= 0) {
       if (selected === SEEDS) return onMessage('没有麦种了：挖草方块有时能挖到，收割小麦也会给');
+      if (selected === SWEET_POTATO) return onMessage('没有红薯了：挖草方块偶尔能挖到，种下去熟了能收好几个');
       return onMessage(`没有${itemName(selected)}了，${selected < 100 ? '去背包里合成或者挖一些' : '可以在背包里合成'}`);
     }
     if (selected === FISHING_ROD) return fish();
@@ -788,7 +789,7 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
     if (selected === EMPTY_JAR && t && isHive(t.block)) return collectHoney(t);
     if (selected === EMPTY_JAR) return catchFirefly();
     if (selected === BUCKET) return fillBucket();
-    if (selected === SEEDS) return plant(t);
+    if (selected === SEEDS || selected === SWEET_POTATO) return plant(t, selected);
     if (selected === SIGN_ITEM) return placeSign(t);
     if (selected === DOOR_ITEM || selected === LADDER_ITEM) return build(t, selected);
     if (!t) return;

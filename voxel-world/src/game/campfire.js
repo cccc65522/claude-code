@@ -1,7 +1,7 @@
-// 篝火：放在方块上，会发光、冒烟；右键把背包里的生肉 / 生鱼放上去烤（不用煤炭），烤好了再右键拿走。
+// 篝火：放在方块上，会发光、冒烟；右键把背包里的生肉 / 生鱼 / 红薯放上去烤（不用煤炭），烤好了再右键拿走。
 // 夜影怕火，离篝火太近会跑开；人站进火里会被烧。烤着的东西存档。纯计算，可以在 Node 里测试。
 import { CAMPFIRE } from './blocks.js';
-import { COOKED_FISH, COOKED_MEAT, GOLDFIN, RAW_FISH, RAW_MEAT, addItem, countOf, itemName, takeItem } from './items.js';
+import { COOKED_FISH, COOKED_MEAT, GOLDFIN, RAW_FISH, RAW_MEAT, ROAST_SWEET_POTATO, SWEET_POTATO, addItem, countOf, itemName, takeItem } from './items.js';
 
 export const COOK_SECONDS = 10;
 export const MAX_SLOTS = 4; // 一堆火上最多同时烤几样
@@ -13,6 +13,7 @@ export const COOKS = {
   [RAW_MEAT]: [COOKED_MEAT, 1],
   [RAW_FISH]: [COOKED_FISH, 1],
   [GOLDFIN]: [COOKED_FISH, 2],
+  [SWEET_POTATO]: [ROAST_SWEET_POTATO, 1],
 };
 
 export const campfireKey = (x, y, z) => `${x},${y},${z}`;
@@ -50,7 +51,7 @@ export function useCampfire(fires, key, inventory) {
       const wait = Math.ceil(COOK_SECONDS - Math.max(...slots.map((s) => s.t)));
       return { error: `还在烤，${wait} 秒后好` };
     }
-    return { error: '背包里没有能烤的：生肉、生鱼、金鳍鱼' };
+    return { error: '背包里没有能烤的：生肉、生鱼、金鳍鱼、红薯' };
   }
   takeItem(inventory, raw);
   fires.set(key, [...slots, { raw, t: 0 }]);
@@ -75,7 +76,7 @@ export function emptyCampfireInto(fires, key, inventory) {
 
 // 状态栏上的说明：火上烤着什么
 export function describeCampfire(slots) {
-  if (!slots?.length) return '空着，右键放上生肉或生鱼';
+  if (!slots?.length) return '空着，右键放上生肉、生鱼或红薯';
   return slots.map((s) => `${itemName(s.raw)}${isDone(s) ? '（好了）' : `（${Math.ceil(COOK_SECONDS - s.t)} 秒）`}`).join('、');
 }
 

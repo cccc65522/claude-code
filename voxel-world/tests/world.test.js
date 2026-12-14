@@ -2959,3 +2959,72 @@ test('宝箱：挖出铁锭、煤炭和一两样别的；读档只留还埋着�
   line.phase = 'bite';
   assert.equal(fishing.reel(line, () => 0.97), BOTTLE);
 });
+
+// ---------- 红薯 ----------
+import { POTATO_BASE as POT, CROP_STAGES as CROP_N, FARMLAND as FARM_P, BLOCKS as BLOCKS_P, TILE as TILE_POTATO, isCrop as cropQ, isPotato as potQ, isWheat as wheatQ, cropBase as cropBaseQ, cropStage as cropStageQ } from '../src/game/blocks.js';
+import { SWEET_POTATO as SPOT, ROAST_SWEET_POTATO as ROAST, COAL as COAL_P, FOODS as FOODS_P, ITEMS as ITEMS_P, ITEM_ORDER as ORDER_P, bonusDrop as bonusP, dropFor as dropP, foodValue as foodP, bestFood as bestP } from '../src/game/items.js';
+import { SEED_CROPS, cropDrops as dropsP, growCrops as growP, supportedBy as supportP, plantTarget as plantP } from '../src/game/farming.js';
+import { RECIPES as RECIPES_P } from '../src/game/crafting.js';
+import { creativePalette as paletteP } from '../src/game/home.js';
+import { ATLAS_COLS as COLS_P, ATLAS_ROWS as ROWS_P } from '../src/game/mesher.js';
+
+test('红薯：草地里偶尔挖到，自己就是种子，能吃、能烤、能堆肥', () => {
+  assert.equal(bonusP(GRASS, () => 0.41), SPOT, '草方块 3% 挖出红薯');
+  assert.equal(bonusP(GRASS, () => 0.3), SEEDS, '麦种照旧');
+  assert.equal(bonusP(GRASS, () => 0.5), null);
+  for (let s = 0; s < CROP_N; s++) {
+    const id = POT + s;
+    assert.ok(cropQ(id) && potQ(id) && !wheatQ(id));
+    assert.equal(cropBaseQ(id), POT);
+    assert.equal(cropStageQ(id), s);
+    assert.equal(BLOCKS_P[id].shape, 'crop');
+    assert.equal(dropP(id), null, '收获见 cropDrops');
+    assert.ok(supportP(id, FARM_P) && !supportP(id, GRASS), '只长在耕地上');
+    assert.ok(!customS(id), '红薯苗本身不进快捷栏');
+  }
+  assert.equal(BLOCKS_P[POT + 3].name, '成熟的红薯');
+  assert.equal(SEED_CROPS[SPOT], POT);
+  assert.ok(customS(SPOT) && paletteP().includes(SPOT) && ORDER_P.includes(SPOT) && ORDER_P.includes(ROAST));
+  assert.ok(FOODS_P.includes(SPOT) && FOODS_P.includes(ROAST));
+  assert.ok(foodP(ROAST) > foodP(SPOT) && foodP(ROAST) > foodP(BREAD_C), '烤红薯比面包顶饱');
+  // 有同样顶饱的东西时先吃别的，不先把红薯（种子）吃掉
+  assert.equal(bestP({ [SPOT]: 3, [BERRIES]: 1 }, 18), BERRIES);
+  // 合成：红薯 ×2 + 煤炭 → 烤红薯 ×2；篝火上烤一个出一个；能堆肥
+  const r = RECIPES_P.find((x) => x.output[0] === ROAST);
+  assert.deepEqual(r.inputs, [[SPOT, 2], [COAL_P, 1]]);
+  assert.deepEqual(fire.COOKS[SPOT], [ROAST, 1]);
+  const fires = new Map();
+  assert.deepEqual(fire.useCampfire(fires, '1,2,3', { [SPOT]: 1 }), { added: SPOT });
+  assert.ok(comp.compostChance(SPOT) > 0 && comp.compostChance(ROAST) > 0);
+  assert.ok(TILE_POTATO.roastSweetPotato < COLS_P * ROWS_P);
+});
+
+test('红薯：种在耕地上一阶阶长（不会变成小麦），熟了收 2–4 个；肥料也管用', () => {
+  const w = saplingField(FARM_P);
+  const sim = new Sim(w);
+  assert.ok(plantP(w, [10, 10, 10]).above, '耕地上能种');
+  sim.edit(10, 11, 10, SEED_CROPS[SPOT]);
+  sim.edit(12, 11, 10, SEED_CROPS[SEEDS]);
+  assert.equal(sim.crops.size, 2);
+  const seen = new Set();
+  for (let t = 0; t < 3000 && (w.get(10, 11, 10) !== POT + 3 || w.get(12, 11, 10) !== WHEAT_C + 3); t++) {
+    sim.grow(Math.random);
+    seen.add(w.get(10, 11, 10));
+  }
+  assert.ok([...seen].every(potQ), '红薯只会长成红薯');
+  assert.equal(w.get(10, 11, 10), POT + 3);
+  assert.equal(w.get(12, 11, 10), WHEAT_C + 3, '旁边的小麦照样是小麦');
+  // 收获
+  assert.deepEqual(dropsP(POT + 1), [[SPOT, 1]], '没熟只还回 1 个');
+  assert.deepEqual(dropsP(POT + 3, () => 0), [[SPOT, 2]]);
+  assert.deepEqual(dropsP(POT + 3, () => 0.99), [[SPOT, 4]]);
+  // 耕地挖掉，红薯也掉（Game 里按 cropDrops 捡）
+  sim.edit(10, 10, 10, AIR);
+  assert.deepEqual(sim.lastRemoved, [POT + 3]);
+  // 肥料：红薯苗长 1–2 阶，还是红薯；熟了不用
+  sim.edit(20, 11, 20, POT);
+  assert.deepEqual(comp.fertilizePlan(w, 20, 11, 20, () => 0.9).set[0], [20, 11, 20, POT + 1]);
+  assert.deepEqual(comp.fertilizePlan(w, 20, 11, 20, () => 0.1).set[0], [20, 11, 20, POT + 2]);
+  sim.edit(20, 11, 20, POT + 3);
+  assert.match(comp.fertilizePlan(w, 20, 11, 20).error, /熟了/);
+});

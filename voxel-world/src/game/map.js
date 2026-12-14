@@ -1,6 +1,6 @@
 import {
   AIR, BED, BRICK, CHEST, COAL_ORE, DIRT, EGG, FARMLAND, GLASS, GRASS, IRON_ORE, LEAVES, LOG, PLANKS, SAND, SNOW,
-  STONE, TORCH, FLOWER_RED, FLOWER_BLUE, FLOWER_YELLOW, STAINED_RED, STAINED_BLUE, STAINED_YELLOW, isCrop, isLiquid,
+  STONE, TORCH, FLOWER_RED, FLOWER_BLUE, FLOWER_YELLOW, STAINED_RED, STAINED_BLUE, STAINED_YELLOW, isCrop, isLiquid, isPotato,
 } from './blocks.js';
 import { CHUNK } from './world.js';
 
@@ -74,7 +74,7 @@ export function columnColor(world, x, z) {
     const k = Math.min(1, s.depth / 8);
     rgb = [70 - 40 * k, 130 - 50 * k, 210 - 50 * k]; // 越深越暗
   } else if (isCrop(s.id)) {
-    rgb = [150, 170, 70];
+    rgb = isPotato(s.id) ? [92, 148, 66] : [150, 170, 70]; // 红薯藤绿一些，小麦黄一些
   } else {
     rgb = BASE[s.id] ?? [140, 140, 140];
   }

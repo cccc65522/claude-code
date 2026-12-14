@@ -60,6 +60,9 @@ export const SIDES = [[0, -1], [1, 0], [0, 1], [-1, 0]];
 // 小麦：27–30，四个生长阶段（30 成熟）
 export const WHEAT_BASE = 27;
 export const WHEAT_STAGES = 4;
+// 红薯：80–83，四个生长阶段（83 成熟）。红薯自己就是种子
+export const POTATO_BASE = 80;
+export const CROP_STAGES = 4; // 每种庄稼都是 4 个阶段，最后一阶成熟
 // 流动的水：20–26，水位 1–7（7 最满，离水源最近）
 export const FLOW_BASE = 19;
 export const FLOW_MAX = 7;
@@ -159,6 +162,9 @@ export const TILE = {
   treasureTop: 90,
   treasureSide: 91,
   driftBottle: 92,
+  potato0: 93, // 93–96：红薯苗的四个阶段
+  sweetPotato: 97,
+  roastSweetPotato: 98,
 };
 
 const all = (t) => ({ top: t, side: t, bottom: t });
@@ -270,6 +276,18 @@ for (let stage = 0; stage < WHEAT_STAGES; stage++) {
   };
 }
 
+// 红薯：贴着地长的藤叶，熟了土里露出紫红色的红薯；只能长在耕地上
+for (let stage = 0; stage < CROP_STAGES; stage++) {
+  BLOCKS[POTATO_BASE + stage] = {
+    name: stage === CROP_STAGES - 1 ? '成熟的红薯' : '红薯苗',
+    tiles: all(TILE.potato0 + stage),
+    transparent: true,
+    passable: true,
+    shape: 'crop',
+    stage,
+  };
+}
+
 for (let level = 1; level <= FLOW_MAX; level++) {
   BLOCKS[FLOW_BASE + level] = {
     name: '流动的水',
@@ -358,12 +376,27 @@ export function hiveHoney(id) {
   return isHive(id) ? id - HIVE_BASE : -1;
 }
 
-export function isCrop(id) {
+export function isWheat(id) {
   return id >= WHEAT_BASE && id < WHEAT_BASE + WHEAT_STAGES;
 }
 
+export function isPotato(id) {
+  return id >= POTATO_BASE && id < POTATO_BASE + CROP_STAGES;
+}
+
+export function isCrop(id) {
+  return isWheat(id) || isPotato(id);
+}
+
+// 这种庄稼第 0 阶的方块 id（不是庄稼返回 -1）
+export function cropBase(id) {
+  if (isWheat(id)) return WHEAT_BASE;
+  if (isPotato(id)) return POTATO_BASE;
+  return -1;
+}
+
 export function cropStage(id) {
-  return isCrop(id) ? id - WHEAT_BASE : -1;
+  return isCrop(id) ? id - cropBase(id) : -1;
 }
 
 export function isPassable(id) {

@@ -997,6 +997,67 @@ painters[TILE.driftBottle] = (put, rand) => {
   }
 };
 
+// 红薯苗：贴着地的心形绿叶，一阶比一阶多；熟了叶子有点发黄，土里露出紫红色的红薯
+function sweetPotatoPlant(stage) {
+  return (put, rand) => {
+    transparent(put);
+    const leaves = [
+      [[7, 12], [9, 13]],
+      [[5, 11], [10, 11], [7, 9]],
+      [[3, 10], [8, 8], [12, 10], [6, 12], [10, 13]],
+      [[3, 9], [8, 7], [12, 9], [5, 11], [11, 11]],
+    ][stage];
+    const r = [1.6, 2, 2.4, 2.4][stage];
+    for (const [cx, cy] of leaves) for (let y = cy; y < 16; y++) put(cx, y, 74, 118, 52); // 藤
+    for (const [cx, cy] of leaves) {
+      for (let y = -3; y <= 3; y++) for (let x = -3; x <= 3; x++) {
+        // 心形：上面两个圆鼓包，下面收尖
+        const heart = y < 0 ? Math.min(Math.hypot(x + 1, y + 0.5), Math.hypot(x - 1, y + 0.5)) * 1.25 : Math.abs(x) + y * 0.9;
+        if (heart > r) continue;
+        const px = cx + x;
+        const py = cy + y;
+        if (px < 0 || px > 15 || py < 0 || py > 15) continue;
+        const k = 1 + (rand() - 0.5) * 0.2;
+        const yellow = stage === 3 && rand() < 0.25;
+        put(px, py, (yellow ? 156 : 72) * k, (yellow ? 162 : 152) * k, (yellow ? 64 : 58) * k);
+      }
+    }
+    if (stage === 3) {
+      // 两个半埋在土里的红薯，上面亮一点
+      for (const cx of [4.5, 11]) for (let y = 13; y < 16; y++) for (let x = Math.floor(cx - 2); x <= Math.ceil(cx + 2); x++) {
+        if (Math.hypot((x - cx) / 1.8, (y - 15) / 1.6) > 1) continue;
+        const k = (1 + (rand() - 0.5) * 0.15) * (y === 13 || (y === 14 && Math.abs(x - cx) > 1) ? 1.15 : 0.92);
+        put(x, y, 140 * k, 56 * k, 86 * k);
+      }
+    }
+  };
+}
+for (let s = 0; s < 4; s++) painters[TILE.potato0 + s] = sweetPotatoPlant(s);
+
+// 红薯：两头尖尖的紫红色块根，带几个小坑和根须；烤红薯皮烤焦了，中间裂开露出金黄的瓤
+function sweetPotato(roasted) {
+  return (put, rand) => {
+    transparent(put);
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+      const along = (x - 7.5) * 0.92 + (y - 8.5) * 0.4; // 斜着摆
+      const across = -(x - 7.5) * 0.4 + (y - 8.5) * 0.92;
+      const d = Math.hypot(along / 6.6, across / 3.2);
+      if (d > 1) continue;
+      const k = (1 + (rand() - 0.5) * 0.16) * (across < -1 ? 1.12 : across > 1.5 ? 0.85 : 1);
+      if (roasted && Math.abs(across + 0.3) < 0.9 && Math.abs(along) < 4.5) put(x, y, 246 * k, 172 * k, 58 * k); // 裂口里的瓤
+      else if (roasted) put(x, y, 104 * k, 54 * k, 40 * k);
+      else if (rand() < 0.06) put(x, y, 110, 40, 64); // 小坑
+      else put(x, y, 166 * k, 64 * k, 98 * k);
+    }
+    const tail = roasted ? [70, 40, 30] : [196, 150, 120];
+    put(1, 4, ...tail);
+    put(14, 13, ...tail);
+    if (roasted) for (const [x, y] of [[6, 2], [7, 1], [9, 2], [10, 1]]) put(x, y, 230, 230, 236, 150); // 热气
+  };
+}
+painters[TILE.sweetPotato] = sweetPotato(false);
+painters[TILE.roastSweetPotato] = sweetPotato(true);
+
 export function createAtlasCanvas(seed = 2024) {
   const canvas = document.createElement('canvas');
   canvas.width = ATLAS_COLS * TILE_PX;

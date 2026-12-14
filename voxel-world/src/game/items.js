@@ -40,6 +40,8 @@ export const PEBBLE = 133;
 export const SIGN_ITEM = 134;
 export const FERTILIZER = 135;
 export const DRIFT_BOTTLE = 136;
+export const SWEET_POTATO = 137;
+export const ROAST_SWEET_POTATO = 138;
 
 export const ITEMS = {
   [STICK]: { name: '木棍', icon: TILE.stick },
@@ -87,6 +89,9 @@ export const ITEMS = {
   [FERTILIZER]: { name: '肥料', icon: TILE.fertilizer, usable: true },
   // 漂流瓶：钓鱼偶尔钓到，放到快捷栏最后一格右键打开，里面是一张藏宝图（见 treasure.js）
   [DRIFT_BOTTLE]: { name: '漂流瓶', icon: TILE.driftBottle, usable: true },
+  // 红薯：挖草地偶尔挖到，种在耕地上（自己就是种子），生吃也行；烤红薯很顶饱
+  [SWEET_POTATO]: { name: '红薯', icon: TILE.sweetPotato, food: 2, usable: true },
+  [ROAST_SWEET_POTATO]: { name: '烤红薯', icon: TILE.roastSweetPotato, food: 7 },
   [HONEY_JAR]: { name: '蜂蜜', icon: TILE.honeyJar, food: 5, returns: EMPTY_JAR },
 };
 
@@ -127,20 +132,20 @@ export const SURVIVAL_HOTBAR = [DIRT, STONE, SAND, LOG, PLANKS, LEAVES, GLASS, B
 export const ITEM_ORDER = [
   DIRT, STONE, SAND, LOG, PLANKS, STICK, COAL, IRON_ORE, IRON_INGOT, LEAVES, GLASS, BRICK, TORCH,
   STONE_PICKAXE, IRON_PICKAXE, STONE_SHOVEL, STONE_AXE, STONE_HOE, BUCKET, WATER_BUCKET,
-  SEEDS, WHEAT, APPLE, BERRIES, BREAD, PIE, RAW_MEAT, COOKED_MEAT, DUCK_EGG, EGG_PANCAKE, BED, CHEST, DOOR_ITEM, LADDER_ITEM, SCALE, SCALE_ARMOR, IRON_ARMOR,
+  SEEDS, WHEAT, SWEET_POTATO, ROAST_SWEET_POTATO, APPLE, BERRIES, BREAD, PIE, RAW_MEAT, COOKED_MEAT, DUCK_EGG, EGG_PANCAKE, BED, CHEST, DOOR_ITEM, LADDER_ITEM, SCALE, SCALE_ARMOR, IRON_ARMOR,
   FISHING_ROD, RAW_FISH, GOLDFIN, COOKED_FISH, BOAT,
   FLOWER_RED, FLOWER_BLUE, FLOWER_YELLOW, STAINED_RED, STAINED_BLUE, STAINED_YELLOW,
   EMPTY_JAR, FIREFLY_JAR, HIVE_BASE, HONEY_JAR, SAPLING, CAMPFIRE, SLINGSHOT, PEBBLE, SIGN_ITEM, COMPOSTER_BASE, FERTILIZER, TRAMPOLINE, BELL, DRIFT_BOTTLE,
 ];
 
 // ---------- 食物 ----------
-export const FOODS = [APPLE, BERRIES, RAW_MEAT, RAW_FISH, GOLDFIN, HONEY_JAR, BREAD, EGG_PANCAKE, COOKED_FISH, COOKED_MEAT, PIE];
+export const FOODS = [APPLE, BERRIES, RAW_MEAT, RAW_FISH, SWEET_POTATO, GOLDFIN, HONEY_JAR, BREAD, EGG_PANCAKE, COOKED_FISH, ROAST_SWEET_POTATO, COOKED_MEAT, PIE];
 
 export function foodValue(id) {
   return ITEMS[id]?.food ?? 0;
 }
 
-// 挖方块时额外掉的东西（有几率）：树叶掉苹果或树苗，草方块里挖出野莓或麦种
+// 挖方块时额外掉的东西（有几率）：树叶掉苹果或树苗，草方块里挖出野莓、麦种或红薯
 export function bonusDrop(blockId, rand = Math.random) {
   if (blockId === LEAVES) {
     const r = rand();
@@ -152,6 +157,7 @@ export function bonusDrop(blockId, rand = Math.random) {
     const r = rand();
     if (r < 0.15) return BERRIES;
     if (r < 0.4) return SEEDS;
+    if (r < 0.43) return SWEET_POTATO; // 3%
   }
   return null;
 }

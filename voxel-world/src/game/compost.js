@@ -1,8 +1,8 @@
 import {
-  AIR, CACTUS, COMPOSTER_BASE, COMPOST_STAGES, FLOWERS, GRASS, LEAVES, SAPLING, WHEAT_BASE, WHEAT_STAGES,
-  cropStage, isComposter, isCrop, isSapling,
+  AIR, CACTUS, COMPOSTER_BASE, COMPOST_STAGES, CROP_STAGES, FLOWERS, GRASS, LEAVES, SAPLING,
+  cropBase, cropStage, isComposter, isCrop, isSapling,
 } from './blocks.js';
-import { APPLE, BERRIES, BREAD, FERTILIZER, PIE, SEEDS, WHEAT, countOf, takeItem } from './items.js';
+import { APPLE, BERRIES, BREAD, PIE, ROAST_SWEET_POTATO, SEEDS, SWEET_POTATO, WHEAT, countOf, takeItem } from './items.js';
 import { SAPLING_ROOM, saplingRoom } from './farming.js';
 
 // 堆肥：往堆肥箱里放植物，每放一样有一定几率涨一层，涨满了出一份肥料。
@@ -22,7 +22,9 @@ export const COMPOST_CHANCE = {
   [FLOWERS[0]]: 0.65,
   [FLOWERS[1]]: 0.65,
   [FLOWERS[2]]: 0.65,
+  [SWEET_POTATO]: 0.65,
   [BREAD]: 0.85,
+  [ROAST_SWEET_POTATO]: 0.85,
   [PIE]: 1,
 };
 
@@ -69,7 +71,7 @@ export const FLOWER_RADIUS = 2;
 
 /**
  * 对着 (x,y,z) 用肥料，算出要怎么改（不改世界）。返回：
- * - { kind: 'crop', set: [[x,y,z,id]] }：庄稼长 1–2 阶
+ * - { kind: 'crop', set: [[x,y,z,id]] }：庄稼（小麦、红薯）长 1–2 阶
  * - { kind: 'tree' }：树苗这就长成树（调用的人去长）
  * - { kind: 'wasted' }：树苗这次没长成（肥料照样用掉）
  * - { kind: 'flowers', set: [[x,y,z,id], ...] }：草地上冒出几朵花
@@ -79,9 +81,9 @@ export function fertilizePlan(world, x, y, z, rand = Math.random) {
   const id = world.get(x, y, z);
   if (isCrop(id)) {
     const stage = cropStage(id);
-    if (stage >= WHEAT_STAGES - 1) return { error: '小麦已经熟了，直接收吧' };
-    const next = Math.min(WHEAT_STAGES - 1, stage + 1 + (rand() < 0.5 ? 1 : 0));
-    return { kind: 'crop', set: [[x, y, z, WHEAT_BASE + next]] };
+    if (stage >= CROP_STAGES - 1) return { error: '已经熟了，直接收吧' };
+    const next = Math.min(CROP_STAGES - 1, stage + 1 + (rand() < 0.5 ? 1 : 0));
+    return { kind: 'crop', set: [[x, y, z, cropBase(id) + next]] };
   }
   if (isSapling(id)) {
     if (!saplingRoom(world, x, y, z)) return { error: `树苗上面要空出 ${SAPLING_ROOM} 格才能长` };
@@ -109,5 +111,5 @@ export function fertilizePlan(world, x, y, z, rand = Math.random) {
     const n = Math.min(spots.length, 3 + Math.floor(rand() * 4));
     return { kind: 'flowers', set: spots.slice(0, n).map(([fx, fy, fz]) => [fx, fy, fz, FLOWERS[Math.floor(rand() * FLOWERS.length)]]) };
   }
-  return { error: '肥料要用在小麦、树苗或者草地上' };
+  return { error: '肥料要用在小麦、红薯、树苗或者草地上' };
 }

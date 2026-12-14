@@ -1,7 +1,7 @@
 import { BED, BRICK, CAMPFIRE, COMPOSTER_BASE, TRAMPOLINE, BELL, HIVE_BASE, CHEST, DIRT, FLOWER_BLUE, FLOWER_RED, FLOWER_YELLOW, STAINED_BLUE, STAINED_RED, STAINED_YELLOW, GLASS, IRON_ORE, LEAVES, LOG, PLANKS, SAND, SANDSTONE, STONE, TORCH } from './blocks.js';
 import {
   APPLE, BERRIES, BREAD, BUCKET, COAL, IRON_INGOT, IRON_PICKAXE, PIE, STICK, STONE_AXE, STONE_HOE, STONE_PICKAXE, STONE_SHOVEL, WHEAT,
-  RAW_MEAT, COOKED_MEAT, DUCK_EGG, EGG_PANCAKE, DOOR_ITEM, LADDER_ITEM, SCALE, SCALE_ARMOR, IRON_ARMOR, FISHING_ROD, RAW_FISH, GOLDFIN, COOKED_FISH, BOAT, EMPTY_JAR, SLINGSHOT, PEBBLE, SIGN_ITEM, addItem, countOf, takeItem,
+  RAW_MEAT, COOKED_MEAT, DUCK_EGG, EGG_PANCAKE, DOOR_ITEM, LADDER_ITEM, SCALE, SCALE_ARMOR, IRON_ARMOR, FISHING_ROD, RAW_FISH, GOLDFIN, COOKED_FISH, BOAT, EMPTY_JAR, SLINGSHOT, PEBBLE, SIGN_ITEM, SWEET_POTATO, ROAST_SWEET_POTATO, addItem, countOf, takeItem,
 } from './items.js';
 
 // 合成配方：不用摆位置，材料够就能合成
@@ -18,7 +18,7 @@ export const RECIPES = [
   { id: 'composter', inputs: [[PLANKS, 5], [STICK, 2]], output: [COMPOSTER_BASE, 1], hint: '右键往里放树叶、麦种、花、小麦这些，攒满了出肥料；肥料让小麦、树苗马上长，撒在草地上会开花' },
   { id: 'trampoline', inputs: [[PLANKS, 2], [STICK, 4], [WHEAT, 5]], output: [TRAMPOLINE, 1], hint: '跳上去会弹起来，按住跳弹得更高（大约 3 格半），落在上面不会摔伤；按住 C 落上去就不弹' },
   { id: 'bell', inputs: [[IRON_INGOT, 2], [STICK, 4]], output: [BELL, 1], hint: '立在方块上；夜影走到 12 格内会自己响，告诉你它在哪边；右键敲一下，8 格内的夜影吓跑 4 秒' },
-  { id: 'campfire', inputs: [[LOG, 3], [STICK, 3], [COAL, 1]], output: [CAMPFIRE, 1], hint: '放在方块上，右键把生肉、生鱼放上去烤（不用煤炭）；夜影不敢靠近' },
+  { id: 'campfire', inputs: [[LOG, 3], [STICK, 3], [COAL, 1]], output: [CAMPFIRE, 1], hint: '放在方块上，右键把生肉、生鱼、红薯放上去烤（不用煤炭）；夜影不敢靠近' },
   { id: 'brick', inputs: [[DIRT, 2], [SAND, 1], [COAL, 1]], output: [BRICK, 2], hint: '泥和沙子烧成砖' },
   { id: 'sandstone', inputs: [[SAND, 4]], output: [SANDSTONE, 1], hint: '沙漠里沙子下面也挖得到砂岩' },
   { id: 'bed', inputs: [[PLANKS, 3], [LEAVES, 4]], output: [BED, 1], hint: '晚上睡一觉就天亮；睡过的床就是重生点' },
@@ -40,6 +40,7 @@ export const RECIPES = [
   { id: 'pebble', inputs: [[STONE, 1]], output: [PEBBLE, 4], hint: '弹弓的子弹；射出去碰到方块就没了' },
   { id: 'bucket', inputs: [[IRON_INGOT, 3]], output: [BUCKET, 1], hint: '空桶对着水能装水，水桶能把水倒到别处' },
   { id: 'bread', inputs: [[WHEAT, 3]], output: [BREAD, 1], hint: '小麦要自己种：草方块里挖麦种，种在耕地上' },
+  { id: 'roastSweetPotato', inputs: [[SWEET_POTATO, 2], [COAL, 1]], output: [ROAST_SWEET_POTATO, 2], hint: '红薯挖草地偶尔能挖到，种在耕地上能收好几个；放在篝火上烤不用煤炭' },
   { id: 'cookedMeat', inputs: [[RAW_MEAT, 2], [COAL, 1]], output: [COOKED_MEAT, 2], hint: '生肉从动物身上来：绒耳兔、鬃毛野猪、圆圆鸭' },
   { id: 'cookedFish', inputs: [[RAW_FISH, 2], [COAL, 1]], output: [COOKED_FISH, 2], hint: '用钓竿在平静的水里钓鱼' },
   { id: 'cookedGoldfin', inputs: [[GOLDFIN, 1], [COAL, 1]], output: [COOKED_FISH, 2], hint: '金鳍鱼比较少见，一条能烤出两份' },
