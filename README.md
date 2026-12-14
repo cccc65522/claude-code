@@ -15,12 +15,13 @@
 | 造物 | [打开](https://cccc65522.github.io/claude-code/physics/) | 2D 物理沙盒，画东西、连机关、倒水，还能闯关 | 是 |
 | 门道 | [打开](https://cccc65522.github.io/claude-code/logic-lab/) | 数字电路实验台：逻辑门、触发器、自定义芯片、真值表、波形 | 是 |
 | 律动 | [打开](https://cccc65522.github.io/claude-code/groove/) | 音乐工作室：鼓机、钢琴卷帘、合成器、琶音器、编曲混音，声音全由代码合成；对着麦克风哼唱就能变成音符，再一键配上和弦、鼓、贝斯和伴奏；有节拍器和每轨效果器；能导出 WAV、导入导出 MIDI、用链接分享曲子 | 是 |
+| 币衡 | [打开](https://cccc65522.github.io/claude-code/crypto/) | 加密货币行情、持仓记账（平均成本 / 先进先出算盈亏）、定投回测、价格提醒；行情来自 CoinGecko | 是（行情显示最后一次拿到的数据） |
 
 “离线可用”指打开过一次以后，没有网络也能再打开。
 
 所有应用在同一个网址下，但各自的数据是分开存的，互不影响。数据存在浏览器里，换浏览器或清除网站数据就没了；复习本、格算等有导出功能，重要的数据记得导出备份。
 
-github.io 在国内打不开或很慢时，可以用 [cf-proxy](cf-proxy/) 把整个网站反向代理到自己的域名下，上面所有应用都能通过它访问（地址后面加 `/sheet/`、`/xiangqi/`、`/groove/` 等）。
+github.io 在国内打不开或很慢时，可以用 [cf-proxy](cf-proxy/) 把整个网站反向代理到自己的域名下，上面所有应用都能通过它访问（地址后面加 `/sheet/`、`/xiangqi/`、`/groove/` 等）。它还能转发币衡要用的 CoinGecko 行情接口（`/coingecko/api/v3`），在币衡的设置里填上就行。
 
 ## 所有项目
 
@@ -33,6 +34,7 @@ github.io 在国内打不开或很慢时，可以用 [cf-proxy](cf-proxy/) 把�
 | [physics](physics/) | 造物：2D 物理沙盒 | 原生 JavaScript，零依赖 |
 | [logic-lab](logic-lab/) | 门道：数字电路实验台 | React + TypeScript，Vite |
 | [groove](groove/) | 律动：浏览器音乐工作室 | 原生 JavaScript，Web Audio，AudioWorklet，零依赖 |
+| [crypto](crypto/) | 币衡：加密货币行情与记账 | 原生 JavaScript，canvas 图表，零依赖 |
 | [food-site](food-site/) | 禾序食品官网前端（示例品牌和数据） | 单个 HTML 文件 |
 | [red-heels-mv](red-heels-mv/) | 《红色高跟鞋》Claude 风格 MV，需要自己选音频文件 | 单个 HTML 文件，canvas |
 | [trending-repos](trending-repos/) | 2026 年 10 月 GitHub 热门项目收藏清单 | 文档 |
@@ -52,9 +54,9 @@ npm test           # 单元测试
 npm run test:e2e   # 浏览器端到端测试（需要 Playwright 的 Chromium）
 ```
 
-原生 JavaScript 的项目（复习本、格算、弈、造物、律动）不用构建，`npm start` 启动一个本地静态服务器就能打开。
+原生 JavaScript 的项目（复习本、格算、弈、造物、律动、币衡）不用构建，`npm start` 启动一个本地静态服务器就能打开。
 
-各应用自己的测试在 Chromium 里跑。[`smoke/`](smoke/) 是一个 Safari 冒烟测试：把整个网站按发布时的样子构建好，用 WebKit（Safari 的内核）模拟 iPhone 13 逐个打开七个应用，检查能正常启动、点得动、不横向溢出、没有报错：
+各应用自己的测试在 Chromium 里跑。[`smoke/`](smoke/) 是一个 Safari 冒烟测试：把整个网站按发布时的样子构建好，用 WebKit（Safari 的内核）模拟 iPhone 13 逐个打开八个应用，检查能正常启动、点得动、不横向溢出、没有报错：
 
 ```bash
 scripts/build-site.sh .site/claude-code
