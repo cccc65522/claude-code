@@ -414,3 +414,44 @@ test('a share link opens the game for review, even mid-game after asking', async
   expect(await movetext(page)).toBe('1. 炮二平五 马8进7');
   expectNoProblems(problems);
 });
+
+test('practising a blunder: try moves in its place and get them judged', async ({ page }) => {
+  const problems = trackErrors(page);
+  await open(page);
+  await page.evaluate(() => window.__xq.startGame({ mode: 'pvp', fen: '3ak4/4a4/9/p8/9/4n4/P1R6/9/9/4K4 w - - 0 1' }));
+  for (const t of ['兵九进一', '马5进3']) {
+    await page.locator('#move-text').fill(t);
+    await page.locator('#move-text').press('Enter');
+  }
+  await page.click('[data-cmd=menu]');
+  await page.getByRole('menuitem', { name: '全盘分析' }).click();
+  await expect(page.locator('#report .sum')).toBeVisible({ timeout: 15000 });
+  await page.locator('#report').getByRole('button', { name: '练习失误' }).click();
+  // The position before the blunder, with the question.
+  await expect(page.locator('#review-label')).toHaveText('开局');
+  const trial = page.locator('#report .trial');
+  await expect(trial).toContainText('红方走了 兵九进一');
+  // The move that was played doesn't count.
+  await clickMove(page, 'a3', 'a4');
+  await expect(trial).toContainText('就是棋局里走的那一步');
+  await trial.getByRole('button', { name: '再试' }).click();
+  // Another move that still leaves the rook hanging is judged by the engine.
+  await clickMove(page, 'e0', 'e1');
+  await expect(trial).toContainText('也不好', { timeout: 10000 });
+  await expect(trial).toHaveClass(/bad/);
+  expect(await plies(page)).toBe(2); // trying moves never changes the game itself
+  await trial.getByRole('button', { name: '再试' }).click();
+  // The engine's own choice is recognised straight away.
+  const best = await page.evaluate(() => window.__xq.app.analysis.moves[0].best);
+  await clickMove(page, best.slice(0, 2), best.slice(2));
+  await expect(trial).toContainText('找到了');
+  await expect(trial).toHaveClass(/ok/);
+  // Stepping on leaves the practice; the answer button shows the engine's move.
+  await page.click('[data-cmd=review-next]');
+  await expect(page.locator('#report .trial')).toHaveCount(0);
+  await page.click('[data-cmd=review-prev]');
+  await page.locator('#report .trial').getByRole('button', { name: '看答案' }).click();
+  await expect(page.locator('#report .trial')).toContainText('引擎的选择');
+  expect(await movetext(page)).toBe('1. 兵九进一 马5进3');
+  expectNoProblems(problems);
+});

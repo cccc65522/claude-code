@@ -6,7 +6,7 @@ import { toChinese, fromChinese, fromIccs, toIccs, pieceName } from './engine/no
 import { LEVELS, MATE, WIN } from './engine/search.js';
 import { bookMoves } from './engine/book.js';
 import { PUZZLES } from './engine/puzzles.js';
-import { GRADES } from './engine/analysis.js';
+import { GRADES, judgeMove, squash } from './engine/analysis.js';
 import { Clock, TIME_CONTROLS, formatClock } from './engine/clock.js';
 import { squaresFromFen, emptySquares, placePiece, movePiece, checkSetup, pieceCode, countOf, PALETTE_TYPES, MAX_COUNT } from './engine/editor.js';
 import { addToHistory, updateHistory, removeFromHistory, sanitizeHistory, historyKey } from './engine/history.js';
@@ -47,7 +47,8 @@ const app = {
   busyToken: 0,
   demo: false,
   analysis: null,     // { key, ...result from the worker } for the current game
-  analyzing: null     // { done, total } while the whole-game analysis runs
+  analyzing: null,    // { done, total } while the whole-game analysis runs
+  trial: null         // { ply, mv, thinking, ok, text } a move tried instead of a graded one (失误练习)
 };
 
 const engine = new EngineClient();
@@ -106,16 +107,126 @@ function loadHistory() {
 // ---------- helpers ----------
 
 const isLive = () => app.reviewIndex === null;
+
+// ---------- trying a better move (失误练习) ----------
+// While reviewing an analysed game, the position before a mistake or blunder can be
+// replayed: the player tries a move and the engine says whether it is better.
+
+const TRIAL_MS = 2 * ANALYSIS_MS; // a little longer than the analysis looked, so a fair judge
+const TRIAL_LEVEL = { timeMs: TRIAL_MS, maxDepth: 64, noise: 0, book: false };
+const practiceGrade = m => m && (m.grade === 'mistake' || m.grade === 'blunder');
+
+// Index of the graded move that follows the reviewed position, or null.
+function trialPly() {
+  if (isLive() || app.demo || app.analyzing || app.edit) return null;
+  const a = currentAnalysis();
+  const i = app.reviewIndex + 1;
+  return a && practiceGrade(a.moves[i]) ? i : null;
+}
+
+const trialBase = i => new Position(app.game.records[i].fenBefore);
+const trying = () => { const i = trialPly(); return i !== null && !app.trial ? i : null; };
+const movePos = () => (trying() !== null ? trialBase(trying()) : app.game.pos);
+
+// Mistakes to practise: the human's in a game against the computer, everyone's otherwise.
+function practicePlies() {
+  const a = currentAnalysis();
+  if (!a) return [];
+  const mine = app.mode === 'ai' ? app.humanSide : null;
+  return a.moves.map((m, i) => (practiceGrade(m) && (mine === null || m.mover === mine) ? i : -1)).filter(i => i >= 0);
+}
+
+function practiceNext() {
+  const list = practicePlies();
+  if (!list.length) { toast('这盘棋没有需要练习的失误'); return; }
+  const from = isLive() ? -1 : app.reviewIndex + 1;
+  const next = list.find(i => i > from) ?? list[0];
+  app.trial = null;
+  enterReview(next - 1);
+  $('report').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+}
+
+async function tryTrial(mv) {
+  const i = trialPly();
+  const a = currentAnalysis();
+  const rec = app.game.records[i];
+  const base = trialBase(i);
+  const notation = toChinese(base, mv);
+  const trial = { ply: i, mv, thinking: true, ok: false, text: '' };
+  app.trial = trial;
+  app.selected = null;
+  playSound('move');
+  render(mv);
+  const done = (ok, text) => { Object.assign(trial, { thinking: false, ok, text }); if (app.trial === trial) render(); };
+  if (rec.iccs === toIccs(mv)) { done(false, `${notation} 就是棋局里走的那一步，再找找别的。`); return; }
+  if (a.moves[i].best && a.moves[i].best === toIccs(mv)) { done(true, `找到了！${notation} 正是引擎的选择。`); return; }
+  const after = new Position(base.toFen());
+  after.makeMove(mv);
+  let red;
+  if (after.legalMoves().length === 0) red = after.side === RED ? -2000 : 2000; // mated (or stalemated) at once
+  else {
+    try {
+      const res = await engine.think({ startFen: after.toFen(), moves: [], level: TRIAL_LEVEL });
+      if (app.trial !== trial) return;
+      red = squash(after.side === RED ? res.score : -res.score);
+    } catch (e) {
+      if (app.trial === trial) { app.trial = null; render(); }
+      return;
+    }
+  }
+  const { loss, grade } = judgeMove(a.evals[i], red, rec.mover);
+  const better = a.moves[i].best ? toChinese(base, fromIccs(a.moves[i].best)) : '';
+  if (!grade) done(true, `好棋！${notation} 和引擎的选择差不多${loss >= 20 && better ? `（引擎走 ${better}）` : ''}。`);
+  else if (grade.id === 'inaccuracy') done(true, `可以，${notation} 比棋局里那步好多了；引擎更喜欢 ${better}。`);
+  else done(false, `${notation} 也不好，比最好的走法少了 ${(Math.min(loss, 2000) / 100).toFixed(1)}，再试试。`);
+}
+
+function trialAnswer() {
+  const i = trialPly();
+  const a = currentAnalysis();
+  if (i === null || !a.moves[i].best) return;
+  const mv = fromIccs(a.moves[i].best);
+  app.trial = { ply: i, mv, thinking: false, ok: true, answer: true, text: `引擎的选择：${toChinese(trialBase(i), mv)}` };
+  app.selected = null;
+  render(mv);
+}
+
+function trialRetry() {
+  app.trial = null;
+  render();
+}
+
+function trialHtml() {
+  const i = trialPly();
+  if (i === null) return '';
+  const a = currentAnalysis();
+  const rec = app.game.records[i];
+  const t = app.trial && app.trial.ply === i ? app.trial : null;
+  const more = practicePlies().length > 1 ? '<button class="btn small" data-cmd="trial-next">下一处</button>' : '';
+  if (!t) {
+    return `<div class="trial"><p>下一手 ${SIDE_NAME[rec.mover]}走了 <b class="better">${esc(rec.notation)}</b>，是<span class="tag ${a.moves[i].grade}">${GRADE[a.moves[i].grade].name}</span>。在棋盘上走一步，找找更好的。</p>
+      <div class="report-row"><button class="btn small" data-cmd="trial-answer">看答案</button>${more}</div></div>`;
+  }
+  if (t.thinking) return `<div class="trial"><p>正在计算你走的 <b class="better">${esc(toChinese(trialBase(i), t.mv))}</b>…</p></div>`;
+  return `<div class="trial ${t.ok ? 'ok' : 'bad'}"><p>${esc(t.text)}</p>
+    <div class="report-row"><button class="btn small" data-cmd="trial-retry">${t.ok ? '再走一次' : '再试'}</button>${t.answer ? '' : '<button class="btn small" data-cmd="trial-answer">看答案</button>'}${more}</div></div>`;
+}
 const humanToMove = () => isLive() && !app.game.result && !app.demo && !app.analyzing && (app.mode === 'pvp' || app.game.side === app.humanSide);
 
 function canMoveFrom(s) {
+  if (trying() !== null) {
+    const pos = movePos();
+    return !!pos.squares[s] && sideOf(pos.squares[s]) === pos.side;
+  }
   if (!humanToMove() || app.thinking) return false;
   const pc = app.game.pos.squares[s];
   return !!pc && sideOf(pc) === app.game.side;
 }
 
 function targetsFrom(s) {
-  return app.game.legalMoves().filter(m => src(m) === s).map(m => ({ sq: dst(m), capture: !!app.game.pos.squares[dst(m)] }));
+  const pos = movePos();
+  const moves = trying() !== null ? pos.legalMoves() : app.game.legalMoves();
+  return moves.filter(m => src(m) === s).map(m => ({ sq: dst(m), capture: !!pos.squares[dst(m)] }));
 }
 
 function select(s) {
@@ -125,6 +236,12 @@ function select(s) {
 }
 
 function onTap(s) {
+  if (trying() !== null) {
+    if (app.selected !== null && app.selected !== s && tryMove(app.selected, s)) return;
+    select(canMoveFrom(s) && app.selected !== s ? s : null);
+    return;
+  }
+  if (!isLive() && trialPly() !== null) return; // a tried move is on the board: 再试 resets it
   if (!isLive()) { toast('正在复盘，点“回到对局”继续下棋'); return; }
   if (app.game.result) { toast(app.game.result.text); return; }
   if (app.analyzing) { toast('正在分析，可以先点“取消”'); return; }
@@ -135,6 +252,13 @@ function onTap(s) {
 }
 
 function tryMove(from, to) {
+  if (trying() !== null) {
+    const pos = movePos();
+    const mv = pos.legalMoves().find(m => src(m) === from && dst(m) === to);
+    if (mv === undefined) return false;
+    tryTrial(mv);
+    return true;
+  }
   if (!humanToMove() || app.thinking) return false;
   const mv = app.game.legalMoves().find(m => src(m) === from && dst(m) === to);
   if (mv === undefined) {
@@ -761,6 +885,7 @@ function reviewStep(delta) {
   if (isLive()) enterReview(app.game.records.length - 1 + Math.min(0, delta));
   else {
     const prev = app.reviewIndex;
+    app.selected = null;
     app.reviewIndex = Math.max(-1, Math.min(app.game.records.length - 1, app.reviewIndex + delta));
     const rec = app.game.records[app.reviewIndex];
     render(delta === 1 && rec && app.reviewIndex === prev + 1 ? rec.mv : 0);
@@ -879,7 +1004,9 @@ function renderReport() {
   $('report-sub').textContent = `深度约 ${Math.round(a.depths.filter(Boolean).reduce((x, y) => x + y, 0) / Math.max(1, a.depths.filter(Boolean).length))} 层`;
   const rows = a.summary.filter(s => s.moves).map(s => `<b>${esc(sideLabel(s.side))}</b><span><span class="acc">准确度 ${s.accuracy}</span> ·
     <span class="g-blunder">漏着 ${s.blunder}</span> · <span class="g-mistake">失误 ${s.mistake}</span> · <span class="g-inaccuracy">欠佳 ${s.inaccuracy}</span></span>`).join('');
-  body.innerHTML = `<div class="sum">${rows}</div>${graphSvg(a, cur)}${verdictHtml(a, cur)}`;
+  const n = practicePlies().length;
+  const practise = n && trialPly() === null ? `<div class="report-row"><span class="note">有 ${n} 处失误可以重新走一遍。</span><button class="btn small" data-cmd="practice">练习失误</button></div>` : '';
+  body.innerHTML = `<div class="sum">${rows}</div>${graphSvg(a, cur)}${verdictHtml(a, cur)}${trialHtml()}${practise}`;
 }
 
 // ---------- menu ----------
@@ -1032,6 +1159,12 @@ function help() {
 function viewPosition() {
   const g = app.game;
   if (isLive()) return { pos: g.pos, last: g.records[g.records.length - 1]?.mv || 0 };
+  const t = app.trial;
+  if (t && t.ply === app.reviewIndex + 1 && trialPly() === t.ply) {
+    const pos = trialBase(t.ply);
+    pos.makeMove(t.mv);
+    return { pos, last: t.mv };
+  }
   const rec = g.records[app.reviewIndex];
   return { pos: new Position(rec ? rec.fenAfter : g.startFen), last: rec ? rec.mv : 0 };
 }
@@ -1040,8 +1173,8 @@ function renderMarks() {
   const { pos, last } = viewPosition();
   const check = pos.inCheck() ? pos.kingSq[pos.side] : null;
   board.setMarks({
-    selected: isLive() ? app.selected : null,
-    targets: isLive() && app.selected !== null ? targetsFrom(app.selected) : [],
+    selected: isLive() || trying() !== null ? app.selected : null,
+    targets: (isLive() || trying() !== null) && app.selected !== null ? targetsFrom(app.selected) : [],
     lastMove: last, hint: isLive() ? app.hint : 0, check
   });
 }
@@ -1184,6 +1317,7 @@ function renderBanner() {
 function render(animateMv = 0) {
   if (app.edit) { renderEditor(); return; }
   $('editor').hidden = true;
+  if (app.trial && (isLive() || app.trial.ply !== app.reviewIndex + 1)) app.trial = null;
   const { pos } = viewPosition();
   board.setPosition(pos, { mv: animateMv, animate: !!animateMv });
   renderPlayers();
@@ -1230,6 +1364,10 @@ const COMMANDS = {
   'review-last': () => { if (!isLive()) { app.reviewIndex = app.game.records.length - 1; render(); } },
   'review-exit': () => exitReview(),
   'analysis-cancel': () => cancelAnalysis(),
+  practice: () => practiceNext(),
+  'trial-next': () => practiceNext(),
+  'trial-answer': () => trialAnswer(),
+  'trial-retry': () => trialRetry(),
   'edit-side': el => editCommand('edit-side', el),
   'edit-tool': el => editCommand('edit-tool', el),
   'edit-start': () => editCommand('edit-start'),

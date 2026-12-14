@@ -433,3 +433,13 @@ button { cursor: pointer; }
 .seg .btn[aria-checked="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
 .editor-msg { margin: 0; font-size: 13px; color: var(--ok-text); min-height: 1.5em; }
 .editor-msg.bad { color: var(--red); }
+
+/* 失误练习: trying a better move in review */
+.trial { margin-top: 10px; padding: 8px 10px; border-radius: 8px; background: rgba(127, 127, 127, 0.08); font-size: 14px; }
+.trial p { margin: 0 0 6px; }
+.trial .better { font: 15px var(--kai); }
+.trial .tag { font-weight: 600; }
+.trial .tag.mistake { color: #dd6b20; }
+.trial .tag.blunder { color: var(--red); }
+.trial.ok { box-shadow: inset 3px 0 0 var(--ok); }
+.trial.bad { box-shadow: inset 3px 0 0 var(--red); }
