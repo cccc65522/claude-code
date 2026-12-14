@@ -527,3 +527,30 @@ test('beginner lessons: capture with the rook, get told what a knight cannot do,
   await expect(page.locator('.modal [data-lesson=knight]')).not.toHaveClass(/done/);
   expectNoProblems(problems);
 });
+
+test('the board can be played from the keyboard, and each step is read out', async ({ page }) => {
+  const problems = trackErrors(page);
+  await open(page);
+  await start(page, { mode: 'pvp' });
+  const say = page.locator('#board [aria-live]');
+  await page.locator('#board').focus();
+  await page.keyboard.press('ArrowRight'); // the cursor starts on e0, the red king's point
+  await expect(say).toHaveText('f0：红仕');
+  for (const k of ['ArrowRight', 'ArrowRight', 'ArrowUp', 'ArrowUp']) await page.keyboard.press(k);
+  await expect(say).toHaveText('h2：红炮');
+  await page.keyboard.press('Enter');
+  await expect(say).toHaveText('h2：红炮，已选中');
+  await expect(page.locator('#board .marks .cursor')).toHaveCount(1);
+  for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowLeft');
+  await expect(say).toHaveText('e2：空，可以走到这里');
+  await page.keyboard.press(' ');
+  expect(await movetext(page)).toBe('1. 炮二平五');
+  // Arrow keys on the board move the cursor, not through the game record.
+  expect(await page.evaluate(() => window.__xq.app.reviewIndex)).toBe(null);
+  // A mouse click doesn't bring up the cursor.
+  await page.locator('h1, .title').first().click();
+  await clickMove(page, 'h7', 'g7');
+  expect(await movetext(page)).toBe('1. 炮二平五 炮8平7');
+  await expect(page.locator('#board .marks .cursor')).toHaveCount(0);
+  expectNoProblems(problems);
+});

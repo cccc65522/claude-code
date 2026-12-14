@@ -171,6 +171,9 @@ button { cursor: pointer; }
 .marks { pointer-events: none; z-index: 2; }
 .marks .last polyline { stroke: var(--blue); stroke-width: 5; fill: none; }
 .marks .sel-ring { fill: none; stroke: var(--ok); stroke-width: 5; }
+.marks .cursor { fill: none; stroke: var(--blue); stroke-width: 6; stroke-dasharray: 18 10; }
+.board:focus { outline: none; }
+.board:focus-visible { outline: 3px solid var(--blue); outline-offset: 3px; }
 .marks .target { fill: rgba(46, 125, 50, 0.75); }
 .marks .target.capture { fill: none; stroke: rgba(179, 38, 30, 0.85); stroke-width: 6; stroke-dasharray: 14 9; }
 .marks .hint { stroke: var(--ok); stroke-width: 12; stroke-linecap: round; opacity: 0.85; }

@@ -46,11 +46,15 @@ export class BoardView {
     this.handlers = handlers; // { onTap(square), onDrop(from, to) -> bool, canDrag(square) -> bool }
     this.flipped = false;
     this.pieces = new Map(); // square -> element
-    root.innerHTML = `${boardSvg()}<svg class="marks" viewBox="0 0 ${W * U} ${H * U}" aria-hidden="true"></svg><div class="pieces"></div>`;
+    root.innerHTML = `${boardSvg()}<svg class="marks" viewBox="0 0 ${W * U} ${H * U}" aria-hidden="true"></svg><div class="pieces"></div><div class="sr-only" aria-live="polite"></div>`;
+    this.say = root.querySelector('[aria-live]');
+    this.cursor = null;   // keyboard cursor square
+    this.focused = false;
     this.marks = root.querySelector('.marks');
     this.layer = root.querySelector('.pieces');
     this.state = { selected: null, targets: [], lastMove: 0, hint: 0, check: null };
     this.bindInput();
+    this.bindKeys();
   }
 
   // Display coordinates for a board square (flipped when Black is at the bottom).
@@ -157,7 +161,67 @@ export class BoardView {
       h += `<defs><marker id="arrowhead" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="4" markerHeight="4" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="hint-head"/></marker></defs>`;
       h += `<line class="hint" x1="${x1 + ux * 30}" y1="${y1 + uy * 30}" x2="${x2 - ux * 34}" y2="${y2 - uy * 34}" marker-end="url(#arrowhead)"/>`;
     }
+    if (this.focused && this.cursor !== null) {
+      const [x, y] = c(this.cursor);
+      h += `<rect class="cursor" x="${x - 46}" y="${y - 46}" width="92" height="92" rx="12"/>`;
+    }
     this.marks.innerHTML = h;
+  }
+
+  // ---------- keyboard ----------
+  // The board is one focusable control: arrow keys move a cursor over the points,
+  // Enter or Space acts like a tap there, and each step is read out for screen readers.
+
+  describe(s) {
+    const coord = 'abcdefghi'[fileOf(s)] + (9 - rankOf(s));
+    const el = this.pieces.get(s);
+    const what = el ? el.getAttribute('aria-label') : '空';
+    const { selected, targets } = this.state;
+    const t = targets.find(x => x.sq === s);
+    const extra = s === selected ? '，已选中' : t ? (t.capture ? '，可以吃' : '，可以走到这里') : '';
+    return `${coord}：${what}${extra}`;
+  }
+
+  moveCursor(dx, dy) {
+    const d = this.disp(this.cursor);
+    const x = Math.max(0, Math.min(8, d.x + dx)), y = Math.max(0, Math.min(9, d.y + dy));
+    this.cursor = this.square(x, y);
+    this.renderMarks();
+    this.say.textContent = this.describe(this.cursor);
+  }
+
+  bindKeys() {
+    const root = this.root;
+    root.tabIndex = 0;
+    root.addEventListener('focus', () => {
+      // Only for keyboard focus: a mouse click on the board shouldn't show the cursor.
+      if (!root.matches(':focus-visible')) return;
+      this.focused = true;
+      if (this.cursor === null) this.cursor = this.state.selected ?? this.square(4, 9);
+      this.renderMarks();
+      this.say.textContent = `${this.describe(this.cursor)}。用方向键移动，回车选子和走子`;
+    });
+    root.addEventListener('blur', () => { this.focused = false; this.renderMarks(); });
+    root.addEventListener('pointerdown', () => { this.cursor = null; });
+    root.addEventListener('keydown', e => {
+      const step = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+      if ((step || e.key === 'Enter' || e.key === ' ') && !this.focused) {
+        // Focus came from a click and the keyboard is now used: start the cursor here.
+        this.focused = true;
+        if (this.cursor === null) this.cursor = this.state.selected ?? this.square(4, 9);
+      }
+      if (step) {
+        e.preventDefault();
+        e.stopPropagation();
+        this.moveCursor(...step);
+      } else if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        e.stopPropagation();
+        const s = this.cursor;
+        this.handlers.onTap(s);
+        this.say.textContent = this.describe(s);
+      }
+    });
   }
 
   // ---------- input ----------
