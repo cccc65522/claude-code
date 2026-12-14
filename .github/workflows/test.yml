@@ -91,6 +91,9 @@ jobs:
       - name: Smoke test in WebKit
         working-directory: smoke
         run: npx playwright test
+      - name: Show what the failed pages looked like
+        if: failure()
+        run: for f in smoke/test-results/*/error-context.md; do [ -f "$f" ] && { echo "::group::$f"; cat "$f"; echo "::endgroup::"; }; done; true
       - name: Keep the failure screenshots
         if: failure()
         uses: actions/upload-artifact@v4
