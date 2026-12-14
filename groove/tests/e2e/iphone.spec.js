@@ -172,3 +172,30 @@ test('metronome, effects and the hum dialog fit the phone', async ({ page }) => 
   expect(await noSideScroll(page)).toBeLessThanOrEqual(0);
   expectNoProblems(problems);
 });
+
+test('the compose dialog fits the phone and writes the accompaniment', async ({ page }) => {
+  const problems = trackErrors(page);
+  await open(page);
+  await page.locator('.thead .tname', { hasText: '拨弦' }).tap();
+  await page.locator('#menu-btn').tap();
+  await page.getByRole('menuitem', { name: '一键编曲（自动伴奏）…' }).tap();
+  const dlg = page.locator('dialog#compose');
+  await expect(dlg).toBeVisible();
+  await dlg.getByLabel('和弦变化').selectOption('half');
+  const width = await page.evaluate(() => innerWidth);
+  for (const sel of await dlg.locator('.chord-chart select').all()) {
+    const box = await sel.boundingBox();
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(width);
+    expect(box.width).toBeGreaterThanOrEqual(90);
+  }
+  const go = dlg.getByRole('button', { name: '生成伴奏并播放' });
+  await go.scrollIntoViewIfNeeded();
+  await expect(go).toBeInViewport();
+  await go.tap();
+  await expect(dlg).toBeHidden();
+  expect((await song(page)).tracks.filter(t => t.name.startsWith('伴奏·')).length).toBeGreaterThanOrEqual(3);
+  await page.locator('#play').tap();
+  expect(await noSideScroll(page)).toBeLessThanOrEqual(0);
+  expectNoProblems(problems);
+});

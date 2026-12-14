@@ -573,7 +573,23 @@ test('hum: a recording of singing, opened as a file, becomes the notes of the pa
   await expect(dlg.locator('#hum-status')).toContainText('听出 5 个音');
   const notes = (await selected(page)).pattern.notes.map(n => [n.step, n.len, n.pitch]);
   expect(notes).toEqual(mel.map(([p, s, l]) => [s, l, p]));
-  await dlg.getByRole('button', { name: '关闭' }).click();
+  // Straight on to an accompaniment for what was just sung. 电钢 already has clips, so the new
+  // pattern goes after the end of the song instead of over them.
+  const hummed = (await selected(page)).pattern.id;
+  const clipsBefore = (await song(page)).tracks.find(t => t.name === '电钢').clips;
+  await dlg.getByRole('button', { name: '给它配伴奏…' }).click();
+  await expect(dlg).toBeHidden();
+  const compose = page.locator('dialog#compose');
+  await expect(compose.locator('#compose-src')).toHaveText('电钢 · 新片段（会放到第 9–12 小节）');
+  await compose.getByRole('button', { name: '生成伴奏并播放' }).click();
+  await expect(compose).toBeHidden();
+  const s = await song(page);
+  expect(s.tracks.find(t => t.name === '电钢').clips).toEqual([...clipsBefore, { bar: 8, pattern: hummed }]);
+  expect(s.loop).toEqual({ on: true, start: 8, end: 12 });
+  expect(s.tracks.filter(t => t.name.startsWith('伴奏·')).length).toBeGreaterThanOrEqual(3);
+  await page.locator('#play').click();
+  await page.locator('#undo').click();
+  expect((await song(page)).tracks.find(t => t.name === '电钢').clips).toEqual(clipsBefore);
   await page.locator('#undo').click();
   expect((await selected(page)).pattern.notes).toEqual([]);
   // Not audio at all: a clear message, nothing written.
@@ -584,4 +600,69 @@ test('hum: a recording of singing, opened as a file, becomes the notes of the pa
   await expect(dlg.locator('#hum-status')).toContainText('无法读取');
   expect((await selected(page)).pattern.notes).toEqual([]);
   expectNoProblems(problems.filter(p => !/decod|EncodingError/i.test(p)));
+});
+
+test('compose: chords for the melody, one changed by hand, then drums, bass and chord parts that play; undo takes them away', async ({ page }) => {
+  const problems = trackErrors(page);
+  await open(page);
+  const before = await song(page);
+  await page.locator('.thead .tname', { hasText: '拨弦' }).click();
+  await page.getByRole('button', { name: '编曲', exact: true }).click();
+  const dlg = page.locator('dialog#compose');
+  await expect(dlg).toBeVisible();
+  await expect(dlg.locator('#compose-src')).toHaveText('拨弦 · 第 5–8 小节');
+  await dlg.getByLabel('和弦变化').selectOption('bar');
+  await expect(dlg.locator('.chord-chart select')).toHaveCount(4);
+  await expect(dlg.locator('#compose-summary')).toContainText('Am');
+  // Bar 6 gets its second-best chord; it stays put while the rest are chosen again around it.
+  const bar6 = () => dlg.getByLabel('第 6 小节的和弦');
+  const choice = await bar6().locator('option').nth(1).getAttribute('value');
+  await bar6().selectOption(choice);
+  await expect(bar6()).toHaveValue(choice);
+  await expect(bar6()).toHaveClass(/fixed/);
+  const root = await page.evaluate(id => window.__groove.app.compose.result.vocab[Number(id)].root, choice);
+  await dlg.getByLabel('风格').selectOption('lofi');
+  await expect(dlg.locator('#compose-desc')).not.toBeEmpty();
+  await dlg.getByRole('button', { name: '生成伴奏并播放' }).click();
+  await expect(dlg).toBeHidden();
+
+  const s = await song(page);
+  const acc = s.tracks.filter(t => t.name.startsWith('伴奏·'));
+  expect(acc.map(t => t.name)).toEqual(expect.arrayContaining(['伴奏·鼓', '伴奏·贝斯']));
+  expect(acc.length).toBeGreaterThanOrEqual(3);
+  await expect(page.locator('.thead')).toHaveCount(before.tracks.length + acc.length);
+  // Everything else is muted so the melody and the new parts are heard on their own.
+  expect(s.tracks.filter(t => !t.name.startsWith('伴奏·')).map(t => [t.name, t.mute]))
+    .toEqual(before.tracks.map(t => [t.name, t.name !== '拨弦']));
+  expect(s.loop).toEqual({ on: true, start: 4, end: 8 });
+  expect(s.swing).toBe(0.18);
+  expect(await page.evaluate(() => window.__groove.app.playing)).toBe(true);
+  // The parts cover the melody's bars only, and the bass starts bar 6 on the chord picked by hand.
+  const events = collectEvents(s, 0, songEndBar(s) * 16).filter(e => acc.some(t => t.id === e.track));
+  expect(events.length).toBeGreaterThan(50);
+  expect(events.every(e => e.step >= 64 && e.step < 128)).toBe(true);
+  const bass = acc.find(t => t.name === '伴奏·贝斯');
+  const first = events.filter(e => e.track === bass.id && e.step >= 80).sort((a, b) => a.step - b.step)[0];
+  expect(first.step).toBe(80);
+  expect(first.pitch % 12).toBe(root);
+  // And it renders cleanly.
+  const r = await page.evaluate(async () => {
+    const { renderSong } = await import('./js/audio/render.js');
+    const { rms } = await import('./js/core/analysis.js');
+    const { buffer } = await renderSong(window.__groove.app.song, { from: 64, to: 128, tail: 0.5 });
+    const x = buffer.getChannelData(0);
+    let bad = 0, peak = 0;
+    for (const v of x) { if (!Number.isFinite(v)) bad++; else peak = Math.max(peak, Math.abs(v)); }
+    return { bad, peak, rms: rms(x) };
+  });
+  expect(r.bad).toBe(0);
+  expect(r.rms).toBeGreaterThan(0.02);
+  expect(r.peak).toBeLessThan(1.2);
+
+  await page.locator('#play').click();
+  await page.locator('#undo').click();
+  const back = await song(page);
+  expect(back.tracks.map(t => [t.name, t.mute])).toEqual(before.tracks.map(t => [t.name, t.mute]));
+  expect([back.loop, back.swing]).toEqual([before.loop, before.swing]);
+  expectNoProblems(problems);
 });
