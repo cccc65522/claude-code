@@ -126,7 +126,15 @@ export class Sheet {
 
 const SHEET_NAME_BAD = /[\\/?*[\]:]/;
 
-const DATE_RESULT = { DATE: 'yyyy-mm-dd', TODAY: 'yyyy-mm-dd', EDATE: 'yyyy-mm-dd', EOMONTH: 'yyyy-mm-dd', WORKDAY: 'yyyy-mm-dd', DATEVALUE: 'yyyy-mm-dd', NOW: 'yyyy-mm-dd hh:mm', TIME: 'hh:mm' };
+// A formula that is just one of these calls shows its result in this format (as in Excel) unless
+// the cell has a format of its own: dates for date functions, money for payments and values,
+// percentages for rates.
+const MONEY = '¥#,##0.00;[Red]-¥#,##0.00';
+const RESULT_FORMAT = {
+  DATE: 'yyyy-mm-dd', TODAY: 'yyyy-mm-dd', EDATE: 'yyyy-mm-dd', EOMONTH: 'yyyy-mm-dd', WORKDAY: 'yyyy-mm-dd', DATEVALUE: 'yyyy-mm-dd', NOW: 'yyyy-mm-dd hh:mm', TIME: 'hh:mm',
+  PMT: MONEY, IPMT: MONEY, PPMT: MONEY, CUMIPMT: MONEY, CUMPRINC: MONEY, FV: MONEY, PV: MONEY, NPV: MONEY, XNPV: MONEY, SLN: MONEY,
+  RATE: '0.00%', IRR: '0.00%', XIRR: '0.00%', EFFECT: '0.00%', NOMINAL: '0.00%'
+};
 const INHERIT_FORMAT = new Set(['SUM', 'MIN', 'MAX', 'AVERAGE', 'MEDIAN', 'ROUND', 'ROUNDUP', 'ROUNDDOWN', 'SUMIF', 'SUMIFS', 'MAXIFS', 'MINIFS', 'AVERAGEIF', 'AVERAGEIFS', 'LARGE', 'SMALL', 'ABS']);
 
 // ---------- workbook ----------
@@ -469,7 +477,7 @@ export class Workbook {
   _formatHint(ast, firstRef) {
     let top = ast;
     while (top.type === 'paren') top = top.expr;
-    if (top.type === 'call' && DATE_RESULT[top.name]) return DATE_RESULT[top.name];
+    if (top.type === 'call' && RESULT_FORMAT[top.name]) return RESULT_FORMAT[top.name];
     if (!firstRef) return null;
     if (top.type === 'ref') return firstRef;
     if (top.type === 'binary' && '+-*/'.includes(top.op)) {

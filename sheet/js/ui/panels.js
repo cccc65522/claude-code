@@ -160,7 +160,7 @@ export function installPanels(ctrl, { fileInput, titleInput }) {
 
   // ----- function picker -----
 
-  const CATS = ['全部', '数学', '统计', '逻辑', '文本', '查找', '日期', '信息'];
+  const CATS = ['全部', '数学', '统计', '逻辑', '文本', '查找', '日期', '财务', '信息'];
   async function functionPicker() {
     const wasEditing = ctrl.editor.editing;
     const body = document.createElement('div');
