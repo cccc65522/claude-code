@@ -455,3 +455,36 @@ test('practising a blunder: try moves in its place and get them judged', async (
   expect(await movetext(page)).toBe('1. 兵九进一 马5进3');
   expectNoProblems(problems);
 });
+
+test('after a run of losses the game-over dialog suggests an easier level; history shows the record', async ({ page }) => {
+  const problems = trackErrors(page);
+  await open(page);
+  // Two earlier losses against 初级, and a win against 中级.
+  await page.evaluate(() => {
+    const fen = window.__xq.app.game.startFen;
+    const entry = (i, levelId, winner) => ({ key: `${fen}|old${i}`, date: Date.now() - 1e6 * (i + 1), mode: 'ai', humanSide: 0, levelId, timeId: 'none', startFen: fen, moves: ['h2e2'], result: { winner, reason: '认输', text: winner ? '黑方胜（红方认输）' : '红方胜（黑方认输）' }, opening: '' });
+    localStorage.setItem('yi.history.v1', JSON.stringify([entry(0, 'easy', 1), entry(1, 'easy', 1), entry(2, 'medium', 0)]));
+  });
+  await page.reload();
+  await page.waitForFunction(() => window.__xq);
+  await start(page, { mode: 'ai', humanSide: 0, levelId: 'easy' });
+  await page.locator('#move-text').fill('炮二平五');
+  await page.locator('#move-text').press('Enter');
+  await waitPlies(page, 2); // games without moves aren't kept
+  await page.click('[data-cmd=resign]');
+  await page.locator('.modal').getByRole('button', { name: '认输' }).click();
+  await expect(page.locator('.modal .advice')).toHaveText('最近 3 盘对初级 3 负，换入门练练也许更合适。');
+  await page.getByRole('button', { name: '换入门再来' }).click();
+  expect(await page.evaluate(() => window.__xq.app.levelId)).toBe('novice');
+  expect(await plies(page)).toBe(0);
+  await page.click('[data-cmd=menu]');
+  await page.getByRole('menuitem', { name: '历史对局' }).click();
+  const stats = page.locator('.modal .stats tr');
+  await expect(stats).toHaveCount(2);
+  await expect(stats.nth(0)).toContainText('初级');
+  await expect(stats.nth(0)).toContainText('3 盘');
+  await expect(stats.nth(0)).toContainText('负 3');
+  await expect(stats.nth(1)).toContainText('中级');
+  await expect(stats.nth(1)).toContainText('胜 1');
+  expectNoProblems(problems);
+});

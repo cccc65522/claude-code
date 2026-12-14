@@ -9,7 +9,7 @@ import { PUZZLES } from './engine/puzzles.js';
 import { GRADES, judgeMove, squash } from './engine/analysis.js';
 import { Clock, TIME_CONTROLS, formatClock } from './engine/clock.js';
 import { squaresFromFen, emptySquares, placePiece, movePiece, checkSetup, pieceCode, countOf, PALETTE_TYPES, MAX_COUNT } from './engine/editor.js';
-import { addToHistory, updateHistory, removeFromHistory, sanitizeHistory, historyKey } from './engine/history.js';
+import { addToHistory, updateHistory, removeFromHistory, sanitizeHistory, historyKey, levelRecord, levelAdvice } from './engine/history.js';
 import { shareHash, parseShareHash } from './engine/share.js';
 import { BoardView } from './ui/board-view.js';
 import { EngineClient } from './ui/engine-client.js';
@@ -770,12 +770,18 @@ async function gameOver() {
   const humanLost = app.mode === 'ai' && r.winner === (app.humanSide ^ 1);
   playSound(humanLost ? 'lose' : 'win');
   const title = app.mode === 'pvp' ? r.text : humanWon ? '你赢了！' : humanLost ? '电脑获胜' : '和棋';
+  const advice = app.mode === 'ai' ? levelAdvice(app.history, LEVELS.map(l => l.id), app.levelId) : null;
+  const to = advice && LEVELS.find(l => l.id === advice.to);
   const choice = await dialog({
     title,
-    body: `<p>${esc(r.text)}，共 ${g.records.length} 步。</p>`,
-    buttons: [{ label: '复盘', value: 'review' }, { label: '分析', value: 'analyze' }, { label: '再来一局', value: 'again', primary: true }]
+    body: `<p>${esc(r.text)}，共 ${g.records.length} 步。</p>${advice ? `<p class="advice">${esc(adviceText(advice))}</p>` : ''}`,
+    buttons: [
+      { label: '复盘', value: 'review' }, { label: '分析', value: 'analyze' },
+      ...(advice ? [{ label: '再来一局', value: 'again' }, { label: `换${to.name}再来`, value: 'level', primary: true }] : [{ label: '再来一局', value: 'again', primary: true }])
+    ]
   });
-  if (choice === 'again') startGame({});
+  if (choice === 'level') { startGame({ levelId: advice.to }); toast(`难度换成${to.name}`); }
+  else if (choice === 'again') startGame({});
   else if (choice === 'review') enterReview(-1);
   else if (choice === 'analyze') analyzeGame();
 }
@@ -794,6 +800,25 @@ function recordGame() {
   saveHistory();
 }
 
+// "最近 5 盘对中级 4 胜 1 负，可以试试高级。" for a levelAdvice() result.
+function adviceText(a) {
+  const name = id => LEVELS.find(l => l.id === id)?.name || '';
+  const tally = [a.win && `${a.win} 胜`, a.draw && `${a.draw} 和`, a.loss && `${a.loss} 负`].filter(Boolean).join(' ');
+  return a.dir === 'up'
+    ? `最近 ${a.games} 盘对${name(app.levelId)} ${tally}，可以试试${name(a.to)}。`
+    : `最近 ${a.games} 盘对${name(app.levelId)} ${tally}，换${name(a.to)}练练也许更合适。`;
+}
+
+// Per-level results against the computer, for the top of the history list.
+function historyStats() {
+  const rec = levelRecord(app.history);
+  const rows = LEVELS.filter(l => rec[l.id]).map(l => {
+    const r = rec[l.id];
+    return `<tr><th>${esc(l.name)}</th><td>${r.games} 盘</td><td class="win">胜 ${r.win}</td><td>和 ${r.draw}</td><td class="lose">负 ${r.loss}</td></tr>`;
+  });
+  return rows.length ? `<table class="stats" aria-label="对电脑的战绩">${rows.join('')}</table>` : '';
+}
+
 function historyOutcome(e) {
   if (!e.result) return { text: '未完', cls: '' };
   if (e.mode !== 'ai' || e.result.winner === null) return { text: e.result.text, cls: '' };
@@ -803,7 +828,7 @@ function historyOutcome(e) {
 function historyRows() {
   if (!app.history.length) return '<p class="note">还没有下完的对局。下完的棋会自动存在这里（最近 50 盘）。</p>';
   const pad = n => String(n).padStart(2, '0');
-  return `<ul>${app.history.map(e => {
+  return `${historyStats()}<ul>${app.history.map(e => {
     const d = new Date(e.date);
     const lvl = LEVELS.find(l => l.id === e.levelId);
     const who = e.mode === 'ai' ? `执${e.humanSide === RED ? '红' : '黑'} 对 电脑 · ${lvl ? lvl.name : ''}` : '双人对弈';

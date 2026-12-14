@@ -28,3 +28,37 @@ export function sanitizeHistory(data) {
   if (!Array.isArray(data)) return [];
   return data.filter(e => e && typeof e.key === 'string' && typeof e.startFen === 'string' && Array.isArray(e.moves)).slice(0, HISTORY_MAX);
 }
+
+// Results against the computer, per level: { [levelId]: { games, win, draw, loss } }.
+// Only finished games count.
+export function levelRecord(list) {
+  const out = {};
+  for (const e of list) {
+    if (e.mode !== 'ai' || !e.result || !e.levelId) continue;
+    const r = (out[e.levelId] ||= { games: 0, win: 0, draw: 0, loss: 0 });
+    r.games++;
+    if (e.result.winner === null) r.draw++;
+    else if (e.result.winner === e.humanSide) r.win++;
+    else r.loss++;
+  }
+  return out;
+}
+
+export const ADVICE_WINDOW = 5; // look at this many recent games at a level
+export const ADVICE_MIN = 3;    // and say nothing with fewer
+
+// Whether to suggest a stronger or weaker level, from the most recent finished games
+// against `current` (a draw counts half). `levelIds` are ordered weakest first.
+// Returns { dir: 'up' | 'down', to, games, score, win, draw, loss } or null.
+export function levelAdvice(list, levelIds, current) {
+  const recent = list.filter(e => e.mode === 'ai' && e.result && e.levelId === current).slice(0, ADVICE_WINDOW);
+  if (recent.length < ADVICE_MIN) return null;
+  const { win, draw, loss } = levelRecord(recent)[current];
+  const score = win + draw / 2;
+  const i = levelIds.indexOf(current);
+  if (i < 0) return null;
+  const base = { games: recent.length, score, win, draw, loss };
+  if (score >= 0.8 * recent.length && i + 1 < levelIds.length) return { dir: 'up', to: levelIds[i + 1], ...base };
+  if (score <= 0.2 * recent.length && i > 0) return { dir: 'down', to: levelIds[i - 1], ...base };
+  return null;
+}
