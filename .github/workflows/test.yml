@@ -66,8 +66,9 @@ jobs:
         if: matrix.e2e
         run: npm run test:e2e -- --trace off
 
-  # The apps' own suites run in Chromium. This builds the site as it will be published and opens
-  # every app in WebKit (Safari's engine) at iPhone size: see smoke/smoke.spec.js.
+  # The apps' own suites run in Chromium. This builds the site as it will be published, checks that
+  # every file it refers to made it in (scripts/check-site.mjs), and opens every app in WebKit
+  # (Safari's engine) at iPhone size: see smoke/smoke.spec.js.
   safari:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -78,6 +79,8 @@ jobs:
           node-version: 22
       - name: Build the site
         run: scripts/build-site.sh .site/claude-code
+      - name: Check the site's references and offline lists
+        run: node scripts/check-site.mjs .site/claude-code
       - name: Install Playwright and WebKit
         working-directory: smoke
         run: |
@@ -106,6 +109,8 @@ jobs:
           node-version: 22
       - name: Build the site
         run: scripts/build-site.sh "$RUNNER_TEMP/site"
+      - name: Check the site's references and offline lists
+        run: node scripts/check-site.mjs "$RUNNER_TEMP/site"
       - uses: actions/checkout@v4
         with:
           ref: gh-pages
