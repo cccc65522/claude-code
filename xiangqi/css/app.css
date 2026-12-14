@@ -451,3 +451,17 @@ button { cursor: pointer; }
 .stats td.win { color: var(--ok-text); }
 .stats td.lose { color: var(--red); }
 .advice { color: var(--muted); font-size: 14px; }
+
+/* beginner lessons (入门) */
+.lesson { display: grid; gap: 8px; margin-top: 8px; width: var(--board-w); max-width: 100%; }
+.lesson-text { margin: 0; font-size: 14px; line-height: 1.6; }
+.lesson-text b { font: 600 15px var(--kai); }
+.lesson-msg { margin: 0; font-size: 13px; color: var(--ok-text); min-height: 1.5em; }
+.puzzles .sub { margin: 4px 0 6px; font-size: 14px; }
+.puzzles .sub + .note { margin-top: 0; }
+.lessons { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.lesson-item {
+  width: 44px; height: 44px; border-radius: 50%; border: 2px solid var(--piece-edge); background: var(--piece);
+  color: var(--red); font: 600 20px/1 var(--kai); position: relative; padding: 0;
+}
+.lesson-item.done::after { content: '✓'; position: absolute; right: -4px; bottom: -4px; width: 18px; height: 18px; border-radius: 9px; background: var(--ok); color: #fff; font: 600 11px/18px var(--font); }

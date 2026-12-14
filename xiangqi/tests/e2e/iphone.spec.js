@@ -40,3 +40,18 @@ test('solve a two-move puzzle with taps', async ({ page }) => {
   await clickMove(page, a, b, { touch: true });
   await expect(page.getByRole('dialog', { name: '成功！' })).toBeVisible();
 });
+
+test('a lesson with taps fits the phone', async ({ page }) => {
+  const problems = trackErrors(page);
+  await open(page);
+  await page.click('[data-cmd=puzzles]');
+  await page.locator('.modal [data-lesson=cannon]').tap();
+  await expect(page.locator('#lesson')).toBeVisible();
+  const { doc, win } = await page.evaluate(() => ({ doc: document.documentElement.scrollWidth, win: innerWidth }));
+  expect(doc).toBeLessThanOrEqual(win);
+  await clickMove(page, 'a0', 'a6', { touch: true });
+  await expect(page.locator('#lesson-msg')).toHaveText('还剩 1 个，已走 1 步');
+  await clickMove(page, 'a6', 'e6', { touch: true });
+  await expect(page.locator('.modal')).toContainText('用了 2 步');
+  expectNoProblems(problems);
+});

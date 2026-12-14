@@ -488,3 +488,42 @@ test('after a run of losses the game-over dialog suggests an easier level; histo
   await expect(stats.nth(1)).toContainText('胜 1');
   expectNoProblems(problems);
 });
+
+test('beginner lessons: capture with the rook, get told what a knight cannot do, then return to the game', async ({ page }) => {
+  const problems = trackErrors(page);
+  await open(page);
+  await start(page, { mode: 'pvp' });
+  await page.locator('#move-text').fill('炮二平五');
+  await page.locator('#move-text').press('Enter');
+  await page.click('[data-cmd=puzzles]');
+  await page.locator('.modal [data-lesson=rook]').click();
+  await expect(page.locator('#lesson')).toBeVisible();
+  await expect(page.locator('#controls')).toBeHidden();
+  await expect(page.locator('#lesson-text')).toContainText('第 1 课 · 车走直线');
+  await expect(page.locator('#lesson-msg')).toHaveText('还剩 3 个，已走 0 步');
+  // A rook can't move diagonally.
+  await clickMove(page, 'a2', 'b3');
+  await expect(page.locator('#toast')).toContainText('车不能这样走');
+  await clickMove(page, 'a2', 'a6');
+  await expect(page.locator('#lesson-msg')).toHaveText('还剩 2 个，已走 1 步');
+  await clickMove(page, 'a6', 'g6');
+  await clickMove(page, 'g6', 'g1');
+  await expect(page.locator('.modal')).toContainText('用了 3 步，正好是最少的步数');
+  await page.getByRole('button', { name: '下一课：马' }).click();
+  await expect(page.locator('#lesson-text')).toContainText('马走日字');
+  // The king blocks the knight's leg to the right.
+  await clickMove(page, 'c0', 'e1');
+  await expect(page.locator('#toast')).toContainText('马不能这样走');
+  await expect(page.locator('#lesson-msg')).toHaveText('还剩 3 个，已走 0 步');
+  await page.click('[data-cmd=lesson-exit]');
+  await expect(page.locator('#lesson')).toBeHidden();
+  await expect(page.locator('#controls')).toBeVisible();
+  expect(await movetext(page)).toBe('1. 炮二平五');
+  // The finished lesson is ticked in the list, and remembered.
+  await page.reload();
+  await page.waitForFunction(() => window.__xq);
+  await page.click('[data-cmd=puzzles]');
+  await expect(page.locator('.modal [data-lesson=rook]')).toHaveClass(/done/);
+  await expect(page.locator('.modal [data-lesson=knight]')).not.toHaveClass(/done/);
+  expectNoProblems(problems);
+});

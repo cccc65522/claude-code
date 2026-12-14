@@ -11,6 +11,7 @@ import { Clock, TIME_CONTROLS, formatClock } from './engine/clock.js';
 import { squaresFromFen, emptySquares, placePiece, movePiece, checkSetup, pieceCode, countOf, PALETTE_TYPES, MAX_COUNT } from './engine/editor.js';
 import { addToHistory, updateHistory, removeFromHistory, sanitizeHistory, historyKey, levelRecord, levelAdvice } from './engine/history.js';
 import { shareHash, parseShareHash } from './engine/share.js';
+import { LESSONS, lessonMoves, lessonPlay, lessonRefusal, targetsLeft, minSteps } from './engine/lessons.js';
 import { BoardView } from './ui/board-view.js';
 import { EngineClient } from './ui/engine-client.js';
 import { dialog, menu, toast, esc } from './ui/ui.js';
@@ -36,6 +37,8 @@ const app = {
   drawRefusedAt: null, // ply count when a draw offer was last turned down
   puzzleId: null,
   solved: [],
+  lessonsDone: [],    // lesson ids finished at least once
+  lesson: null,       // { id, pos, steps } during a beginner lesson (入门)
   manualFlip: false,
   showAnalysis: true,
   reviewIndex: null,   // record index being reviewed (-1 = start position), null = live
@@ -53,10 +56,10 @@ const app = {
 
 const engine = new EngineClient();
 const board = new BoardView($('board'), {
-  canDrag: s => (app.edit ? !!app.edit.squares[s] : canMoveFrom(s)),
-  onTap: s => (app.edit ? editTap(s) : onTap(s)),
-  onDrop: (from, to) => (app.edit ? editDrop(from, to) : tryMove(from, to)),
-  onDragStart: s => { if (!app.edit) select(s); },
+  canDrag: s => (app.lesson ? lessonCanMove(s) : app.edit ? !!app.edit.squares[s] : canMoveFrom(s)),
+  onTap: s => (app.lesson ? lessonTap(s) : app.edit ? editTap(s) : onTap(s)),
+  onDrop: (from, to) => (app.lesson ? lessonMove(from, to) : app.edit ? editDrop(from, to) : tryMove(from, to)),
+  onDragStart: s => { if (!app.edit) { app.selected = s; app.lesson ? renderLesson() : select(s); } },
   onDragCancel: () => render()
 });
 
@@ -71,7 +74,7 @@ function save() {
   try {
     localStorage.setItem(STORE, JSON.stringify({
       game: app.game.toJSON(), mode: app.mode, humanSide: app.humanSide, levelId: app.levelId,
-      puzzleId: app.puzzleId, solved: app.solved, manualFlip: app.manualFlip,
+      puzzleId: app.puzzleId, solved: app.solved, lessonsDone: app.lessonsDone, manualFlip: app.manualFlip,
       showAnalysis: app.showAnalysis, sound: sound.enabled,
       analysis: currentAnalysis(), timeId: app.timeId, clock: app.clock ? app.clock.toJSON(now()) : null
     }));
@@ -85,7 +88,7 @@ function load() {
     app.game = Game.fromJSON(s.game);
     Object.assign(app, {
       mode: s.mode || 'ai', humanSide: s.humanSide ?? RED, levelId: s.levelId || 'medium',
-      puzzleId: s.puzzleId || null, solved: s.solved || [], manualFlip: !!s.manualFlip,
+      puzzleId: s.puzzleId || null, solved: s.solved || [], lessonsDone: s.lessonsDone || [], manualFlip: !!s.manualFlip,
       showAnalysis: s.showAnalysis !== false,
       analysis: s.analysis || null, timeId: s.timeId || 'none'
     });
@@ -118,7 +121,7 @@ const practiceGrade = m => m && (m.grade === 'mistake' || m.grade === 'blunder')
 
 // Index of the graded move that follows the reviewed position, or null.
 function trialPly() {
-  if (isLive() || app.demo || app.analyzing || app.edit) return null;
+  if (isLive() || app.demo || app.analyzing || app.edit || app.lesson) return null;
   const a = currentAnalysis();
   const i = app.reviewIndex + 1;
   return a && practiceGrade(a.moves[i]) ? i : null;
@@ -304,7 +307,7 @@ function afterMove() {
 
 function maybeEngine() {
   const g = app.game;
-  if (!isLive() || g.result || app.mode === 'pvp' || app.demo || app.analyzing || app.edit) return;
+  if (!isLive() || g.result || app.mode === 'pvp' || app.demo || app.analyzing || app.edit || app.lesson) return;
   if (g.side !== engineSide()) return;
   engineMove();
 }
@@ -480,6 +483,7 @@ function startGame({ mode = app.mode, humanSide = app.humanSide, levelId = app.l
   stopEngine();
   app.demo = false;
   app.edit = null;
+  app.lesson = null;
   app.drawRefusedAt = null;
   Object.assign(app, { mode, humanSide, levelId, puzzleId, timeId, reviewIndex: null, selected: null, hint: 0, info: null, opening: '' });
   const tc = TIME_CONTROLS.find(t => t.id === timeId);
@@ -496,6 +500,108 @@ function startGame({ mode = app.mode, humanSide = app.humanSide, levelId = app.l
   save();
   render();
   maybeEngine();
+}
+
+// ---------- beginner lessons (入门) ----------
+
+const lessonDef = () => LESSONS.find(l => l.id === app.lesson?.id);
+
+function startLesson(id) {
+  const l = LESSONS.find(x => x.id === id);
+  if (!l) return;
+  stopEngine();
+  if (app.edit) app.edit = null;
+  app.lesson = { id, pos: new Position(l.fen), steps: 0, best: minSteps(l.fen) };
+  app.selected = null;
+  app.hint = 0;
+  resumeClock(); // pauses a timed game while the lesson is on
+  render();
+}
+
+function exitLesson() {
+  app.lesson = null;
+  app.selected = null;
+  board.setPosition(viewPosition().pos, { animate: false });
+  resumeClock();
+  render();
+  maybeEngine();
+}
+
+function lessonCanMove(s) {
+  const L = app.lesson;
+  const pc = L.pos.squares[s];
+  return !!pc && sideOf(pc) === RED && targetsLeft(L.pos) > 0;
+}
+
+function lessonTap(s) {
+  if (app.selected !== null && app.selected !== s && !lessonCanMove(s)) { lessonMove(app.selected, s); return; }
+  app.selected = lessonCanMove(s) && app.selected !== s ? s : null;
+  renderLesson();
+}
+
+function lessonMove(from, to) {
+  const L = app.lesson;
+  const mv = from | (to << 8);
+  const next = lessonPlay(L.pos, mv);
+  if (!next) {
+    const pc = L.pos.squares[from];
+    let why = lessonRefusal(L.pos, mv);
+    if (!why && L.pos.isPseudoLegalFast(mv)) why = typeOf(pc) === 0 ? '将帅不能在同一条线上照面' : '这步会让自己的帅被吃';
+    toast(why || `${pieceName(pc)}不能这样走`);
+    app.selected = null;
+    renderLesson();
+    return false;
+  }
+  const captured = L.pos.squares[to];
+  L.pos = next;
+  L.steps++;
+  app.selected = null;
+  playSound(captured ? 'capture' : 'move');
+  board.setPosition(next, { mv });
+  renderLesson();
+  if (targetsLeft(next) === 0) lessonDone();
+  return true;
+}
+
+async function lessonDone() {
+  const L = app.lesson;
+  const l = lessonDef();
+  if (!app.lessonsDone.includes(l.id)) app.lessonsDone.push(l.id);
+  save();
+  playSound('win');
+  const i = LESSONS.indexOf(l);
+  const next = LESSONS[i + 1];
+  const perfect = L.steps <= L.best;
+  const choice = await dialog({
+    title: `${l.piece}：完成！`,
+    body: `<p>用了 ${L.steps} 步${perfect ? '，正好是最少的步数。' : `；最少 ${L.best} 步就能吃完，可以再试试。`}</p>${next ? '' : '<p>七种棋子都学过了，去“残局”里试试将死对方吧。</p>'}`,
+    buttons: [{ label: '重来', value: 'again' }, next ? { label: `下一课：${next.piece}`, value: 'next', primary: true } : { label: '结束', value: 'exit', primary: true }]
+  });
+  if (app.lesson !== L) return;
+  if (choice === 'again') startLesson(l.id);
+  else if (choice === 'next') startLesson(next.id);
+  else if (choice === 'exit') exitLesson();
+}
+
+function renderLesson() {
+  const L = app.lesson;
+  const l = lessonDef();
+  const pos = L.pos;
+  board.setPosition(pos, { animate: false });
+  const targets = app.selected !== null ? lessonMoves(pos).filter(m => src(m) === app.selected).map(m => ({ sq: dst(m), capture: !!pos.squares[dst(m)] })) : [];
+  board.setMarks({ selected: app.selected, targets });
+  const i = LESSONS.indexOf(l);
+  $('lesson-text').innerHTML = `<b>第 ${i + 1} 课 · ${esc(l.name)}</b>　${esc(l.text)}`;
+  const left = targetsLeft(pos);
+  $('lesson-msg').textContent = left ? `还剩 ${left} 个，已走 ${L.steps} 步` : `全部吃完，用了 ${L.steps} 步`;
+  $('lesson').querySelector('[data-cmd=lesson-next]').hidden = i === LESSONS.length - 1;
+  $('controls').hidden = true;
+  $('review').hidden = true;
+  $('move-input').hidden = true;
+  $('editor').hidden = true;
+  $('lesson').hidden = false;
+  $('player-top').hidden = $('player-bottom').hidden = true; // nobody plays black in a lesson
+  document.querySelector('.title').textContent = `入门 · ${l.piece}`;
 }
 
 // ---------- position editor (摆棋) ----------
@@ -591,7 +697,7 @@ function renderEditor() {
 function resumeClock() {
   const c = app.clock;
   if (!c) return;
-  if (app.game.result || app.analyzing || app.demo || app.edit) { c.stop(now()); return; }
+  if (app.game.result || app.analyzing || app.demo || app.edit || app.lesson) { c.stop(now()); return; }
   if (c.side !== app.game.side) c.start(app.game.side, now());
 }
 
@@ -681,17 +787,22 @@ async function newGameDialog({ fen = START_FEN, title = '新局' } = {}) {
 async function puzzlesDialog() {
   const body = document.createElement('div');
   body.className = 'puzzles';
-  body.innerHTML = `<p class="note">红先，在规定步数内将死黑方。黑方由电脑防守。</p><ul>${PUZZLES.map((p, i) => `
+  body.innerHTML = `<h3 class="sub">入门：棋子怎么走</h3><div class="lessons">${LESSONS.map(l => `
+    <button class="lesson-item${app.lessonsDone.includes(l.id) ? ' done' : ''}" data-lesson="${l.id}" aria-label="${esc(l.name)}${app.lessonsDone.includes(l.id) ? '（已完成）' : ''}">${l.piece}</button>`).join('')}</div>
+    <h3 class="sub">杀法练习</h3><p class="note">红先，在规定步数内将死黑方。黑方由电脑防守。</p><ul>${PUZZLES.map((p, i) => `
     <li><button class="puzzle-item" data-id="${p.id}"><span class="num">${i + 1}</span><span class="name">${esc(p.name)}</span>
     <span class="len">${p.moves} 步杀</span><span class="done">${app.solved.includes(p.id) ? '✓' : ''}</span></button></li>`).join('')}</ul>`;
   const picked = await dialog({
-    title: '残局练习', body, buttons: [{ label: '关闭', value: null }],
+    title: '入门与残局', body, buttons: [{ label: '关闭', value: null }],
     onOpen: (el, finish) => el.addEventListener('click', e => {
+      const ls = e.target.closest('[data-lesson]');
+      if (ls) { finish({ lesson: ls.dataset.lesson }); return; }
       const b = e.target.closest('[data-id]');
       if (b) finish(b.dataset.id);
     })
   });
-  if (picked) startPuzzle(picked);
+  if (picked?.lesson) startLesson(picked.lesson);
+  else if (picked) startPuzzle(picked);
 }
 
 function startPuzzle(id) {
@@ -1037,6 +1148,10 @@ function renderReport() {
 // ---------- menu ----------
 
 function moreMenu(anchor) {
+  if (app.lesson) {
+    menu([{ label: '结束入门练习', action: exitLesson }, '-', { label: '规则与帮助', action: help }], anchor);
+    return;
+  }
   if (app.edit) {
     menu([
       { label: '复制这个局面（FEN）', action: () => copyText(checkSetup(app.edit.squares, app.edit.side).fen, '已复制局面') },
@@ -1101,6 +1216,7 @@ async function openShared() {
     if (!ok) return;
   }
   if (app.edit) cancelEdit();
+  if (app.lesson) exitLesson();
   stopEngine();
   app.demo = false;
   Object.assign(app, { mode: 'pvp', puzzleId: null, reviewIndex: null, selected: null, hint: 0, info: null, manualFlip: false, clock: null });
@@ -1340,6 +1456,9 @@ function renderBanner() {
 }
 
 function render(animateMv = 0) {
+  if (app.lesson) { renderLesson(); return; }
+  $('lesson').hidden = true;
+  $('player-top').hidden = $('player-bottom').hidden = false;
   if (app.edit) { renderEditor(); return; }
   $('editor').hidden = true;
   if (app.trial && (isLive() || app.trial.ply !== app.reviewIndex + 1)) app.trial = null;
@@ -1398,7 +1517,10 @@ const COMMANDS = {
   'edit-start': () => editCommand('edit-start'),
   'edit-clear': () => editCommand('edit-clear'),
   'edit-cancel': () => editCommand('edit-cancel'),
-  'edit-done': () => editCommand('edit-done')
+  'edit-done': () => editCommand('edit-done'),
+  'lesson-exit': () => exitLesson(),
+  'lesson-reset': () => startLesson(app.lesson.id),
+  'lesson-next': () => { const i = LESSONS.indexOf(lessonDef()); if (LESSONS[i + 1]) startLesson(LESSONS[i + 1].id); }
 };
 
 document.addEventListener('click', e => {
@@ -1406,10 +1528,11 @@ document.addEventListener('click', e => {
   if (b && !b.disabled) {
     // While setting up a position only the editor's own buttons and the menus apply.
     if (app.edit && !b.dataset.cmd.startsWith('edit-') && !['menu', 'new', 'puzzles'].includes(b.dataset.cmd)) return;
+    if (app.lesson && !b.dataset.cmd.startsWith('lesson-') && !['menu', 'new', 'puzzles'].includes(b.dataset.cmd)) return;
     COMMANDS[b.dataset.cmd]?.(b);
   }
   const mv = e.target.closest('[data-ply]');
-  if (mv && !app.edit) enterReview(Number(mv.dataset.ply));
+  if (mv && !app.edit && !app.lesson) enterReview(Number(mv.dataset.ply));
 });
 
 // Clicking the graph jumps to that point of the game.
@@ -1442,6 +1565,7 @@ $('move-input').addEventListener('submit', e => {
 document.addEventListener('keydown', e => {
   if (e.target.closest('input, textarea') || document.querySelector('.modal-back')) return;
   if (app.edit) { if (e.key === 'Escape') cancelEdit(); return; }
+  if (app.lesson) { if (e.key === 'Escape') exitLesson(); return; }
   if (e.key === 'ArrowLeft') { e.preventDefault(); reviewStep(-1); }
   else if (e.key === 'ArrowRight') { e.preventDefault(); if (!isLive()) reviewStep(1); }
   else if (e.key === 'Escape') { if (!isLive()) exitReview(); else select(null); }
@@ -1464,6 +1588,6 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch(() => {});
 }
 
-window.__xq = { app, board, engine, startGame, startPuzzle, PUZZLES, analyzeGame, historyDialog, startEdit, shareHash };
+window.__xq = { app, board, engine, startGame, startPuzzle, PUZZLES, analyzeGame, historyDialog, startEdit, shareHash, startLesson };
 
 export { typeOf, sideTag };
