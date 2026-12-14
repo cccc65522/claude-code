@@ -72,6 +72,9 @@ const APPS = [
   {
     name: '币衡', path: 'crypto/',
     setup: fakeCoinGecko,
+    // The stub is a page.route, and Playwright advises blocking service workers when routing
+    // requests: on the live (https) site, 币衡's worker would take control of the page mid-test.
+    use: { serviceWorkers: 'block' },
     async check(page) {
       await expect(page.locator('.coin-row').first()).toContainText('¥432,000.00');
       await page.locator('#tabs [data-view="portfolio"]').tap();
@@ -89,15 +92,19 @@ const APPS = [
 ];
 
 for (const app of APPS) {
-  test(`${app.name} starts in Safari's engine`, async ({ page }) => {
-    const problems = [];
-    page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
-    page.on('console', (m) => { if (m.type() === 'error') problems.push(`console: ${m.text()}`); });
-    await app.setup?.(page);
-    await page.goto(app.path);
-    await app.check(page);
-    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
-    expect(overflow, 'no sideways scrolling').toBeLessThanOrEqual(0);
-    expect(problems, 'no errors in the page').toEqual([]);
+  // An unnamed group, so an app's own `use` options apply to its test alone.
+  test.describe(() => {
+    if (app.use) test.use(app.use);
+    test(`${app.name} starts in Safari's engine`, async ({ page }) => {
+      const problems = [];
+      page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
+      page.on('console', (m) => { if (m.type() === 'error') problems.push(`console: ${m.text()}`); });
+      await app.setup?.(page);
+      await page.goto(app.path);
+      await app.check(page);
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+      expect(overflow, 'no sideways scrolling').toBeLessThanOrEqual(0);
+      expect(problems, 'no errors in the page').toEqual([]);
+    });
   });
 }
