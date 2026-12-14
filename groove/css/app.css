@@ -186,7 +186,7 @@ body[data-tab="edit"] .view-edit, body[data-tab="sound"] .view-sound, body[data-
 }
 .ebar .title { font-weight: 700; display: flex; align-items: center; gap: 6px; margin-right: 4px; }
 .ebar .dot { width: 10px; height: 10px; border-radius: 50%; }
-.ebar select, .sound select {
+.ebar select, .sound select, .hum-opts select, .compose-opts select, .chord-chart select {
   padding: 4px 8px; border-radius: 8px; border: 1px solid var(--line-2); background: #0d0c12; max-width: 150px;
 }
 .seg { display: inline-flex; border: 1px solid var(--line-2); border-radius: 999px; overflow: hidden; }
@@ -297,6 +297,40 @@ input[type=range] { width: 100%; accent-color: var(--accent); height: 22px; }
 .share-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .share-actions form { margin: 0 0 0 auto; }
 .share-actions button:not(.primary) { padding: 8px 14px; border-radius: 8px; border: 1px solid var(--line-2); background: var(--panel-2); }
+.hum { width: min(640px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); overflow-y: auto; }
+.hum-hint { color: #cfcddb; }
+.hum-opts { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; margin: 4px 0 12px; color: var(--muted); font-size: 13px; }
+.hum-opts select { margin-left: 4px; }
+.hum-stage { background: var(--bg); border: 1px solid var(--line-2); border-radius: 10px; padding: 10px 12px; margin-bottom: 14px; }
+.hum-note { display: flex; align-items: baseline; gap: 10px; min-height: 40px; }
+.hum-note b { font-size: 30px; color: var(--accent); font-variant-numeric: tabular-nums; }
+.hum-note span { color: var(--muted); font-size: 13px; }
+#hum-trace { width: 100%; height: 120px; display: block; margin: 6px 0; }
+@media (max-height: 700px) {
+  .hum { padding: 14px 16px; }
+  .hum h2 { margin-bottom: 6px; }
+  .hum-hint { font-size: 13px; margin: 0 0 6px; }
+  #hum-trace { height: 70px; }
+  .hum-note { min-height: 32px; }
+  .hum-note b { font-size: 24px; }
+}
+.hum-progress { height: 4px; border-radius: 2px; background: var(--line); overflow: hidden; }
+.hum-progress i { display: block; height: 100%; width: 0; background: var(--rec); }
+.hum-status { margin: 8px 0 0; font-size: 13px; color: var(--text); min-height: 1.4em; }
+.compose { width: min(720px, calc(100vw - 24px)); max-width: none; max-height: calc(100dvh - 24px); overflow-y: auto; }
+.compose-hint { color: #cfcddb; }
+.compose-opts { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; color: var(--muted); font-size: 13px; }
+.compose-opts select { margin-left: 4px; }
+.compose-desc { font-size: 13px; color: var(--text); margin: 10px 0; }
+.compose-chart-head { display: flex; gap: 10px; align-items: baseline; font-size: 13px; color: var(--muted); margin-bottom: 6px; }
+.compose-chart-head b { color: var(--text); flex: none; }
+.chord-chart { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; }
+.chord-chart .bar { display: flex; gap: 4px; align-items: center; background: var(--bg); border: 1px solid var(--line-2); border-radius: 8px; padding: 6px; min-width: 0; }
+.chord-chart .num { font-size: 11px; color: var(--faint); width: 16px; flex: none; }
+.chord-chart select { flex: 1; min-width: 0; max-width: none; font-weight: 600; font-size: 13px; padding: 4px 2px 4px 6px; }
+.chord-chart .pair { flex: 1; min-width: 0; display: grid; gap: 4px; }
+.chord-chart select.fixed { border-color: var(--accent); color: var(--accent); }
+.compose-note { font-size: 12px; color: var(--faint); margin: 8px 0 4px; }
 body.dropping::after {
   content: "松手导入 MIDI 或工程文件"; position: fixed; inset: 12px; z-index: 90; pointer-events: none;
   display: grid; place-items: center; font-size: 20px; color: var(--accent);

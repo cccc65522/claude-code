@@ -14,7 +14,7 @@
 | 方块小镇 | [打开](https://cccc65522.github.io/claude-code/voxel-world/) | 3D 方块世界，挖、放、合成、种地，有生存和创造模式 | 是 |
 | 造物 | [打开](https://cccc65522.github.io/claude-code/physics/) | 2D 物理沙盒，画东西、连机关、倒水，还能闯关 | 是 |
 | 门道 | [打开](https://cccc65522.github.io/claude-code/logic-lab/) | 数字电路实验台：逻辑门、触发器、自定义芯片、真值表、波形 | 是 |
-| 律动 | [打开](https://cccc65522.github.io/claude-code/groove/) | 音乐工作室：鼓机、钢琴卷帘、合成器、琶音器、编曲混音，声音全由代码合成；能导出 WAV、导入导出 MIDI、用链接分享曲子 | 是 |
+| 律动 | [打开](https://cccc65522.github.io/claude-code/groove/) | 音乐工作室：鼓机、钢琴卷帘、合成器、琶音器、编曲混音，声音全由代码合成；对着麦克风哼唱就能变成音符，再一键配上和弦、鼓、贝斯和伴奏；有节拍器和每轨效果器；能导出 WAV、导入导出 MIDI、用链接分享曲子 | 是 |
 | 币衡 | [打开](https://cccc65522.github.io/claude-code/crypto/) | 加密货币行情、持仓记账（平均成本 / 先进先出算盈亏）、定投回测、价格提醒；行情来自 CoinGecko | 是（行情显示最后一次拿到的数据） |
 
 “离线可用”指打开过一次以后，没有网络也能再打开。
@@ -70,3 +70,5 @@ cd smoke && npm install && npx playwright install webkit && npx playwright test
 发布之后还会确认线上真的能用：网站根目录的 `version.txt` 是所有发布文件的指纹，CI 等到线上的 `version.txt` 变成这次构建的指纹（说明 GitHub Pages 已经换上新版本），再用 WebKit 把线上的每个应用打开检查一遍。另外每天还会定时检查一次线上网站（[`live.yml`](.github/workflows/live.yml)），这段时间没人改代码也一样，出问题会在 GitHub Actions 里显示失败。
 
 `gh-pages` 分支的结构：根目录是复习本，其他应用各占一个子文件夹。原生 JavaScript 的项目只复制运行需要的文件（`index.html`、`css/`、`js/`、`icons/`、`manifest.webmanifest`、`sw.js`），Vite 项目复制 `npm run build` 生成的 `dist/`。想在本地看看发布出去会是什么样，运行 `scripts/build-site.sh 某个目录`。
+
+给应用加了新文件夹（比如 `audio/`、`fonts/`），记得在 `scripts/build-site.sh` 里加上，新模块也要写进该应用 `sw.js` 的缓存列表。[`scripts/check-site.mjs`](scripts/check-site.mjs) 会在 CI 里检查这两件事：网页、样式表、模块、manifest 和 `sw.js` 引用的每个文件都在构建结果里；原生 JavaScript 应用打开时加载的每个模块和样式表都在它的离线缓存列表里（不在的话，第一次访问之后断网就打不开）。本地运行 `node scripts/check-site.mjs 某个目录`。

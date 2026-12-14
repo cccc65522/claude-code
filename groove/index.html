@@ -27,6 +27,7 @@
     <div class="tempo">
       <label class="field"><span>速度</span><input id="bpm" type="number" min="40" max="240" step="1" inputmode="numeric" aria-label="速度 BPM"></label>
       <label class="field swing"><span>摇摆</span><input id="swing" type="range" min="0" max="0.6" step="0.01" aria-label="摇摆"></label>
+      <button id="metro" class="tbtn" aria-label="节拍器" aria-pressed="false" title="节拍器"><svg viewBox="0 0 24 24"><path fill-rule="evenodd" d="M9.6 2h4.8l4.8 20H4.8zM11 4 7.3 20h9.4l-1.4-5.9-3.6 3.4-1.1-1.1 4.2-4L13 4z"/></svg></button>
     </div>
     <canvas id="scope" class="scope" width="160" height="36" aria-hidden="true"></canvas>
     <div class="tools">
@@ -39,6 +40,7 @@
       <div class="menu-title"><input id="title" maxlength="60" aria-label="曲名"></div>
       <button role="menuitem" data-act="new">新建空白工程</button>
       <button role="menuitem" data-act="share">分享链接…</button>
+      <button role="menuitem" data-act="compose">一键编曲（自动伴奏）…</button>
       <div class="menu-sub">示例曲目</div>
       <div id="demo-list"></div>
       <hr>
@@ -104,6 +106,10 @@
       <li><b>音色</b>：两个振荡器（可做 FM 调制）、噪声、滤波器、包络和 LFO；「拨弦/古筝」用 Karplus-Strong 物理模型实时计算。</li>
       <li><b>混音</b>：音量、声像、混响与延迟发送、静音/独奏和电平表。</li>
       <li><b>和弦笔</b>：在钢琴卷帘上方把「笔：单音」换成三和弦、七和弦或强力和弦，点一下就按当前调的音阶放下一整个和弦。</li>
+      <li><b>一键编曲</b>：菜单里的「一键编曲」，或者编辑片段时点「编曲」：按旋律自动配和弦（每个和弦都能改），再写出鼓、贝斯和伴奏，有流行、民谣、Lo-fi、电子、抒情五种风格。</li>
+      <li><b>哼唱转音符</b>：编辑合成器片段时点「哼唱」，跟着伴奏唱一段，唱完自动变成音符；也可以选一个录好的音频文件。</li>
+      <li><b>节拍器</b>：速度旁边的按钮。录制（按下红点再播放）时会先响一小节预备拍。</li>
+      <li><b>效果器</b>：「音色」里每条音轨都有失真和三段均衡（低、中、高）。</li>
       <li><b>琶音器</b>：在「音色」里打开，片段里同时按住的音会被一个个依次弹出（上行、下行、往返、随机……），钢琴卷帘里的白线就是实际弹出的音。</li>
       <li><b>弹奏与录制</b>：打开琴键，或用电脑键盘 A–K 弹奏，也可连接 MIDI 键盘。按下录制再播放，弹的音会量化写入当前片段。</li>
       <li><b>快捷键</b>：空格播放/停止，Ctrl/⌘+Z 撤销，Ctrl/⌘+Shift+Z 重做。</li>
@@ -122,6 +128,50 @@
     <div class="share-actions">
       <button id="share-copy" class="primary" type="button" autofocus>复制链接</button>
       <button id="share-native" type="button" hidden>系统分享…</button>
+      <form method="dialog"><button>关闭</button></form>
+    </div>
+  </dialog>
+
+  <dialog id="hum" class="help hum">
+    <h2>哼唱转音符</h2>
+    <p class="hum-hint">跟着伴奏唱或哼一段旋律（「啦」「嗒」都行），唱完自动变成音符，写进 <b id="hum-target"></b>。原来的音符会被替换，可以撤销。戴耳机效果最好。</p>
+    <div class="hum-opts">
+      <label><input type="checkbox" id="hum-snap" checked> 吸附到调内音</label>
+      <label><input type="checkbox" id="hum-metro" checked> 节拍器</label>
+      <label>八度 <select id="hum-oct" aria-label="八度"><option value="-12">降一个八度</option><option value="0" selected>原样</option><option value="12">升一个八度</option></select></label>
+    </div>
+    <div class="hum-stage">
+      <div class="hum-note"><b id="hum-pitch">–</b><span id="hum-cents"></span></div>
+      <canvas id="hum-trace" width="640" height="150" aria-label="音高轨迹"></canvas>
+      <div class="hum-progress"><i id="hum-bar"></i></div>
+      <p id="hum-status" class="hum-status" role="status"></p>
+    </div>
+    <div class="share-actions">
+      <button id="hum-start" class="primary" type="button">开始</button>
+      <button id="hum-file" type="button">用音频文件…</button>
+      <button id="hum-compose" type="button" hidden>给它配伴奏…</button>
+      <form method="dialog"><button>关闭</button></form>
+    </div>
+    <input id="hum-file-input" type="file" accept="audio/*,.wav,.mp3,.m4a,.aac,.ogg,.flac" hidden>
+  </dialog>
+
+  <dialog id="compose" class="help compose">
+    <h2>一键编曲</h2>
+    <p class="compose-hint">按 <b id="compose-src"></b> 的旋律配上和弦，再写出鼓、贝斯和伴奏。之前生成的「伴奏·」音轨会被替换，可以撤销。</p>
+    <div class="compose-opts">
+      <label>风格 <select id="compose-style" aria-label="风格"></select></label>
+      <label>调 <select id="compose-key" aria-label="调"></select></label>
+      <label>和弦变化 <select id="compose-rhythm" aria-label="和弦变化"><option value="auto" selected>自动</option><option value="bar">每小节一个</option><option value="half">每半小节</option></select></label>
+      <label><input type="checkbox" id="compose-ending" checked> 最后一小节收尾</label>
+      <label><input type="checkbox" id="compose-mute" checked> 其他音轨静音</label>
+    </div>
+    <p id="compose-desc" class="compose-desc"></p>
+    <div class="compose-chart-head"><b>和弦</b><span id="compose-summary"></span></div>
+    <div id="compose-chart" class="chord-chart"></div>
+    <p class="compose-note">点任意一个和弦可以换成别的（按合适程度排序），其余和弦会跟着重新挑选。</p>
+    <p id="compose-status" class="hum-status" role="status"></p>
+    <div class="share-actions">
+      <button id="compose-go" class="primary" type="button">生成伴奏并播放</button>
       <form method="dialog"><button>关闭</button></form>
     </div>
   </dialog>

@@ -148,3 +148,54 @@ test('share dialog and arpeggiator fit the phone; the chord brush works by tap',
   expect(await noSideScroll(page)).toBeLessThanOrEqual(0);
   expectNoProblems(problems);
 });
+
+test('metronome, effects and the hum dialog fit the phone', async ({ page }) => {
+  const problems = trackErrors(page);
+  await open(page);
+  await expect(page.getByRole('button', { name: '节拍器' })).toBeInViewport();
+  await page.getByRole('button', { name: '节拍器' }).tap();
+  await expect(page.getByRole('button', { name: '节拍器' })).toHaveAttribute('aria-pressed', 'true');
+  await page.locator('.thead .tname', { hasText: '电钢' }).tap();
+  await page.locator('.bottom-nav [data-view="sound"]').tap();
+  const fx = page.locator('.card.fx');
+  await fx.scrollIntoViewIfNeeded();
+  await fx.getByLabel('低音').fill('6');
+  expect((await song(page)).tracks.find(t => t.name === '电钢').fx.low).toBe(6);
+  const box = await fx.boundingBox();
+  expect(box.x + box.width).toBeLessThanOrEqual(await page.evaluate(() => innerWidth));
+  await page.locator('.bottom-nav [data-view="edit"]').tap();
+  await page.getByRole('button', { name: '哼唱' }).tap();
+  const dlg = page.locator('dialog#hum');
+  for (const name of ['开始', '用音频文件…', '关闭']) await expect(dlg.getByRole('button', { name })).toBeInViewport();
+  await dlg.getByRole('button', { name: '关闭' }).tap();
+  await expect(dlg).toBeHidden();
+  expect(await noSideScroll(page)).toBeLessThanOrEqual(0);
+  expectNoProblems(problems);
+});
+
+test('the compose dialog fits the phone and writes the accompaniment', async ({ page }) => {
+  const problems = trackErrors(page);
+  await open(page);
+  await page.locator('.thead .tname', { hasText: '拨弦' }).tap();
+  await page.locator('#menu-btn').tap();
+  await page.getByRole('menuitem', { name: '一键编曲（自动伴奏）…' }).tap();
+  const dlg = page.locator('dialog#compose');
+  await expect(dlg).toBeVisible();
+  await dlg.getByLabel('和弦变化').selectOption('half');
+  const width = await page.evaluate(() => innerWidth);
+  for (const sel of await dlg.locator('.chord-chart select').all()) {
+    const box = await sel.boundingBox();
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(width);
+    expect(box.width).toBeGreaterThanOrEqual(90);
+  }
+  const go = dlg.getByRole('button', { name: '生成伴奏并播放' });
+  await go.scrollIntoViewIfNeeded();
+  await expect(go).toBeInViewport();
+  await go.tap();
+  await expect(dlg).toBeHidden();
+  expect((await song(page)).tracks.filter(t => t.name.startsWith('伴奏·')).length).toBeGreaterThanOrEqual(3);
+  await page.locator('#play').tap();
+  expect(await noSideScroll(page)).toBeLessThanOrEqual(0);
+  expectNoProblems(problems);
+});

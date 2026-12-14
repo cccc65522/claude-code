@@ -18,6 +18,9 @@ import { AudioEngine } from './audio/engine.js';
 import { renderSong, bufferToWav } from './audio/render.js';
 import { songToMidi, importMidi } from './core/midi.js';
 import { encodeShare, decodeShare, shareToken } from './core/share.js';
+import { Hum } from './ui/hum.js';
+import { Compose } from './ui/compose.js';
+import { stepDuration } from './core/schedule.js';
 
 const STORE = 'groove-song-v1';
 const MAX_TRACKS = 16;
@@ -32,6 +35,7 @@ class App {
     this.noteLen = 2;
     this.snap = false;
     this.brush = 'single';
+    this.metronome = readPref('groove-metro') === '1';
     this.recording = false;
     this.startStep = 0;
     this.rollScroll = new Map();
@@ -47,6 +51,8 @@ class App {
       mix: new MixerView(this, $('#view-mix'))
     };
     this.keys = new Keyboard(this);
+    this.hum = new Hum(this);
+    this.compose = new Compose(this);
     this.bindChrome();
     this.renderAll();
     this.frame = this.frame.bind(this);
@@ -201,7 +207,8 @@ class App {
         getSong: () => this.song,
         now: () => this.ctx.currentTime,
         onEvent: (ev, time, sd) => this.engine.play(this.song, ev, time, sd),
-        onEnd: () => this.stop()
+        onEnd: () => this.stop(),
+        onBeat: (step, time) => { if (this.metronome || this.hum.take?.metro) this.engine.click(time, step % STEPS_PER_BAR === 0); }
       });
       this.startTicker();
       this.engine.init(); // the pluck worklet loads in the background; buffers are used until then
@@ -231,7 +238,14 @@ class App {
     await this.ensureAudio();
     if (this.playing) this.transport.stop();
     this.engine.stopAll();
-    this.transport.start(from);
+    let at = this.ctx.currentTime + 0.05;
+    if (this.recording) {
+      // One bar of clicks first, so you come in on time.
+      const beat = 4 * stepDuration(this.song.bpm);
+      for (let k = 0; k < 4; k++) this.engine.click(at + k * beat, k === 0);
+      at += 4 * beat;
+    }
+    this.transport.start(from, at);
     document.body.classList.add('playing');
     $('#play').setAttribute('aria-label', '停止');
   }
@@ -272,7 +286,17 @@ class App {
   recordPosition() {
     if (!this.recording || !this.playing) return null;
     const lat = (this.ctx.baseLatency || 0) + (this.ctx.outputLatency || 0);
-    return this.transport.position(this.ctx.currentTime - lat);
+    const t = this.ctx.currentTime - lat;
+    const a = this.transport.anchor;
+    // Still counting in (a note just before the downbeat still counts as on it).
+    if (!this.transport.prevAnchor && t < a.t0 - a.sd / 2) return null;
+    return this.transport.position(t);
+  }
+
+  setMetronome(on) {
+    this.metronome = on;
+    $('#metro').setAttribute('aria-pressed', String(on));
+    writePref('groove-metro', on ? '1' : '0');
   }
 
   async audition(track, pitch, vel = 0.8, dur = 0.25) {
@@ -437,10 +461,12 @@ class App {
       document.body.classList.toggle('recording', this.recording);
       if (this.recording) {
         if ($('#keys').hidden && matchMedia('(max-width: 760px)').matches) this.toggleKeys(true);
-        toast('录制已打开：播放时弹奏的音会写进当前片段');
+        toast('录制已打开：按播放后先响一小节预备拍，之后弹的音会写进当前片段');
       }
     };
     $('#loop').onclick = () => this.change(s => { s.loop.on = !s.loop.on; });
+    $('#metro').setAttribute('aria-pressed', String(this.metronome));
+    $('#metro').onclick = () => { this.setMetronome(!this.metronome); toast(this.metronome ? '节拍器已打开' : '节拍器已关闭'); };
     $('#bpm').onchange = e => {
       const v = Math.round(Number(e.target.value));
       if (!(v >= 40 && v <= 240)) { e.target.value = Math.round(this.song.bpm); toast('速度范围是 40–240'); return; }
@@ -480,6 +506,7 @@ class App {
       else if (act === 'open-file') $('#file-input').click();
       else if (act === 'export-midi') this.exportMidi();
       else if (act === 'share') this.share();
+      else if (act === 'compose') this.compose.open();
       else if (act === 'open-midi') $('#midi-input').click();
       else if (act === 'midi') this.keys.connectMidi();
       else if (act === 'help') $('#help').showModal();
@@ -536,6 +563,14 @@ class App {
       this.views.mix.frame(this.engine);
     }
   }
+}
+
+function readPref(key) {
+  try { return localStorage.getItem(key); } catch { return null; }
+}
+
+function writePref(key, value) {
+  try { localStorage.setItem(key, value); } catch { /* private mode */ }
 }
 
 export function fmtPos(step) {

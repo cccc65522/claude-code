@@ -87,8 +87,11 @@
 }
 
 *, *::before, *::after { box-sizing: border-box; }
-html { -webkit-text-size-adjust: 100%; scroll-behavior: smooth; scroll-padding-top: 60px; }
+html { -webkit-text-size-adjust: 100%; scroll-behavior: smooth; scroll-padding-top: calc(60px + env(safe-area-inset-top, 0px)); }
 body {
+  /* No UA margin (the tiles are full-bleed), and room for the notch the nav sticks below. */
+  margin: 0;
+  padding-top: env(safe-area-inset-top, 0px);
   background: var(--bg);
   color: var(--fg);
   font-family: var(--font);
@@ -164,8 +167,8 @@ sup a { color: inherit; }
   left: 0; right: 0; top: 100%;
   background: var(--nav-solid);
   border-bottom: 1px solid var(--nav-line);
-  padding-block: 8px 28px;
-  max-height: calc(100dvh - 48px);
+  padding-block: 8px calc(28px + env(safe-area-inset-bottom, 0px));
+  max-height: calc(100dvh - 48px - env(safe-area-inset-top, 0px));
   overflow-y: auto;
 }
 .mnav ul { list-style: none; margin: 0; padding: 0; display: grid; }
@@ -203,6 +206,7 @@ sup a { color: inherit; }
 .btn-ghost { background: transparent; color: var(--link); border-color: var(--link); }
 .btn-ghost:hover { background: var(--cta); border-color: var(--cta); color: var(--cta-fg); }
 .ink .btn-ghost { color: var(--ink-link); border-color: var(--ink-link); }
+.ink .btn-ghost:hover { color: var(--cta-fg); border-color: var(--cta); }
 .art { display: flex; justify-content: center; align-items: flex-end; margin-top: clamp(28px, 4vw, 40px); height: clamp(260px, 40vw, 440px); }
 .art svg { height: 100%; width: auto; max-width: 100%; overflow: visible; }
 .tile-grid {
@@ -263,7 +267,9 @@ sup a { color: inherit; }
   padding-block: 4px;
   padding-left: max(16px, env(safe-area-inset-left, 0px), calc((100% - 980px) / 2));
   padding-right: max(16px, env(safe-area-inset-right, 0px), calc((100% - 980px) / 2));
-  scroll-padding-inline: max(16px, calc((100% - 980px) / 2));
+  /* Snap cards where their padding starts, clear of a landscape notch. */
+  scroll-padding-left: max(16px, env(safe-area-inset-left, 0px), calc((100% - 980px) / 2));
+  scroll-padding-right: max(16px, env(safe-area-inset-right, 0px), calc((100% - 980px) / 2));
 }
 .gallery::-webkit-scrollbar { display: none; }
 .hcard {
@@ -832,7 +838,7 @@ sup a { color: inherit; }
         <input class="field" id="batch" name="batch" value="HX20261020A" autocomplete="off" spellcheck="false" aria-describedby="trace-hint">
         <button class="btn btn-primary" type="submit">查询</button>
       </form>
-      <p class="hint" id="trace-hint">批次号以 HX 开头，共 11 位。也可以试试 <button class="linkish" type="button" data-code="HX20260815B">HX20260815B</button></p>
+      <p class="hint" id="trace-hint">批次号是 HX + 生产日期 + 产线字母（A–D），共 11 位。也可以试试 <button class="linkish" type="button" data-code="HX20260815B">HX20260815B</button></p>
       <p class="err" id="trace-err" role="alert" hidden></p>
       <ol class="timeline" id="trace-out" aria-live="polite">
         <li><time datetime="2026-09-12">2026 年 9 月 12 日</time><h3>燕麦收割</h3><p>内蒙古乌兰察布 · 合作农场 07 号地块</p></li>
@@ -937,6 +943,8 @@ sup a { color: inherit; }
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape' && !mnav.hidden) { setMenu(false); menuBtn.focus(); }
   });
+  // The drawer is hidden by CSS at desktop width; close it so the button state matches when narrowed again.
+  matchMedia('(min-width: 834px)').addEventListener('change', e => { if (e.matches) setMenu(false); });
 
   const gal = $('#gallery');
   const gPrev = $('#g-prev');
@@ -1010,7 +1018,7 @@ sup a { color: inherit; }
     if (!m) return null;
     const y = +m[1], mo = +m[2], da = +m[3], line = m[4];
     const made = new Date(y, mo - 1, da);
-    if (y < 2026 || made.getMonth() !== mo - 1 || made.getDate() !== da) return null;
+    if (y < 2026 || made > new Date() || made.getMonth() !== mo - 1 || made.getDate() !== da) return null; // no batches from the future
     const harvest = new Date(mo >= 10 ? y : y - 1, 8, 12 + (da % 10));
     const expMonth = new Date(y, mo - 1 + 9, 1);
     const lastDay = new Date(expMonth.getFullYear(), expMonth.getMonth() + 1, 0).getDate();
@@ -1029,7 +1037,7 @@ sup a { color: inherit; }
   const showTrace = code => {
     const steps = trace(code);
     if (!steps) {
-      err.textContent = '没有找到这个批次号。批次号印在包装顶部，以 HX 开头，共 11 位，例如 HX20261020A。';
+      err.textContent = '没有找到这个批次号。批次号印在包装顶部，是 HX + 生产日期 + 产线字母（A–D），共 11 位，例如 HX20261020A。';
       err.hidden = false;
       out.hidden = true;
       return;
