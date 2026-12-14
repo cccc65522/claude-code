@@ -2133,3 +2133,61 @@ pre.code.verilog {
   text-decoration: underline;
   cursor: pointer;
 }
+
+/* Equivalence check */
+.equiv-report {
+  margin-top: 10px;
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+}
+.equiv-report p {
+  margin: 6px 0;
+  line-height: 1.55;
+}
+.equiv-verdict {
+  display: inline-block;
+  font-weight: 700;
+  font-size: 16px;
+  padding: 3px 12px;
+  border-radius: 999px;
+}
+.equiv-verdict.ok {
+  color: var(--on-accent);
+  background: var(--ok);
+}
+.equiv-verdict.bad {
+  color: var(--on-accent);
+  background: var(--danger);
+}
+.equiv-verdict.unknown {
+  color: var(--text);
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+}
+.equiv-trace {
+  overflow-x: auto;
+  margin: 6px 0;
+}
+.equiv-trace table {
+  border-collapse: collapse;
+  font: 12.5px/1.4 ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+}
+.equiv-trace th,
+.equiv-trace td {
+  border: 1px solid var(--border);
+  padding: 3px 8px;
+  text-align: center;
+  white-space: nowrap;
+}
+.equiv-trace th {
+  background: var(--panel-2);
+  font-weight: 600;
+}
+.equiv-trace .in {
+  color: var(--dim);
+}
+.equiv-trace td.diff {
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
+  color: var(--danger);
+  font-weight: 700;
+}

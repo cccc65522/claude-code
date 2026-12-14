@@ -48,6 +48,7 @@ import { Waveform } from './ui/Waveform.tsx';
 
 // The Verilog synthesizer is only loaded when its dialog opens.
 const VerilogImportDialog = lazy(() => import('./ui/VerilogImportDialog.tsx').then((m) => ({ default: m.VerilogImportDialog })));
+const EquivDialog = lazy(() => import('./ui/EquivDialog.tsx').then((m) => ({ default: m.EquivDialog })));
 
 const save = () => saveProject(simctl.inputValues());
 
@@ -243,6 +244,9 @@ function FileMenu() {
           </button>
           <button role="menuitem" disabled={!free} onClick={run(() => store.set({ dialog: 'verilog-import' }))} data-testid="menu-verilog-import">
             从 Verilog 生成电路…
+          </button>
+          <button role="menuitem" onClick={run(() => store.set({ dialog: 'equiv' }))} data-testid="menu-equiv">
+            等价检查…
           </button>
         </div>
       )}
@@ -598,6 +602,11 @@ export function App() {
       {dialog === 'verilog-import' && (
         <Suspense fallback={null}>
           <VerilogImportDialog />
+        </Suspense>
+      )}
+      {dialog === 'equiv' && (
+        <Suspense fallback={null}>
+          <EquivDialog />
         </Suspense>
       )}
       {toastMsg && (

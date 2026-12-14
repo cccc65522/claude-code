@@ -1,12 +1,12 @@
 // "从 Verilog 生成电路": a small Verilog editor (highlighting, line numbers, error marker)
 // that synthesizes the code as you type and replaces the project with the result.
-import { useDeferredValue, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { toVerilog } from '../engine/verilog.ts';
 import { importVerilog, VerilogError, type ImportResult } from '../engine/vimport.ts';
 import { VERILOG_SAMPLES } from '../engine/vsamples.ts';
 import { loadProject, simRoot, store, toast, useEditor } from '../store/store.ts';
 import { Modal } from './Dialogs.tsx';
-import { highlightVerilog } from './VerilogDialog.tsx';
+import { EQUIV_SOURCE, goToLine, VerilogEditor } from './VerilogEditor.tsx';
 
 const close = () => store.set({ dialog: null });
 const SAVED = 'logic-lab:verilog-source';
@@ -39,9 +39,7 @@ export function VerilogImportDialog() {
   const outcome = useMemo(() => synthesize(deferred), [deferred]);
   const area = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
-  const lines = src.split('\n').length;
   const errLine = 'error' in outcome && deferred === src ? outcome.line : 0;
-  const highlighted = useMemo(() => highlightVerilog(src), [src]);
 
   useEffect(() => {
     try {
@@ -60,29 +58,19 @@ export function VerilogImportDialog() {
     }
     area.current?.scrollTo(0, 0);
   };
-  const goToLine = (line: number) => {
-    const ta = area.current;
-    if (!ta || line < 1) return;
-    const starts = [0];
-    for (let i = 0; i < src.length; i++) if (src[i] === '\n') starts.push(i + 1);
-    const start = starts[line - 1] ?? 0;
-    const end = (starts[line] ?? src.length + 1) - 1;
-    ta.focus();
-    ta.setSelectionRange(start, end);
-    ta.closest('.vedit')?.scrollTo({ top: Math.max(0, (line - 4) * 18) });
-  };
-  const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key !== 'Tab' || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
-    e.preventDefault();
-    const ta = e.currentTarget;
-    ta.setRangeText('  ', ta.selectionStart, ta.selectionEnd, 'end');
-    setSrc(ta.value);
-  };
   const build = () => {
     if (!('ok' in outcome) || deferred !== src) return;
     const r = outcome.ok;
     loadProject(r.project, `已从 Verilog 生成“${r.top}”（可以撤销）`);
     close();
+  };
+  const compare = () => {
+    try {
+      localStorage.setItem(EQUIV_SOURCE, src);
+    } catch {
+      // The equivalence dialog then starts from its own saved text.
+    }
+    store.set({ dialog: 'equiv' });
   };
 
   const summary = 'ok' in outcome ? outcome.ok : null;
@@ -148,42 +136,21 @@ export function VerilogImportDialog() {
           </ul>
         </details>
       </div>
-      <div className="vedit" data-testid="vimport-editor">
-        <div className="vedit-gutter" aria-hidden="true">
-          {Array.from({ length: lines }, (_, i) => (
-            <div key={i} className={i + 1 === errLine ? 'err' : undefined}>
-              {i + 1}
-            </div>
-          ))}
-        </div>
-        <div className="vedit-code">
-          {errLine > 0 && <div className="vedit-errline" style={{ top: `calc(8px + ${errLine - 1} * 1.45em)` }} />}
-          <pre aria-hidden="true">
-            {highlighted}
-            {'\n'}
-          </pre>
-          <textarea
-            ref={area}
-            value={src}
-            onChange={(e) => {
-              setSrc(e.target.value);
-              setSample('');
-            }}
-            onKeyDown={onKeyDown}
-            spellCheck={false}
-            autoCapitalize="off"
-            autoComplete="off"
-            autoCorrect="off"
-            wrap="off"
-            aria-label="Verilog 代码"
-            data-testid="vimport-source"
-          />
-        </div>
-      </div>
+      <VerilogEditor
+        value={src}
+        onChange={(v) => {
+          setSrc(v);
+          setSample('');
+        }}
+        errLine={errLine}
+        textareaRef={area}
+        testId="vimport-source"
+        editorTestId="vimport-editor"
+      />
       {'error' in outcome ? (
         <p className="tip warn vimport-status" data-testid="vimport-error">
           {outcome.line > 0 ? (
-            <button className="linklike" onClick={() => goToLine(outcome.line)}>
+            <button className="linklike" onClick={() => goToLine(area.current, outcome.line)}>
               第 {outcome.line} 行
             </button>
           ) : null}
@@ -209,6 +176,9 @@ export function VerilogImportDialog() {
         <span className="tip grow">生成的电路会替换当前电路，可以用“撤销”回来。</span>
         <button className="btn" onClick={close}>
           取消
+        </button>
+        <button className="btn" onClick={compare} disabled={!summary || deferred !== src} title="不替换电路，而是证明当前电路和这段代码行为相同（或者找出哪里不同）" data-testid="vimport-compare">
+          和当前电路比较…
         </button>
         <button className="btn primary" onClick={build} disabled={!summary || deferred !== src} data-testid="vimport-build">
           生成电路

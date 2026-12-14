@@ -27,6 +27,8 @@ export interface Design {
 export interface EquivPort {
   label: string;
   width: number;
+  /** The second design's name for this output, when it differs. */
+  other?: string;
 }
 
 export interface TraceRow {
@@ -205,7 +207,10 @@ class Evaluator {
     if (hit !== undefined) return hit;
     const { nl } = this.side;
     const ds = nl.drivers[n];
-    if (ds.length === 0) throw new EquivError(`${this.side.name}：${what(reader)}有输入没有接上`);
+    if (ds.length === 0) {
+      const sink = reader.kind === 'out' || reader.kind === 'led' || reader.kind === 'num' || reader.kind === 'hex' || reader.kind === 'seg7';
+      throw new EquivError(`${this.side.name}：${what(reader)}${sink ? '没有接上（也可能是没有被赋值）' : '有输入没有接上'}`);
+    }
     if (ds.length > 1) throw new EquivError(`${this.side.name}：有几个输出接在了同一根线上`);
     if (this.busy.has(n)) throw new EquivError(`${this.side.name}：有不经过触发器的反馈回路（锁存器或振荡器），只能比较同步电路`);
     this.busy.add(n);
@@ -468,7 +473,10 @@ export function checkEquivalence(da: Design, db: Design, opts: EquivOptions = {}
 
   const report = (r: Partial<EquivReport> & Pick<EquivReport, 'verdict' | 'depth'>): EquivReport => ({
     inputs: inPorts.map((p) => ({ label: p.label, width: width(p) })),
-    outputs: common.map((p) => ({ label: p.label, width: width(p) })),
+    outputs: common.map((p) => {
+      const other = outsB.get(p.key)!.label;
+      return { label: p.label, width: width(p), ...(other !== p.label ? { other } : {}) };
+    }),
     paired,
     onlyA,
     onlyB,

@@ -450,6 +450,16 @@ function CircuitInfo() {
           把当前电路复制为芯片
         </button>
       )}
+      {c.parts.some((p) => p.kind === 'out' || p.kind === 'led' || p.kind === 'num' || p.kind === 'hex' || p.kind === 'seg7') && (
+        <button
+          className="btn wide"
+          onClick={() => store.set({ dialog: 'equiv' })}
+          data-testid="open-equiv"
+          title="证明这个电路和一段 Verilog 或另一个芯片行为完全相同，或者找出最短的反例"
+        >
+          等价检查…
+        </button>
+      )}
       <div className="help-mini">
         <p>
           <b>放元件</b>：点左侧元件，或拖到画布上。

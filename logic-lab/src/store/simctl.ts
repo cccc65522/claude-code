@@ -253,6 +253,30 @@ class SimController {
     this.notify();
   }
 
+  /**
+   * Start over and play input values cycle by cycle (keyed by part id): each cycle sets the
+   * inputs and then runs `ticksPerCycle` ticks; the last cycle's inputs are applied but its
+   * clock edge is not, so the circuit shows that moment. The waveform records all of it.
+   */
+  replay(cycles: Record<string, number>[], ticksPerCycle: number): void {
+    this.running = false;
+    this.sim.reset();
+    this.samples = [];
+    this.deltaInTick = 0;
+    cycles.forEach((row, i) => {
+      for (const [id, v] of Object.entries(row)) this.sim.setInput(id, v);
+      this.sim.settle();
+      this.sample();
+      if (i < cycles.length - 1)
+        for (let t = 0; t < ticksPerCycle; t++) {
+          this.sim.tick();
+          this.sample();
+        }
+    });
+    this.notify();
+    this.onInputsChanged?.();
+  }
+
   clearWave(): void {
     this.samples = [];
     this.sample();

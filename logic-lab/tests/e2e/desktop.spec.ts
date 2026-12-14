@@ -930,3 +930,73 @@ test('Verilog import samples: a counter on a 7-segment display and a terminal th
   const screen = await page.locator('.canvas .part.kind-term .term-text').allTextContents();
   expect(screen.join('').replace('▌', '')).toBe('Hello, Verilog!');
 });
+
+test('equivalence check: the half adder against a Verilog spec, a counterexample replayed on the circuit', async ({ page }) => {
+  await fresh(page);
+  await page.getByTestId('open-equiv').click();
+  const src = page.getByTestId('equiv-source');
+  const template = await src.inputValue();
+  expect(template).toContain('module spec (');
+  expect(template).toContain('output C');
+  const body = (code: string) => template.replace(/ {2}\/\/ 组合逻辑.*\n/, `${code}\n`);
+  await src.fill(body('  assign S = A ^ B;\n  assign C = A & B;'));
+  await page.getByTestId('equiv-run').click();
+  const report = page.getByTestId('equiv-report');
+  await expect(report).toHaveAttribute('data-verdict', 'equivalent');
+  await expect(report).toContainText('对全部 4 种输入组合，S、C 都一样');
+
+  // A missing semicolon on line 9 is reported where the next statement starts.
+  await src.fill(body('  assign S = A ^ B\n  assign C = A & B;'));
+  await page.getByTestId('equiv-run').click();
+  await expect(page.getByTestId('equiv-error')).toContainText('第 10 行');
+
+  await src.fill(body('  assign S = A | B;\n  assign C = A & B;'));
+  await page.getByTestId('equiv-run').click();
+  await expect(report).toHaveAttribute('data-verdict', 'different');
+  await expect(report).toContainText('第 1 拍时 S 不同');
+  await expect(report.locator('td.diff')).toHaveText('0 ≠ 1');
+  await page.getByTestId('equiv-replay').click();
+  await expect(page.locator('.modal')).toHaveCount(0);
+  const a = await partByLabel(page, 'in', 'A');
+  const b = await partByLabel(page, 'in', 'B');
+  await expect(readout(page, a)).toHaveText('1');
+  await expect(readout(page, b)).toHaveText('1');
+  await expect(readout(page, await partByLabel(page, 'out', 'S'))).toHaveText('0');
+  await expect(page.getByTestId('toast')).toContainText('第 1 拍时 S 和参照不同');
+});
+
+test('equivalence check: the traffic light is proven to be its three-line spec; a wrong spec fails at cycle 4', async ({ page }) => {
+  await fresh(page);
+  await openExample(page, 'traffic');
+  await page.getByTestId('file-menu').click();
+  await page.getByTestId('menu-equiv').click();
+  const src = page.getByTestId('equiv-source');
+  await page.getByRole('button', { name: '按端口生成模板' }).click();
+  const template = await src.inputValue();
+  expect(template).toMatch(/output red, +\/\/ 红/);
+  const spec = (green: string) =>
+    template
+      .replace(/ {2}output (\w+)/g, '  output reg $1')
+      .replace(/ {2}\/\/ 组合逻辑.*\n {2}\/\/ 时序逻辑.*\n/, `  reg [2:0] t;\n  always @(posedge CLK) t <= t + 1;\n  always @* begin green = ${green}; amber = t == 4; red = t > 4; end\n`);
+  await src.fill(spec('t < 4'));
+  await page.getByTestId('equiv-run').click();
+  const report = page.getByTestId('equiv-report');
+  await expect(report).toHaveAttribute('data-verdict', 'equivalent', { timeout: 15000 });
+  await expect(report).toContainText('只能到达 8 种状态');
+
+  await src.fill(spec('t < 3'));
+  await page.getByTestId('equiv-run').click();
+  await expect(report).toHaveAttribute('data-verdict', 'different', { timeout: 15000 });
+  await expect(report).toContainText('第 4 拍时 绿 不同');
+  await expect(report.locator('tbody tr')).toHaveCount(4);
+  await page.keyboard.press('Escape');
+
+  // The import dialog can hand its code to the check instead of replacing the circuit.
+  await page.getByTestId('file-menu').click();
+  await page.getByTestId('menu-verilog-import').click();
+  await page.getByTestId('vimport-source').fill(spec('t <= 3'));
+  await page.getByTestId('vimport-compare').click();
+  await expect(page.getByTestId('equiv-source')).toHaveValue(/green = t <= 3/);
+  await page.getByTestId('equiv-run').click();
+  await expect(page.getByTestId('equiv-report')).toHaveAttribute('data-verdict', 'equivalent', { timeout: 15000 });
+});
