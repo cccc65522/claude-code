@@ -18,6 +18,7 @@
 <body>
   <div class="app" id="app">
     <header class="topbar">
+      <h1 class="sr-only">格算</h1>
       <div class="brand" aria-hidden="true">
         <svg viewBox="0 0 24 24" width="22" height="22"><rect x="2" y="2" width="20" height="20" rx="5" fill="currentColor"/><path d="M7 8h10M7 12h10M7 16h6M12 6v12" stroke="var(--brand-ink)" stroke-width="1.6" stroke-linecap="round"/></svg>
       </div>
@@ -28,14 +29,15 @@
       <button class="tb" data-cmd="menu-help" title="快捷键与帮助" aria-label="帮助">?</button>
     </header>
 
+    <section class="edit-tools" aria-label="编辑工具">
     <div class="toolbar" id="toolbar" role="toolbar" aria-label="格式工具栏">
       <button class="tb icon" data-cmd="undo" title="撤销 (Ctrl+Z)" aria-label="撤销"><svg viewBox="0 0 20 20"><path d="M7 5 3 9l4 4M3.5 9H12a5 5 0 0 1 0 10h-2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
       <button class="tb icon" data-cmd="redo" title="重做 (Ctrl+Y)" aria-label="重做"><svg viewBox="0 0 20 20"><path d="m13 5 4 4-4 4M16.5 9H8a5 5 0 0 0 0 10h2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
       <span class="sep"></span>
       <button class="tb" data-cmd="format-menu" aria-haspopup="menu" title="数字格式" id="fmt-btn">常规 ▾</button>
-      <button class="tb icon" data-cmd="fmt-percent" title="百分比" aria-label="百分比">%</button>
-      <button class="tb icon" data-cmd="fmt-dec-less" title="减少小数位" aria-label="减少小数位">.0←</button>
-      <button class="tb icon" data-cmd="fmt-dec-more" title="增加小数位" aria-label="增加小数位">.00→</button>
+      <button class="tb icon" data-cmd="fmt-percent" title="百分比" aria-label="百分比"><span aria-hidden="true">%</span></button>
+      <button class="tb icon" data-cmd="fmt-dec-less" title="减少小数位" aria-label="减少小数位"><span aria-hidden="true">.0←</span></button>
+      <button class="tb icon" data-cmd="fmt-dec-more" title="增加小数位" aria-label="增加小数位"><span aria-hidden="true">.00→</span></button>
       <span class="sep"></span>
       <button class="tb icon" data-cmd="bold" title="加粗 (Ctrl+B)" aria-label="加粗" aria-pressed="false"><b>B</b></button>
       <button class="tb icon" data-cmd="italic" title="倾斜 (Ctrl+I)" aria-label="倾斜" aria-pressed="false"><i>I</i></button>
@@ -72,6 +74,7 @@
       <button class="tb icon bar-btn" data-cmd="edit-cancel" aria-label="取消输入" title="取消 (Esc)" hidden>✕</button>
       <button class="tb icon bar-btn accept" data-cmd="edit-commit" aria-label="确认输入" title="确认 (Enter)" hidden>✓</button>
     </div>
+    </section>
 
     <main class="grid-area" id="grid-area">
       <div class="viewport" id="viewport">

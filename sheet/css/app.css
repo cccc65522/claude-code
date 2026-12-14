@@ -82,6 +82,9 @@ button { cursor: pointer; }
 
 /* ---------- top bar & toolbar ---------- */
 
+/* The toolbar and formula bar share one labelled landmark; it stacks them as .app would. */
+.edit-tools { display: flex; flex-direction: column; flex: none; }
+
 .topbar {
   display: flex;
   align-items: center;
