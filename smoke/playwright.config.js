@@ -14,7 +14,10 @@ export default defineConfig({
   reporter: [['list']],
   use: {
     baseURL: LIVE || `http://127.0.0.1:${PORT}/claude-code/`,
-    trace: 'off'
+    trace: 'off',
+    // CI uploads test-results/ when a test fails: a screenshot plus the page snapshot Playwright
+    // writes to error-context.md show what the app was doing.
+    screenshot: 'only-on-failure'
   },
   projects: [{ name: 'iphone-webkit', use: { ...devices['iPhone 13'] } }],
   webServer: LIVE ? undefined : {

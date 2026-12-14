@@ -291,3 +291,20 @@ test('function picker inserts a function into the editor', async ({ page }) => {
   await expect(page.locator('#bar-input')).toHaveValue('=VLOOKUP(');
   await expect(page.locator('#arghint')).toContainText('查找值');
 });
+
+test('financial functions: picked from their category, shown as money', async ({ page }) => {
+  const problems = trackErrors(page);
+  await open(page, 'blank');
+  await clickCell(page, 'B2');
+  await page.locator('[data-cmd="functions"]').first().click();
+  await page.getByRole('button', { name: '财务', exact: true }).click();
+  await expect(page.locator('.fn-item[data-fn="PMT"]')).toBeVisible();
+  await expect(page.locator('.fn-item[data-fn="SUM"]')).toHaveCount(0);
+  await page.locator('.fn-item[data-fn="PMT"]').click();
+  await expect(page.locator('#bar-input')).toHaveValue('=PMT(');
+  await expect(page.locator('#arghint')).toContainText('利率');
+  await page.keyboard.type('4.9%/12,360,1000000');
+  await page.keyboard.press('Enter');
+  await expect(cell(page, 'B2')).toHaveText('-¥5,307.27');
+  expect(problems).toEqual([]);
+});

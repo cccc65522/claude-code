@@ -8,7 +8,7 @@
 
 | 功能 | 说明 |
 | --- | --- |
-| 公式 | 与 Excel 语法一致：`=SUM(A1:A10)`、`$A$1` 绝对引用、`B:B` 整列、`3:5` 整行、`Sheet2!A1`、`'名字 有空格'!A1:B2`、`{1,2;3,4}` 数组常量、`&` 连接、`%`、比较运算。158 个函数，见下表。 |
+| 公式 | 与 Excel 语法一致：`=SUM(A1:A10)`、`$A$1` 绝对引用、`B:B` 整列、`3:5` 整行、`Sheet2!A1`、`'名字 有空格'!A1:B2`、`{1,2;3,4}` 数组常量、`&` 连接、`%`、比较运算。174 个函数，见下表。 |
 | 增量重算 | 改一个单元格只重算受影响的公式。在开发机的 Chromium 里，8 万个单元格（其中 2 万个是首尾相连的累计公式）改动第一个值后重算约 50 毫秒。 |
 | 循环引用 | 公式直接或间接引用自己时显示 `#CIRC!`，断开循环后自动恢复；循环“下游”的公式照常计算（可以用 `IFERROR` 接住）。 |
 | 编辑公式 | 输入公式时**点击或拖选单元格插入引用**（也可以用方向键指向），引用在编辑栏里着色，在表格上画出同色框；函数名自动补全；参数提示高亮当前参数；`F4` 切换 `$`；回车时自动补上缺的右括号；中文输入法直接在单元格里输入。 |
@@ -29,9 +29,12 @@
 | 文本 | 26 | CHAR CLEAN CODE CONCAT CONCATENATE EXACT FIND LEFT LEN LOWER MID PROPER REPLACE REPT RIGHT SEARCH SUBSTITUTE TEXT TEXTAFTER TEXTBEFORE TEXTJOIN TRIM UNICHAR UNICODE UPPER VALUE |
 | 查找 | 13 | COLUMN COLUMNS HLOOKUP INDEX INDIRECT LOOKUP MATCH OFFSET ROW ROWS TRANSPOSE VLOOKUP XLOOKUP |
 | 日期 | 19 | DATE DATEDIF DATEVALUE DAY DAYS EDATE EOMONTH HOUR MINUTE MONTH NETWORKDAYS NOW SECOND TIME TODAY WEEKDAY WEEKNUM WORKDAY YEAR |
+| 财务 | 16 | CUMIPMT CUMPRINC EFFECT FV IPMT IRR NOMINAL NPER NPV PMT PPMT PV RATE SLN XIRR XNPV |
 | 信息 | 14 | ERROR.TYPE ISBLANK ISERR ISERROR ISEVEN ISLOGICAL ISNA ISNONTEXT ISNUMBER ISODD ISTEXT N NA T |
 
 每个函数在“fx 函数”面板里都有中文说明和参数格式。条件函数支持 `">5"`、`"<>苹果"`、`"张*"`、`"?子"` 这类条件和通配符。和 Excel 365 一样，接受区域的参数（`SUM`、`MAX`、`OR`、`MATCH` 的查找范围、`SUMPRODUCT` 等）按数组逐个元素计算，所以 `=SUM((A2:A9="苹果")*C2:C9)`、`=MAX(IF(A2:A9="苹果",C2:C9))`、`=SUMPRODUCT((A2:A9="苹果")*(B2:B9>3)*C2:C9)` 这些写法都可以用，不用按 Ctrl+Shift+Enter。比较数字时按 15 位有效数字，所以 `=0.1+0.2=0.3` 是 TRUE；像 `"2026-01-05"` 这样的日期文字参与运算时按日期序列号算。
+
+财务函数沿用 Excel 的正负号约定：付出的钱是负数，收到的钱是正数。比如贷款 100 万、年利率 4.9%、30 年等额本息，月供是 `=PMT(4.9%/12, 360, 1000000)`，结果 `-¥5,307.27`；第 13 期还款里的利息是 `=IPMT(4.9%/12, 13, 360, 1000000)`；由月供倒推年利率是 `=RATE(360, -5307.27, 1000000)*12`。不定期的投入和赎回用 `XIRR(金额, 日期)` 算年化收益率。和 Excel 一样，只写一个 `PMT`、`PV`、`NPV` 这类函数的单元格自动显示成货币，`RATE`、`IRR`、`XIRR` 显示成百分比（自己设过格式的单元格不变），导出 xlsx 时这些格式也会写进文件。`RATE`、`IRR`、`XIRR` 用牛顿法求解，从猜测值出发找不到时会再扫描一遍利率区间，所以有些 Excel 返回 `#NUM!` 的情况这里也能算出结果。
 
 ## 运行方法
 
@@ -86,7 +89,7 @@ js/
     lexer.js, parser.js   词法、语法分析，AST 打印
     values.js, range.js   值类型、错误值、类型转换、区域视图、隐式交集
     evaluator.js          求值、数组运算
-    functions.js          158 个函数（带中文说明）
+    functions.js          174 个函数（带中文说明）
     format.js             Excel 数字格式代码
     dates.js, input.js    日期序列号、输入识别（12%、日期、货币…）
     rewrite.js            引用改写
@@ -102,7 +105,7 @@ js/
     widgets.js, storage.js, sample.js
   app.js                  启动、自动保存
 scripts/serve.js          零依赖静态服务器
-tests/unit/               Node 自带测试运行器（70 个测试）
+tests/unit/               Node 自带测试运行器（92 个测试）
 tests/e2e/                Playwright 端到端测试（电脑 + iPhone 13 尺寸）
 ```
 
@@ -115,7 +118,7 @@ npm install              # 只有端到端测试需要（安装 @playwright/test
 npm run test:e2e         # 电脑和 iPhone 两种尺寸
 ```
 
-单元测试覆盖：词法/语法分析和打印、运算符优先级、全部函数类别（包括 Excel 的取整规则、条件通配符、近似查找、日期边界）、增量重算次数、菱形依赖、长环检测、动态引用、复制粘贴/插删行列/剪切移动的引用改写、填充序列、排序、撤销重做、序列化、CSV、ZIP（CRC-32 标准校验值）、xlsx 往返和读取 openpyxl 生成的文件、数字格式、编辑辅助函数，以及一组性能断言。
+单元测试覆盖：词法/语法分析和打印、运算符优先级、全部函数类别（包括 Excel 的取整规则、条件通配符、近似查找、日期边界；财务函数对照 Excel 文档里的例题，另有随机贷款和现金流的往返检验：PMT 算出的月供再用 RATE/NPER/PV 倒推回去必须吻合，IRR/XIRR 算不出时必须确实无解）、增量重算次数、菱形依赖、长环检测、动态引用、复制粘贴/插删行列/剪切移动的引用改写、填充序列、排序、撤销重做、序列化、CSV、ZIP（CRC-32 标准校验值）、xlsx 往返和读取 openpyxl 生成的文件、数字格式、编辑辅助函数，以及一组性能断言。
 
 端到端测试在真实浏览器里操作：用点击构建公式、自动补全、F4、填充柄拖动、右键插删行并撤销、复制粘贴和剪切粘贴、从外部粘贴表格文本、跨工作表点选引用、循环引用提示、格式与排序、查找替换、刷新后数据还在、导出 xlsx 再打开；iPhone 尺寸下测试点按编辑、点单元格插入引用、长按菜单、拖动选区手柄、函数面板，以及页面没有横向溢出、输入框字号不会触发 Safari 自动放大。
 
