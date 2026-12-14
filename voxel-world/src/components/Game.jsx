@@ -36,6 +36,7 @@ import {
   BABY_SCALE, SPECIES, animalDrops, animalName, breed, damageAnimal, feedAnimal, foodFor, shouldRemoveAnimal,
   stepAnimal, trySpawnAnimal,
 } from '../game/animals.js';
+import { SCARF_COLORS, canTame, isPet, petStatus, shootable, tamePet } from '../game/pets.js';
 import { DAY_SECONDS, clockText, skyAt, wrapTime } from '../game/daynight.js';
 
 const REACH = 6;
@@ -336,7 +337,7 @@ function Highlight({ targetRef, digRef }) {
   );
 }
 
-function Controller({ world, sim, renderer, materials, input, playerRef, selectedRef, modeRef, inventory, onInventory, onEdit, onMessage, statsRef, activeRef, onFlyingChange, timeRef, underwaterRef, digUiRef, hurtUiRef, onHealth, onDeath, onAir, onHunger, monsters, animals, peacefulRef, chests, onOpenChest, onSleep, map, weatherRef, lineRef, boats, onRidingChange, fireflies, bees, campfires, shots, signs, onEditSign, treasures }) {
+function Controller({ world, sim, renderer, materials, input, playerRef, selectedRef, modeRef, inventory, onInventory, onEdit, onMessage, statsRef, activeRef, onFlyingChange, timeRef, underwaterRef, digUiRef, hurtUiRef, onHealth, onDeath, onAir, onHunger, monsters, animals, peacefulRef, chests, onOpenChest, onSleep, map, weatherRef, lineRef, boats, onRidingChange, fireflies, bees, campfires, shots, signs, onEditSign, treasures, onOpenPet }) {
   const { camera } = useThree();
   const lastRiding = useRef(false);
   const targetRef = useRef(null);
@@ -689,12 +690,28 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
     onEdit();
   };
 
-  // 对着动物右键：用背包里它爱吃的东西喂它（创造模式不消耗）
+  // 对着动物右键：用背包里它爱吃的东西喂它（创造模式不消耗）。
+  // 对着自己的宠物右键打开它的卡片；小动物喂一口就认你当妈妈，变成宠物
   const feed = (e) => {
     const survival = modeRef.current === 'survival';
     const sp = SPECIES[e.species];
     const food = foodFor(e);
-    if (e.baby) return onMessage(`${animalName(e)}还太小，不用喂`);
+    if (isPet(e)) {
+      sound.animal(e.species, e.pos, 'idle');
+      return onOpenPet(e, false);
+    }
+    if (e.baby) {
+      if (!canTame(e)) return;
+      if (survival && countOf(inventory, food) <= 0) return onMessage(`${animalName(e)}爱吃${itemName(food)}，背包里没有。喂它一口，它就会认你当妈妈`);
+      if (survival) {
+        takeItem(inventory, food);
+        onInventory();
+      }
+      tamePet(e, animals);
+      sound.eat();
+      sound.animal(e.species, e.pos, 'idle');
+      return onOpenPet(e, true);
+    }
     if (survival && countOf(inventory, food) <= 0) return onMessage(`${sp.name}爱吃${itemName(food)}，背包里没有`);
     if (!feedAnimal(e)) {
       return onMessage(e.love > 0 ? `它已经吃过了，再喂一只${sp.name}` : `它刚生过${sp.babyName}，过一会儿再喂`);
@@ -887,6 +904,7 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
     const survival = modeRef.current === 'survival';
     if (survival) addExhaustion(playerRef.current, EXHAUSTION.attack);
     if (e.boat) return breakBoat(e);
+    if (isPet(e)) return onMessage(`别打${e.pet.name}呀，它是你的宠物`);
     hurtEntity(e, attackDamage(inventory), playerRef.current.pos);
   };
 
@@ -1031,7 +1049,7 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
     shotTimer.current = Math.max(0, shotTimer.current - dt);
     // 弹弓射出去的石子：打中夜影、动物就扣血，碰到方块就停
     if (shots.length) {
-      for (const ev of stepShots(world, shots, dt, [...monsters, ...animals])) {
+      for (const ev of stepShots(world, shots, dt, shootable(monsters, animals))) {
         if (ev.kind === 'hit') hurtEntity(ev.target, PEBBLE_DAMAGE, p.pos);
         else sound.block('stone', ev.pos, 'place');
       }
@@ -1210,6 +1228,7 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
       for (const a of animals) {
         const ev = stepAnimal(world, a, p, dt, { lure, hostile });
         if (a.dissolve > 0) a.dissolve += dt * 2;
+        if (ev.teleported) sound.animal(a.species, a.pos, 'idle'); // 跟丢的宠物跑回来了
         // 野猪和鸭子时不时叫一声（兔子很安静）
         if (a.species !== 'rabbit' && a.dissolve === 0) {
           a.call = (a.call ?? 3 + Math.random() * 8) - dt;
@@ -1241,7 +1260,7 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
         }
       }
       const born = breed(animals);
-      if (born) onMessage(`生了一只${SPECIES[born.species].babyName}！`);
+      if (born) onMessage(`生了一只${SPECIES[born.species].babyName}！趁它还小喂它一口${itemName(SPECIES[born.species].food)}，它就会认你当妈妈`);
       for (let i = animals.length - 1; i >= 0; i--) {
         if (shouldRemoveAnimal(animals[i])) animals.splice(i, 1);
       }
@@ -1300,7 +1319,7 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
           ? `  · ${precipitationAt(world, Math.floor(p.pos[0]), Math.floor(p.pos[2])) === 'snow' ? '下雪' : precipitationAt(world, Math.floor(p.pos[0]), Math.floor(p.pos[2])) === 'rain' ? WEATHER.rain.name : '阴天'}`
           : '') +
         (p.flying ? '  · 飞行中' : p.inWater ? '  · 游泳中' : '') +
-        ((e) => (e ? `  · 对准：${e.boat ? '小船' : isAnimal(e) ? animalName(e) : '夜影'}` : t ? `  · 对准：${BLOCKS[t.block]?.name ?? '?'}${t.block === CAMPFIRE ? `（${describeCampfire(campfires.get(campfireKey(...t.hit)))}）` : ''}${isComposter(t.block) ? `（${describeComposter(compostLevel(t.block))}）` : ''}` : ''))(entityInSight());
+        ((e) => (e ? `  · 对准：${e.boat ? '小船' : isPet(e) ? `${e.pet.name}（${animalName(e)}，${petStatus(e)}）` : isAnimal(e) ? animalName(e) : '夜影'}` : t ? `  · 对准：${BLOCKS[t.block]?.name ?? '?'}${t.block === CAMPFIRE ? `（${describeCampfire(campfires.get(campfireKey(...t.hit)))}）` : ''}${isComposter(t.block) ? `（${describeComposter(compostLevel(t.block))}）` : ''}` : ''))(entityInSight());
     }
   });
 
@@ -1468,8 +1487,49 @@ MODELS.lizard = (mat, shared) => {
 
 const BASE_COLOR = { rabbit: '#d8bf98', boar: '#6e4b33', duck: '#f1e8cf', lizard: '#d6b26a' };
 
+// 宠物的围巾：套在脖子上的一圈（比头大一点的扁盒子）加一截垂下来的围巾尾巴。[宽, 高, 厚, x, y, z]
+const SCARF = {
+  rabbit: { ring: [0.46, 0.42, 0.1, 0, 0.42, 0.21], tail: [0.1, 0.18, 0.05, 0.14, 0.3, 0.27] },
+  boar: { ring: [0.7, 0.6, 0.1, 0, 0.6, 0.52], tail: [0.12, 0.24, 0.06, 0.24, 0.4, 0.58] },
+  duck: { ring: [0.34, 0.08, 0.34, 0, 0.45, 0.2], tail: [0.08, 0.14, 0.04, 0.1, 0.38, 0.37] },
+  lizard: { ring: [0.3, 0.22, 0.07, 0, 0.18, 0.32], tail: [0.06, 0.12, 0.04, 0.1, 0.1, 0.36] },
+};
+const TAG_DISTANCE = 24; // 宠物头上的名字 24 格内才画
+
+// 宠物头上的名牌：半透明深色底、白字
+function nameTag(name) {
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d');
+  const font = '600 34px system-ui, "PingFang SC", "Noto Sans CJK SC", sans-serif';
+  ctx.font = font;
+  const w = Math.ceil(ctx.measureText(name).width) + 30;
+  canvas.width = w;
+  canvas.height = 52;
+  ctx.font = font;
+  ctx.fillStyle = 'rgba(20, 24, 36, 0.7)';
+  ctx.beginPath();
+  ctx.roundRect(0, 0, w, 52, 14);
+  ctx.fill();
+  ctx.fillStyle = '#ffffff';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(name, w / 2, 28);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false }));
+  sprite.scale.set((0.24 * w) / 52, 0.24, 1);
+  sprite.userData.name = name;
+  return sprite;
+}
+function disposeTag(sprite) {
+  sprite.material.map.dispose();
+  sprite.material.dispose();
+}
+
 function Animals({ animals, world }) {
   const group = useRef();
+  const tagGroup = useRef();
+  const tags = useRef(new Map()); // 宠物 id → 名牌
   const shared = useMemo(
     () => ({
       rabbitEar: box(0.08, 0.34, 0.06),
@@ -1494,6 +1554,7 @@ function Animals({ animals, world }) {
   const release = (obj) => {
     const keep = new Set([shared.rabbitEar, shared.tail, shared.eye, shared.heart]);
     obj.userData.mat.dispose();
+    obj.userData.scarf?.userData.mat.dispose();
     obj.traverse((o) => o.isMesh && !keep.has(o.geometry) && o.geometry.dispose());
   };
 
@@ -1501,6 +1562,8 @@ function Animals({ animals, world }) {
     () => () => {
       for (const obj of meshes.current.values()) release(obj);
       meshes.current.clear();
+      for (const t of tags.current.values()) disposeTag(t);
+      tags.current.clear();
       Object.values(shared).forEach((v) => v.dispose?.());
     },
     [shared],
@@ -1521,22 +1584,42 @@ function Animals({ animals, world }) {
         const heart = part(shared.heart, shared.heartMat, 0, model.heartY, 0.3);
         heart.rotation.z = Math.PI / 4;
         obj.add(heart);
-        obj.userData = { mat, base, heart, heartY: model.heartY, flop: model.flop ?? [] };
+        obj.userData = { mat, base, heart, heartY: model.heartY, flop: model.flop ?? [], scarf: null };
         meshes.current.set(a.id, obj);
         g.add(obj);
+      }
+      // 宠物的围巾（认主以后才加上；换了颜色就改颜色）
+      if (a.pet && !obj.userData.scarf) {
+        const { ring, tail } = SCARF[a.species];
+        const scarfMat = new THREE.MeshLambertMaterial({ color: SCARF_COLORS[a.pet.color].color, transparent: true });
+        const scarf = new THREE.Group();
+        scarf.add(part(box(ring[0], ring[1], ring[2]), scarfMat, ring[3], ring[4], ring[5]), part(box(tail[0], tail[1], tail[2]), scarfMat, tail[3], tail[4], tail[5]));
+        scarf.userData = { mat: scarfMat, color: a.pet.color, base: new THREE.Color(SCARF_COLORS[a.pet.color].color) };
+        obj.add(scarf);
+        obj.userData.scarf = scarf;
       }
       obj.position.set(a.pos[0], a.pos[1], a.pos[2]);
       obj.rotation.y = a.yaw;
       const size = a.baby ? BABY_SCALE : 1;
       const stretch = Math.max(-0.15, Math.min(0.2, a.vel[1] * 0.03));
       const fade = 1 - Math.min(1, a.dissolve / 0.8);
-      obj.scale.set(size * fade, size * (1 + stretch) * fade, size * fade);
-      const { mat, base, heart, heartY, flop } = obj.userData;
+      const sit = a.pet?.stay && a.onGround ? 0.82 : 1; // 等着的宠物坐下来（矮一点）
+      obj.scale.set(size * fade, size * (1 + stretch) * fade * sit, size * fade);
+      const { mat, base, heart, heartY, flop, scarf } = obj.userData;
       // 被打闪红；生气的野猪一直带点红
       const redness = a.hurtFlash > 0 ? 0.7 : a.anger > 0 ? 0.25 : 0;
-      mat.color.copy(base).lerp(shared.red, redness).multiplyScalar(entityBrightness(world, a.pos, a.height));
+      const light = entityBrightness(world, a.pos, a.height);
+      mat.color.copy(base).lerp(shared.red, redness).multiplyScalar(light);
+      if (scarf) {
+        if (scarf.userData.color !== a.pet.color) {
+          scarf.userData.color = a.pet.color;
+          scarf.userData.base.set(SCARF_COLORS[a.pet.color].color);
+        }
+        scarf.userData.mat.color.copy(scarf.userData.base).multiplyScalar(light);
+        scarf.userData.mat.opacity = fade;
+      }
       mat.opacity = fade;
-      heart.visible = a.love > 0;
+      heart.visible = a.love > 0 || a.happy > 0;
       heart.position.y = heartY + Math.sin(state.clock.elapsedTime * 4) * 0.05;
       for (const ear of flop) ear.rotation.x = a.onGround ? 0 : -0.35; // 跳起来时耳朵往后甩
     }
@@ -1546,9 +1629,43 @@ function Animals({ animals, world }) {
       release(obj);
       meshes.current.delete(id);
     }
+    // 宠物头上的名字（近处才画，改了名字就重画）
+    const tg = tagGroup.current;
+    if (!tg) return;
+    const cam = state.camera.position;
+    const shownTags = new Set();
+    for (const a of animals) {
+      if (!a.pet || a.dissolve > 0 || Math.hypot(a.pos[0] - cam.x, a.pos[2] - cam.z) > TAG_DISTANCE) continue;
+      shownTags.add(a.id);
+      let tag = tags.current.get(a.id);
+      if (tag && tag.userData.name !== a.pet.name) {
+        tg.remove(tag);
+        disposeTag(tag);
+        tag = null;
+      }
+      if (!tag) {
+        tag = nameTag(a.pet.name);
+        tags.current.set(a.id, tag);
+        tg.add(tag);
+      }
+      const size = a.baby ? BABY_SCALE : 1;
+      const sit = a.pet.stay && a.onGround ? 0.82 : 1;
+      tag.position.set(a.pos[0], a.pos[1] + (meshes.current.get(a.id)?.userData.heartY ?? 1) * size * sit + 0.26, a.pos[2]);
+    }
+    for (const [id, tag] of tags.current) {
+      if (shownTags.has(id)) continue;
+      tg.remove(tag);
+      disposeTag(tag);
+      tags.current.delete(id);
+    }
   });
 
-  return <group ref={group} />;
+  return (
+    <>
+      <group ref={group} />
+      <group ref={tagGroup} />
+    </>
+  );
 }
 
 // 萤火虫：一个小亮点加一圈淡淡的光晕（不受光照影响，晚上才看得见）

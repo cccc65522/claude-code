@@ -3028,3 +3028,138 @@ test('红薯：种在耕地上一阶阶长（不会变成小麦），熟了收 2
   sim.edit(20, 11, 20, POT + 3);
   assert.match(comp.fertilizePlan(w, 20, 11, 20).error, /熟了/);
 });
+
+// ---------- 宠物 ----------
+import {
+  canTame, tamePet, updatePet, pickPetName, sanitizePetName, isPet, shootable, petStatus, lostPet, teleportSpot,
+  PET_NAMES, MAX_NAME, FOLLOW_START, HAPPY_SECONDS, TELEPORT_DISTANCE,
+} from '../src/game/pets.js';
+
+test('宠物：小动物喂一口就认主，有名字和围巾；打不伤、石子打不到、不生小的；改名字和颜色', () => {
+  const adult = createAnimal([5.5, 11, 5.5]);
+  const baby = createAnimal([6.5, 11, 5.5], { baby: true });
+  const animals = [adult, baby];
+  assert.equal(canTame(adult), false, '长大的不认主');
+  assert.equal(canTame(baby), true);
+  const pet = tamePet(baby, animals, () => 0);
+  assert.equal(pet.name, PET_NAMES[0]);
+  assert.ok(isPet(baby) && !isPet(adult) && baby.pet.stay === false && baby.pet.color === 0);
+  assert.equal(canTame(baby), false, '已经是宠物了');
+  assert.equal(baby.happy, HAPPY_SECONDS, '头上冒红心');
+  assert.equal(petStatus(baby), '跟着你');
+  // 第二只：名字不重复，围巾换一个颜色
+  const duckling = createAnimal([7.5, 11, 5.5], { species: 'duck', baby: true });
+  animals.push(duckling);
+  tamePet(duckling, animals, () => 0);
+  assert.notEqual(duckling.pet.name, baby.pet.name);
+  assert.equal(duckling.pet.color, 1);
+  // 名字都用过了就在后面加数字
+  assert.equal(pickPetName(PET_NAMES.map((name) => ({ pet: { name } })), () => 0), `${PET_NAMES[0]}2`);
+  // 打不伤、不逃；长大了喂东西也不生小的；石子只打夜影和野生动物
+  const hp = baby.health;
+  assert.equal(damageAnimal(baby, 99, [0, 11, 0]), false);
+  assert.ok(baby.health === hp && baby.flee === 0 && baby.hurtFlash === 0);
+  baby.baby = false;
+  assert.equal(feedAnimal(baby), false);
+  const monster = { pos: [0, 0, 0] };
+  assert.deepEqual(shootable([monster], animals), [monster, adult]);
+  // 宠物卡片：改名字（只要第一行、最多 6 个字）、颜色、等着
+  assert.ok(updatePet(baby, { name: '  小麻薯麻薯麻薯\n第二行', stay: true, color: 3 }));
+  assert.equal(baby.pet.name, '小麻薯麻薯麻');
+  assert.ok(baby.pet.stay && baby.pet.color === 3);
+  assert.equal(petStatus(baby), '在等你');
+  updatePet(baby, { name: '   ', color: 99 });
+  assert.equal(baby.pet.name, '小麻薯麻薯麻', '空名字不改');
+  assert.equal(baby.pet.color, 3, '没有这个颜色就不改');
+  assert.equal(updatePet(adult, { name: '野猪' }), false, '野生的改不了');
+  // 名字：emoji 算一个字，去掉控制字符
+  assert.equal(sanitizePetName('🐰🐰🐰🐰🐰🐰🐰'), '🐰🐰🐰🐰🐰🐰');
+  assert.equal(sanitizePetName('a\u0007b'), 'ab');
+  assert.equal(sanitizePetName(42, '团子'), '团子');
+  assert.equal(sanitizePetName('', '团子'), '团子');
+  assert.equal(Array.from(sanitizePetName('一二三四五六七八')).length, MAX_NAME);
+});
+
+test('宠物：离远了跟上来、到身边停下，等着的坐着不动；跟丢了回到你身边；存档读档', () => {
+  const w = saplingField();
+  const player = createPlayer([24.5, 11, 24.5]);
+  player.onGround = true;
+  const rand = lcg(5);
+  // 四种动物都能从 10 格外跟到身边
+  for (const species of ['rabbit', 'boar', 'duck', 'lizard']) {
+    const a = createAnimal([14.5, 11, 24.5], { species, baby: true });
+    tamePet(a, [a]);
+    for (let i = 0; i < 30 * 8; i++) stepAnimal(w, a, player, 1 / 30, { rand });
+    const d = Math.hypot(a.pos[0] - 24.5, a.pos[2] - 24.5);
+    assert.ok(d <= FOLLOW_START + 0.5, `${species} 跟上来了：${d.toFixed(2)} 格`);
+  }
+  // 超过 4 格才跟，跟到 2 格以内才停（中间不来回动）
+  const h = createAnimal([21.5, 11, 24.5], { species: 'boar', baby: true });
+  tamePet(h, [h]);
+  stepAnimal(w, h, player, 1 / 30, { rand });
+  assert.equal(h.catchUp, false, '3 格：不用跟');
+  h.pos = [18.5, 11, 24.5];
+  stepAnimal(w, h, player, 1 / 30, { rand });
+  assert.equal(h.catchUp, true, '6 格：跟上来');
+  h.pos = [21.5, 11, 24.5];
+  stepAnimal(w, h, player, 1 / 30, { rand });
+  assert.equal(h.catchUp, true, '跟到 3 格还接着走');
+  h.pos = [23, 11, 24.5];
+  stepAnimal(w, h, player, 1 / 30, { rand });
+  assert.equal(h.catchUp, false, '到身边停下');
+
+  // 等着的：不跟、不被吃的引过去、不闲逛（兔子不跳），离得再远也不跑回来
+  const sitters = ['rabbit', 'boar'].map((species, i) => {
+    const a = createAnimal([14.5, 11, 20.5 + i * 4], { species, baby: true });
+    tamePet(a, [a]);
+    updatePet(a, { stay: true });
+    for (let k = 0; k < 30; k++) stepAnimal(w, a, player, 1 / 30, { rand }); // 先落地
+    return a;
+  });
+  for (const a of sitters) {
+    const before = [...a.pos];
+    for (let k = 0; k < 30 * 6; k++) stepAnimal(w, a, player, 1 / 30, { rand, lure: true });
+    assert.ok(Math.hypot(a.pos[0] - before[0], a.pos[2] - before[2]) < 0.05, `${a.species} 一直坐着`);
+  }
+  const far = sitters[0];
+  far.pos = [2.5, 11, 2.5];
+  assert.equal(stepAnimal(w, far, player, 1 / 30, { rand }).teleported, false, '等着的不会跑回来');
+
+  // 跟丢了：人站在地上时回到身边 2 格内能站的地方；人在天上（飞、跳、坐船）时先等着
+  const lost = createAnimal([3.5, 11, 3.5], { baby: true });
+  tamePet(lost, [lost]);
+  assert.ok(Math.hypot(24.5 - 3.5, 24.5 - 3.5) > TELEPORT_DISTANCE);
+  player.onGround = false;
+  assert.equal(stepAnimal(w, lost, player, 1 / 30, { rand }).teleported, false);
+  player.onGround = true;
+  assert.equal(stepAnimal(w, lost, player, 1 / 30, { rand }).teleported, true);
+  assert.ok(Math.hypot(lost.pos[0] - 24.5, lost.pos[2] - 24.5) <= 3 && Math.abs(lost.pos[1] - 11) < 0.5, `回来了：${lost.pos}`);
+  assert.equal(lostPet({ ...lost, pos: [24.5, 1, 24.5] }, player), true, '上下差太多也算跟丢');
+  // 身边都被堵住了就找不到地方
+  const boxed = saplingField();
+  for (let x = 20; x <= 28; x++) for (let z = 20; z <= 28; z++) for (const y of [11, 12]) if (x !== 24 || z !== 24) boxed.set(x, y, z, STONE);
+  assert.equal(teleportSpot(boxed, player), null);
+  boxed.set(25, 11, 24, AIR);
+  boxed.set(25, 12, 24, AIR);
+  assert.deepEqual(teleportSpot(boxed, player), [25.5, 11, 24.5]);
+  boxed.set(25, 11, 24, WATER);
+  assert.equal(teleportSpot(boxed, player), null, '不回到水里');
+
+  // 存档：宠物多三项（跟着 / 等着、围巾颜色、名字），野生的照旧
+  const wild = createAnimal([5.5, 11, 5.5]);
+  const saved = serializeAnimals([sitters[1], lost, wild]);
+  assert.deepEqual(saved[0].slice(8), [2, sitters[1].pet.color, sitters[1].pet.name]);
+  assert.deepEqual(saved[1].slice(8), [1, lost.pet.color, lost.pet.name]);
+  assert.equal(saved[2].length, 8);
+  const back = deserializeAnimals(JSON.parse(JSON.stringify(saved)), w);
+  assert.equal(back.length, 3);
+  assert.deepEqual(back[0].pet, sitters[1].pet);
+  assert.deepEqual(back[1].pet, lost.pet);
+  assert.equal(back[2].pet, null);
+  // 坏数据：跟着 / 等着、颜色不对的整条丢掉；名字太长截掉，空的用默认名
+  const head = saved[0].slice(0, 8);
+  const fixed = deserializeAnimals([[...head, 3, 0, '团子'], [...head, 1, 9, '团子'], [...head, 1, 0, 5], [...head, 1, 0], [...head, 1, 0, '一二三四五六七八'], [...head, 1, 2, '  ']], w);
+  assert.equal(fixed.length, 2);
+  assert.equal(fixed[0].pet.name, '一二三四五六');
+  assert.equal(fixed[1].pet.name, PET_NAMES[2]);
+});

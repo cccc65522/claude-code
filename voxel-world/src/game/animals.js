@@ -2,12 +2,14 @@ import { AIR, CACTUS, GRASS, LOG, SAND, SNOW, isLiquid } from './blocks.js';
 import { moveBody } from './player.js';
 import { APPLE, BERRIES, RAW_MEAT, SCALE, SEEDS } from './items.js';
 import { touching } from './monsters.js';
+import { CATCH_UP, FOLLOW_START, FOLLOW_STOP, RUN_SPEED, isPet, lostPet, petFields, readPetFields, teleportSpot } from './pets.js';
 
 // 动物（都是原创设计）。不同种类住的地方、爱吃的东西、被打后的反应都不一样：
 // - 绒耳兔：草地上，一跳一跳的，爱吃麦种，被打就逃
 // - 鬃毛野猪：树林边的草地上，走路，爱吃苹果，被打会冲过来撞人（和平/创造模式下会逃）
 // - 圆圆鸭：水边的沙地或草地上，走路、会游泳，爱吃野莓，长大后时不时下一个鸭蛋
 // 喂了爱吃的东西的两只同种动物靠在一起会生小动物。
+// 小动物喂一口它爱吃的就会认你当妈妈，变成宠物（见 pets.js）。
 
 export const SPECIES = {
   rabbit: {
@@ -89,6 +91,9 @@ export function createAnimal(pos, { species = 'rabbit', baby = false, rand = Mat
     hurtFlash: 0,
     dissolve: 0,
     yaw: 0,
+    pet: null, // 宠物：{ name, stay, color }
+    happy: 0, // 认主、改名后头上冒红心的秒数
+    catchUp: false, // 宠物正在跟上来
   };
 }
 
@@ -170,11 +175,14 @@ function hop(a, dirX, dirZ, speed, up) {
  * 推进一只动物。
  * lure(species): 玩家现在能不能引这种动物（拿着麦种那一格、背包里有它爱吃的）。
  * hostile: 野猪被打后会不会反击（生存模式、不是和平）。
- * 返回 { damage, egg }：这一步撞了玩家多少血、要不要在哪一格下个蛋。
+ * 返回 { damage, egg, teleported }：这一步撞了玩家多少血、要不要在哪一格下个蛋、宠物是不是跟丢了跑回你身边。
+ * 宠物不管 lure、不逃跑也不生气：跟着你的离远了就跟上来，等着的坐着不动。
  */
 export function stepAnimal(world, a, player, dt, { rand = Math.random, lure = false, hostile = false } = {}) {
   const s = SPECIES[a.species];
-  const events = { damage: 0, egg: null };
+  const events = { damage: 0, egg: null, teleported: false };
+  const pet = isPet(a) ? a.pet : null;
+  a.happy = Math.max(0, (a.happy ?? 0) - dt);
   a.hurtFlash = Math.max(0, a.hurtFlash - dt);
   a.flee = Math.max(0, a.flee - dt);
   a.anger = hostile ? Math.max(0, a.anger - dt) : 0;
@@ -198,16 +206,38 @@ export function stepAnimal(world, a, player, dt, { rand = Math.random, lure = fa
     }
   }
 
+  // 跟丢的宠物直接回到你身边（找不到能站的地方就先等着）
+  if (lostPet(a, player)) {
+    const spot = teleportSpot(world, player);
+    if (spot) {
+      a.pos = spot;
+      a.vel = [0, 0, 0];
+      a.onGround = false;
+      a.catchUp = false;
+      events.teleported = true;
+    }
+  }
+
   const dx = player.pos[0] - a.pos[0];
   const dz = player.pos[2] - a.pos[2];
   const dist = Math.hypot(dx, dz) || 1e-6;
-  const lured = (typeof lure === 'function' ? lure(a.species) : lure) && dist < LURE_DISTANCE && dist > 1.6;
+  const lured = !pet && (typeof lure === 'function' ? lure(a.species) : lure) && dist < LURE_DISTANCE && dist > 1.6;
+  // 宠物离你超过 FOLLOW_START 格就跟上来，跟到 FOLLOW_STOP 格以内停下（中间不来回动）
+  if (pet && !pet.stay && a.dissolve === 0) {
+    if (dist > FOLLOW_START) a.catchUp = true;
+    else if (dist < FOLLOW_STOP) a.catchUp = false;
+  } else a.catchUp = false;
 
   // 这一步想往哪走、多快
   let dir = null;
   let speed = 0;
   if (a.dissolve > 0) {
     dir = null;
+  } else if (pet) {
+    if (a.catchUp) {
+      dir = [dx / dist, dz / dist];
+      speed = dist > CATCH_UP ? Math.max(RUN_SPEED, s.speed * 1.8) : s.speed * 1.8;
+    }
   } else if (a.anger > 0 && player.health > 0) {
     dir = [dx / dist, dz / dist];
     speed = s.chaseSpeed;
@@ -227,8 +257,11 @@ export function stepAnimal(world, a, player, dt, { rand = Math.random, lure = fa
       a.hopTimer -= dt;
       if (a.hopTimer <= 0 && a.dissolve === 0) {
         if (dir) {
+          const quick = a.flee > 0 || (pet && speed > s.speed * 2);
           hop(a, dir[0], dir[1], speed, a.flee > 0 ? 7.5 : 6);
-          a.hopTimer = a.flee > 0 ? 0.15 : 0.35;
+          a.hopTimer = quick ? 0.15 : 0.35;
+        } else if (pet?.stay) {
+          a.hopTimer = 0.5; // 等着：坐着不动
         } else if (a.rest > 0) {
           a.rest -= 0.5;
           a.hopTimer = 0.5; // 歇一会儿
@@ -242,8 +275,8 @@ export function stepAnimal(world, a, player, dt, { rand = Math.random, lure = fa
     }
     moveBody(world, a, dt);
   } else {
-    // 走路：没事干就随便走走、停停
-    if (!dir && a.dissolve === 0) {
+    // 走路：没事干就随便走走、停停（等着的宠物不走）
+    if (!dir && a.dissolve === 0 && !pet?.stay) {
       a.wanderTime -= dt;
       if (a.wanderTime <= 0) {
         if (rand() < (s.dash ? 0.55 : 0.4)) a.wanderDir = null;
@@ -285,9 +318,9 @@ export function stepAnimal(world, a, player, dt, { rand = Math.random, lure = fa
   return events;
 }
 
-// 喂爱吃的东西：成年、不在冷却里、还没在“想要宝宝”的状态才吃
+// 喂爱吃的东西：成年、不在冷却里、还没在“想要宝宝”的状态才吃（宠物不生小的）
 export function feedAnimal(a) {
-  if (a.baby || a.loveCooldown > 0 || a.love > 0 || a.dissolve > 0) return false;
+  if (a.baby || isPet(a) || a.loveCooldown > 0 || a.love > 0 || a.dissolve > 0) return false;
   a.love = LOVE_SECONDS;
   a.anger = 0;
   return true;
@@ -320,8 +353,9 @@ export function breed(animals, rand = Math.random) {
   return null;
 }
 
-// 被打：扣血、往后弹；胆小的逃跑，野猪（hostile 时）生气冲过来。返回是不是死了。
+// 被打：扣血、往后弹；胆小的逃跑，野猪（hostile 时）生气冲过来。返回是不是死了。宠物不会受伤。
 export function damageAnimal(a, amount, fromPos, { hostile = false } = {}) {
+  if (isPet(a)) return false;
   a.health -= amount;
   a.hurtFlash = 0.3;
   a.rest = 0;
@@ -365,25 +399,29 @@ export function shouldRemoveAnimal(a) {
 const r2 = (v) => Math.round(v * 100) / 100;
 
 // [x, y, z, 朝向, 小的还要几秒长大（成年是 0）, 繁殖冷却秒数, 血量, 种类编号]
+// 宠物后面再加 [1 跟着 / 2 等着, 围巾颜色编号, 名字]
 export function serializeAnimals(animals) {
   return animals
     .filter((a) => a.dissolve === 0 && a.health > 0)
     .map((a) => [
       r2(a.pos[0]), r2(a.pos[1]), r2(a.pos[2]), r2(a.yaw),
       a.baby ? Math.ceil(a.grow) : 0, Math.ceil(a.loveCooldown), a.health, SPECIES_ORDER.indexOf(a.species),
+      ...petFields(a),
     ]);
 }
 
-// 读档：丢掉坏数据；没有种类编号的老存档都是绒耳兔；原地被方块占了就放到这一列最上面
+// 读档：丢掉坏数据（宠物那三项不对的整条丢掉）；没有种类编号的老存档都是绒耳兔；原地被方块占了就放到这一列最上面
 export function deserializeAnimals(list, world) {
   if (!Array.isArray(list)) return [];
   const out = [];
   for (const e of list) {
     if (out.length >= MAX_TOTAL) break;
-    if (!Array.isArray(e) || (e.length !== 7 && e.length !== 8) || !e.every(Number.isFinite)) continue;
+    if (!Array.isArray(e) || ![7, 8, 11].includes(e.length) || !e.slice(0, 8).every(Number.isFinite)) continue;
     const [x, y, z, yaw, grow, cooldown, health] = e;
-    const species = e.length === 8 ? SPECIES_ORDER[e[7]] : 'rabbit';
+    const species = e.length >= 8 ? SPECIES_ORDER[e[7]] : 'rabbit';
     if (!species) continue;
+    const pet = e.length === 11 ? readPetFields(e[8], e[9], e[10]) : null;
+    if (e.length === 11 && !pet) continue;
     if (!world.inBounds(Math.floor(x), 0, Math.floor(z)) || y < 0 || y >= world.sizeY) continue;
     if (!Number.isInteger(health) || health < 1 || health > SPECIES[species].health) continue;
     const baby = grow > 0;
@@ -392,6 +430,7 @@ export function deserializeAnimals(list, world) {
     a.grow = baby ? Math.min(grow, GROW_UP_SECONDS) : 0;
     a.loveCooldown = Math.max(0, Math.min(cooldown, BREED_COOLDOWN));
     a.health = health;
+    a.pet = pet;
     if (world.isSolid(Math.floor(x), Math.floor(y), Math.floor(z))) {
       a.pos[1] = world.topY(Math.floor(x), Math.floor(z)) + 1;
     }

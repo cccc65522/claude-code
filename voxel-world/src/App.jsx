@@ -6,6 +6,7 @@ import TouchControls from './components/TouchControls.jsx';
 import Inventory from './components/Inventory.jsx';
 import Chest from './components/Chest.jsx';
 import SignEditor from './components/SignEditor.jsx';
+import PetCard from './components/PetCard.jsx';
 import { deserializeSigns, serializeSigns } from './game/signs.js';
 import { deserializeTreasures, serializeTreasures } from './game/treasure.js';
 import MapView from './components/MapView.jsx';
@@ -18,6 +19,7 @@ import { HOTBAR, HOTBAR_KEYS } from './game/blocks.js';
 import { SEEDS, SURVIVAL_HOTBAR, armorOf, bestFood, eat, itemName, sanitizeInventory } from './game/items.js';
 import { craft } from './game/crafting.js';
 import { deserializeAnimals, serializeAnimals } from './game/animals.js';
+import { updatePet } from './game/pets.js';
 import { deserializeBoats, serializeBoats } from './game/boats.js';
 import {
   canUseCustomSlot, chestKey, deserializeChests, respawnPoint, serializeChests, sleepCheck, transfer,
@@ -150,13 +152,14 @@ export default function App() {
   const [bagOpen, setBagOpen] = useState(false);
   const [chestOpen, setChestOpen] = useState(null); // 打开的箱子的坐标 "x,y,z"
   const [signOpen, setSignOpen] = useState(null); // 正在写的告示牌的坐标 "x,y,z"
+  const [petOpen, setPetOpen] = useState(null); // 打开的宠物卡片 { pet, fresh }（fresh：刚认主）
   const [custom, setCustom] = useState(session.custom);
   const [sleeping, setSleeping] = useState(false);
   const [audio, setAudio] = useState(loadVolume);
   const [mapOpen, setMapOpen] = useState(false);
   const [minimap, setMinimap] = useState(loadMinimap);
   const [, setTimeTick] = useState(0);
-  const panelOpen = bagOpen || chestOpen !== null || signOpen !== null || mapOpen;
+  const panelOpen = bagOpen || chestOpen !== null || signOpen !== null || petOpen !== null || mapOpen;
   const [health, setHealth] = useState(session.player.health);
   const [dead, setDead] = useState(null); // 死了的话是死因
   // The start or pause menu covers the game: the 3D view can stop redrawing (see Game).
@@ -330,6 +333,12 @@ export default function App() {
     if (!isTouch && document.pointerLockElement) document.exitPointerLock();
   }, []);
 
+  // 宠物卡片：对着自己的宠物右键，或者刚把小动物喂成宠物时
+  const openPet = useCallback((pet, fresh) => {
+    setPetOpen({ pet, fresh });
+    if (!isTouch && document.pointerLockElement) document.exitPointerLock();
+  }, []);
+
   // 把一样东西放到快捷栏最后一格
   const setCustomSlot = useCallback(
     (id) => {
@@ -352,6 +361,7 @@ export default function App() {
       setBagOpen(false);
       setChestOpen(null);
       setSignOpen(null);
+      setPetOpen(null);
       setMapOpen(false);
       if (resume) lockPointer();
       else setPaused(true);
@@ -635,6 +645,7 @@ export default function App() {
         signs={session.signs}
         treasures={session.treasures}
         onEditSign={openSign}
+        onOpenPet={openPet}
         onOpenChest={openChest}
         onSleep={onSleep}
         map={session.map}
@@ -721,8 +732,28 @@ export default function App() {
         />
       )}
 
-      {mapOpen && <MapView map={session.map} playerRef={playerRef} treasures={session.treasures} mode="full" onClose={() => closeBag(true)} isTouch={isTouch} />}
-      {minimap && started && !panelOpen && !dead && <MapView map={session.map} playerRef={playerRef} treasures={session.treasures} mode="mini" />}
+      {petOpen !== null && (
+        <PetCard
+          key={petOpen.pet.id}
+          pet={petOpen.pet}
+          fresh={petOpen.fresh}
+          isTouch={isTouch}
+          onClose={() => {
+            if (petOpen.fresh) showToast(`${petOpen.pet.pet.name}会跟着你`);
+            closeBag(true);
+          }}
+          onSave={(next) => {
+            const pet = petOpen.pet;
+            updatePet(pet, next);
+            onEdit();
+            closeBag(true);
+            showToast(pet.pet.stay ? `${pet.pet.name}在这儿等你` : `${pet.pet.name}会跟着你`);
+          }}
+        />
+      )}
+
+      {mapOpen && <MapView map={session.map} playerRef={playerRef} treasures={session.treasures} animals={session.animals} mode="full" onClose={() => closeBag(true)} isTouch={isTouch} />}
+      {minimap && started && !panelOpen && !dead && <MapView map={session.map} playerRef={playerRef} treasures={session.treasures} animals={session.animals} mode="mini" />}
 
       {sleeping && <div className="sleep-fade" aria-label="正在睡觉" />}
 
