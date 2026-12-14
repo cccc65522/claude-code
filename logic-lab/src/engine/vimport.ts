@@ -1366,6 +1366,16 @@ function elaborate(ast: ModuleAst, overrides: Map<string, Bit[]>, lib: Lib, key:
 
   // Registers that are never assigned but have an initial value are constants.
   for (const s of sigs.values()) if (!s.driven && s.init && !s.mem && s.dir !== 'input') s.init.forEach((b, i) => nl.connect(s.nets[i], b));
+  // Signals that are read but never assigned float (x in Verilog).
+  {
+    const read = new Set<number>();
+    for (const c of nl.cells) for (const b of c.ins) if (b >= 2) read.add(nl.find(b));
+    for (const c of nl.seq) for (const b of seqIns(c)) if (b >= 2) read.add(nl.find(b));
+    for (const s of sigs.values()) {
+      if (s.driven || s.init || s.mem || s.constant || s.kind === 'integer' || s.dir === 'input') continue;
+      if (s.dir === 'output' || s.nets.some((n) => read.has(nl.find(n)))) warn(`${s.name} 从来没有被赋值，读到的是悬空的值`, s.line);
+    }
+  }
 
   const ports: PortInfo[] = ast.ports.map((name) => {
     const s = sigs.get(name)!;

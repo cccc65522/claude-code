@@ -455,4 +455,6 @@ test('warnings and errors point at the line', () => {
   assert.match(error('module m (input a, output y)\n  assign y = a;\nendmodule'), /^2: 这里应该是 “;”/);
   assert.match(error('module m (input a, output y);\n  assign y = a;\n'), /endmodule/);
   assert.match(error('module m (input a, output y);\n  sub u (.x(a), .y(y));\nendmodule'), /^2: 找不到模块 sub/);
+  const floating = importVerilog('module f (input a, output y);\n  reg r;\n  assign y = a & r;\nendmodule');
+  assert.deepEqual(floating.warnings, ['f 第 2 行：r 从来没有被赋值，读到的是悬空的值']);
 });
