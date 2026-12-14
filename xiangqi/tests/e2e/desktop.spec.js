@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import fs from 'node:fs';
 import { trackErrors, open, start, point, iccs, clickMove, plies, movetext, waitPlies, expectNoProblems } from './helpers.js';
 
 test.beforeEach(({}, info) => {
@@ -577,5 +578,41 @@ test('file numbers sit under each file, follow a flip, and can be hidden', async
   await page.reload();
   await page.waitForFunction(() => window.__xq);
   await expect(page.locator('#files-bottom')).toBeHidden();
+  expectNoProblems(problems);
+});
+
+test('save the position as a picture', async ({ page }) => {
+  const problems = trackErrors(page);
+  await open(page);
+  await start(page, { mode: 'pvp' });
+  await page.locator('#move-text').fill('炮二平五');
+  await page.locator('#move-text').press('Enter');
+  await page.click('[data-cmd=menu]');
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('menuitem', { name: '保存局面图片' }).click()
+  ]);
+  expect(download.suggestedFilename()).toMatch(/^xiangqi-\d{8}-\d{4}\.png$/);
+  const buf = fs.readFileSync(await download.path());
+  expect(buf.subarray(1, 4).toString()).toBe('PNG');
+  expect([buf.readUInt32BE(16), buf.readUInt32BE(20)]).toEqual([684, 878]);
+  // Look inside: a piece on e0 (the red king), wood on an empty point, the cannon now on e2.
+  const px = await page.evaluate(async b64 => {
+    const img = new Image();
+    img.src = `data:image/png;base64,${b64}`;
+    await img.decode();
+    const c = document.createElement('canvas');
+    c.width = img.width; c.height = img.height;
+    const g = c.getContext('2d');
+    g.drawImage(img, 0, 0);
+    const at = (x, y) => [...g.getImageData(54 + x * 72 + 22, 32.4 + 54 + y * 72, 1, 1).data.slice(0, 3)];
+    return { king: at(4, 9), empty: at(4, 8), cannon: at(4, 7), oldCannon: at(7, 7) };
+  }, buf.toString('base64'));
+  const isPiece = ([r, g, b]) => r > 235 && g > 220 && b > 180;
+  expect(isPiece(px.king)).toBe(true);
+  expect(isPiece(px.cannon)).toBe(true);
+  expect(isPiece(px.empty)).toBe(false);
+  expect(isPiece(px.oldCannon)).toBe(false);
+  await expect(page.locator('#toast')).toContainText('已保存局面图片');
   expectNoProblems(problems);
 });

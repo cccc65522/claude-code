@@ -13,6 +13,7 @@ import { addToHistory, updateHistory, removeFromHistory, sanitizeHistory, histor
 import { shareHash, parseShareHash } from './engine/share.js';
 import { LESSONS, lessonMoves, lessonPlay, lessonRefusal, targetsLeft, minSteps } from './engine/lessons.js';
 import { BoardView } from './ui/board-view.js';
+import { drawPosition } from './ui/snapshot.js';
 import { EngineClient } from './ui/engine-client.js';
 import { dialog, menu, toast, esc } from './ui/ui.js';
 import { sound, playSound } from './ui/sound.js';
@@ -1167,6 +1168,7 @@ function moreMenu(anchor) {
     { label: '复制棋谱', action: copyRecord },
     { label: '复制分享链接', action: copyShareLink },
     { label: '复制局面（FEN）', action: () => copyText(app.game.pos.toFen(), '已复制局面') },
+    { label: '保存局面图片', action: savePicture },
     { label: '摆棋…', action: startEdit },
     { label: '导入棋谱…', action: importRecord },
     { label: '从局面开始…', action: importFen },
@@ -1194,6 +1196,41 @@ function copyRecord() {
   const head = g.startFen === new Position().toFen() ? '' : `[FEN "${g.startFen}"]\n`;
   const tail = g.result ? `\n${g.result.text}` : '';
   copyText(`${head}${g.movetext()}${tail}`, '已复制棋谱');
+}
+
+// The position on the board as a PNG: the share sheet on phones, a download elsewhere.
+async function savePicture() {
+  const { pos, last } = viewPosition();
+  const g = app.game;
+  const n = isLive() ? g.records.length : app.reviewIndex + 1;
+  const parts = [n ? `第 ${n} 手后` : '开局'];
+  if (isLive() && g.result) parts.push(g.result.text);
+  else parts.push(`轮到${SIDE_NAME[pos.side]}`);
+  if (app.opening && n) parts.push(app.opening);
+  const canvas = drawPosition(pos, { flipped: board.flipped, last, caption: parts.join(' · ') });
+  const blob = await new Promise(r => canvas.toBlob(r, 'image/png'));
+  if (!blob) { toast('生成图片失败'); return; }
+  const d = new Date();
+  const pad = x => String(x).padStart(2, '0');
+  const name = `xiangqi-${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}.png`;
+  const file = new File([blob], name, { type: 'image/png' });
+  if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file], title: '象棋局面' });
+      return;
+    } catch (e) {
+      if (e.name === 'AbortError') return; // closed the share sheet
+    }
+  }
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  toast('已保存局面图片');
 }
 
 function copyShareLink() {

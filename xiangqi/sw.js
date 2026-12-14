@@ -1,10 +1,10 @@
 // Offline support: network first for freshness, cache as the fallback.
 // Only this app's own old caches are cleaned up: other apps on the same origin share Cache Storage.
-const CACHE = 'yi-xiangqi-v4';
+const CACHE = 'yi-xiangqi-v5';
 const CORE = [
   './', 'index.html', 'css/app.css', 'manifest.webmanifest', 'icons/icon.svg', 'icons/apple-touch-icon.png',
   'js/app.js', 'js/engine/board.js', 'js/engine/eval.js', 'js/engine/notation.js', 'js/engine/game.js',
-  'js/engine/book.js', 'js/engine/search.js', 'js/engine/puzzles.js', 'js/engine/worker.js', 'js/engine/analysis.js', 'js/engine/clock.js', 'js/engine/history.js', 'js/engine/editor.js', 'js/engine/share.js', 'js/engine/lessons.js',
+  'js/engine/book.js', 'js/engine/search.js', 'js/engine/puzzles.js', 'js/engine/worker.js', 'js/engine/analysis.js', 'js/engine/clock.js', 'js/engine/history.js', 'js/engine/editor.js', 'js/engine/share.js', 'js/engine/lessons.js', 'js/ui/snapshot.js',
   'js/ui/board-view.js', 'js/ui/engine-client.js', 'js/ui/ui.js', 'js/ui/sound.js'
 ];
 
