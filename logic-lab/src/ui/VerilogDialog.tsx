@@ -11,7 +11,7 @@ import { download } from './exportImage.ts';
 const close = () => store.set({ dialog: null });
 
 const TOKEN =
-  /(\/\/[^\n]*)|("(?:[^"\\\n]|\\.)*")|(\b\d+'[bhd][0-9a-fA-FxzXZ_]+|#[0-9.]+\b|`\w+)|(\$\w+)|\b(module|endmodule|input|output|wire|reg|integer|localparam|assign|always|initial|begin|end|if|else|case|endcase|default|posedge|or|for)\b/g;
+  /(\/\/[^\n]*|\/\*[\s\S]*?\*\/)|("(?:[^"\\\n]|\\.)*")|(\b\d+'[sS]?[bhdoBHDO][0-9a-fA-FxzXZ_?]+|'[sS]?[bhdoBHDO][0-9a-fA-FxzXZ_?]+|\b\d+(?:\.\d+)?\b|#[0-9.]+\b|`\w+)|(\$\w+)|\b(module|endmodule|input|output|inout|wire|reg|integer|parameter|localparam|assign|always|initial|begin|end|if|else|case|casez|casex|endcase|default|posedge|negedge|or|for|repeat|while|signed)\b/g;
 
 /** Verilog with comments, strings, numbers, system tasks and keywords wrapped in spans. */
 export function highlightVerilog(code: string): ReactNode[] {

@@ -18,6 +18,7 @@ import type { Part, Project } from '../../src/engine/types.ts';
 import type { Val } from '../../src/engine/values.ts';
 import { toVerilog, type VerilogPort } from '../../src/engine/verilog.ts';
 import { importVerilog, VerilogError } from '../../src/engine/vimport.ts';
+import { VERILOG_SAMPLES } from '../../src/engine/vsamples.ts';
 
 // Without Icarus Verilog the hand-written designs are still imported and simulated, just not cross-checked.
 const hasIverilog = spawnSync('iverilog', ['-V']).status === 0;
@@ -36,6 +37,8 @@ function originalPort(sim: Simulator, p: VerilogPort): string {
 /** Bits of an imported design's output port (part P_<name>), MSB first. */
 function importedPort(sim: Simulator, project: Project, name: string): string {
   const part = project.main.parts.find((p) => p.id === `P_${name}`)!;
+  if (part.kind === 'seg7') return show('abcdefg'.split('').map((s) => sim.pinValue(part.id, s)));
+  if (part.kind === 'hex') return show([0, 1, 2, 3].map((i) => sim.pinValue(part.id, `d${i}`)));
   return part.kind === 'num' ? show(sim.busValue(part.id, 'i', part.dbits!)) : show([sim.pinValue(part.id, 'i')]);
 }
 
@@ -144,9 +147,9 @@ type Stim = (t: number) => Record<string, number>;
 function crossCheck(src: string, ticks: number, stim: Stim): { rows: string[][]; project: Project; warnings: string[] } {
   const im = importVerilog(src);
   const main = im.project.main;
-  const width = (p: Part) => (p.kind === 'bin' || p.kind === 'num' ? p.dbits! : 1);
+  const width = (p: Part) => (p.kind === 'bin' || p.kind === 'num' ? p.dbits! : p.kind === 'seg7' ? 7 : p.kind === 'hex' ? 4 : 1);
   const inputs = main.parts.filter((p) => p.id.startsWith('P_') && (p.kind === 'in' || p.kind === 'bin' || p.kind === 'clock'));
-  const outputs = main.parts.filter((p) => p.id.startsWith('P_') && (p.kind === 'out' || p.kind === 'num'));
+  const outputs = main.parts.filter((p) => p.id.startsWith('P_') && ['out', 'num', 'seg7', 'hex'].includes(p.kind));
   const clock = inputs.find((p) => p.kind === 'clock');
 
   const sim = new Simulator(compile(im.project));
@@ -385,6 +388,53 @@ endmodule`;
   for (let t = 0; t < 30; t++) sim.tick();
   assert.equal(sim.terminalText(parts(im.project, 'term')[0].id), 'Hello');
   assert.equal(sim.pinValue('P_done', 'i'), 1);
+});
+
+test('the samples in the import dialog build without warnings and match Icarus', () => {
+  const din = 0b1011_0110_1110_1001_1011_0001_0111_0110;
+  const stims: Record<string, [number, Stim]> = {
+    counter7: [40, (t) => ({ rst: t === 0 || t === 23 ? 1 : 0 })],
+    seqdet: [64, (t) => ({ rst: t === 0 || t === 40 ? 1 : 0, din: (din >>> t % 32) & 1 })],
+    alu: [1024, exhaustive([['a', 4], ['b', 4], ['op', 2]])],
+    lfsr: [300, () => ({})],
+    adder: [256, exhaustive([['a', 4], ['b', 4]])]
+  };
+  for (const s of VERILOG_SAMPLES) {
+    if (s.id === 'hello') {
+      // $write would interleave with the $display lines, so check the terminal directly.
+      const im = importVerilog(s.src);
+      assert.deepEqual(im.warnings, []);
+      const sim = new Simulator(compile(im.project));
+      sim.settle();
+      for (let t = 0; t < 60; t++) sim.tick();
+      assert.equal(sim.terminalText(parts(im.project, 'term')[0].id), 'Hello, Verilog!');
+      continue;
+    }
+    const [ticks, stim] = stims[s.id];
+    assert.ok(stim, `no stimulus for sample ${s.id}`);
+    assert.deepEqual(crossCheck(s.src, ticks, stim).warnings, [], s.id);
+  }
+  // A seven-segment output becomes a display.
+  const counter = importVerilog(VERILOG_SAMPLES.find((s) => s.id === 'counter7')!.src);
+  assert.equal(parts(counter.project, 'seg7').length, 1);
+});
+
+test('small logic is minimized and inverted signals are named ~x', () => {
+  const im = importVerilog(VERILOG_SAMPLES.find((s) => s.id === 'counter7')!.src);
+  // The case statement is a 4-input decoder: a two-level AND-OR with shared product terms.
+  assert.ok(im.stats.gates <= 45, `${im.stats.gates} gates`);
+  const labels = new Set(parts(im.project, 'tunnel').map((p) => p.label));
+  assert.ok(labels.has('~count[0]'));
+  assert.ok([...labels].some((l) => /^count=[01-]{4}$/.test(l!)), 'product terms read like truth-table rows');
+  const alu = importVerilog(VERILOG_SAMPLES.find((s) => s.id === 'alu')!.src);
+  const aluLabels = new Set(parts(alu.project, 'tunnel').map((p) => p.label));
+  assert.ok(aluLabels.has('a[0]^b[0]') && aluLabels.has('op=01'), [...aluLabels].join(' '));
+  // XOR-heavy logic stays as XOR gates.
+  const adder = importVerilog('module a (input [3:0] x, input [3:0] y, output [3:0] s);\n  assign s = x + y;\nendmodule');
+  assert.ok(parts(adder.project, 'xor').length >= 3);
+  // A comparison with a constant is one gate.
+  const eq = importVerilog('module e (input [5:0] x, output hit);\n  assign hit = x == 6\'d37;\nendmodule');
+  assert.equal(eq.stats.gates, 1 + 3, 'one AND and three NOTs');
 });
 
 test('warnings and errors point at the line', () => {

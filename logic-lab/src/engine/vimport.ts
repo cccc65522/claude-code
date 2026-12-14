@@ -10,6 +10,7 @@
 //    between named signals is drawn as a small tree, and blocks are packed into columns.
 import { CircuitBuilder, type PartOpts } from './builder.ts';
 import { partSpec, placedPins, rotatedSize } from './parts.ts';
+import { literals, minimize, type Implicant } from './qm.ts';
 import type { Circuit, Part, PartKind, Project, Rot } from './types.ts';
 import { parseVerilog, VerilogError, type Expr, type ModuleAst, type Stmt } from './vparse.ts';
 
@@ -1565,6 +1566,233 @@ function seqOuts(s: SeqCell): number[] {
   }
 }
 
+/**
+ * Two-level minimization: every small piece of logic (at most 6 inputs) between named
+ * signals is rebuilt as a minimal sum of products (Quine–McCluskey) when that takes
+ * fewer gates. Case statements and comparisons with constants shrink a lot; adders and
+ * other XOR-heavy logic stay as they are.
+ */
+function minimizeCones(m: ModuleNet, nl: Netlist, comb: Cell[], seq: SeqCell[], ports: PortInfo[], f: (b: Bit) => Bit): Cell[] {
+  const named = new Set<number>();
+  for (const s of m.sigs.values()) for (const n of s.nets) named.add(f(n));
+  const drv = new Map<number, Cell[]>();
+  for (const c of comb) {
+    const l = drv.get(c.out);
+    if (l) l.push(c);
+    else drv.set(c.out, [c]);
+  }
+  const external = new Set<number>([...seq.flatMap(seqOuts), ...ports.filter((p) => p.dir === 'input').flatMap((p) => p.nets)]);
+  const logicCell = (n: Bit): Cell | null => {
+    const l = drv.get(n);
+    if (!l || l.length !== 1 || external.has(n) || l[0].kind === 'tri') return null;
+    return l[0];
+  };
+  const readOutside = new Set<Bit>([...seq.flatMap(seqIns), ...ports.filter((p) => p.dir === 'output').flatMap((p) => p.nets)]);
+  const sinks = [...drv.keys()].filter((n) => logicCell(n) && logicCell(n)!.kind !== 'const' && (named.has(n) || readOutside.has(n)));
+  const sinkSet = new Set(sinks);
+  const notOf = new Map<number, number>();
+  for (const c of comb) if (c.kind === 'not' && logicCell(c.out) === c) notOf.set(c.ins[0], c.out);
+  const readers = new Map<number, Cell[]>();
+  for (const c of comb)
+    for (const n of new Set(c.ins)) {
+      const l = readers.get(n);
+      if (l) l.push(c);
+      else readers.set(n, [c]);
+    }
+  type Cand = { root: number; cone: Cell[]; support: number[]; imps: Implicant[]; inverted: boolean };
+  const litKey = (c: Cand, imp: Implicant) =>
+    literals(imp, c.support.length)
+      .map((l) => (l.neg ? '~' : '') + c.support[l.v])
+      .sort()
+      .join(',');
+  // Gates the new logic needs; product terms used by several outputs are built once.
+  const cost = (cs: Cand[]) => {
+    const nots = new Set<number>();
+    const ands = new Set<string>();
+    let n = 0;
+    for (const c of cs) {
+      for (const imp of c.imps) {
+        const ls = literals(imp, c.support.length);
+        for (const l of ls) if (l.neg && !notOf.has(c.support[l.v])) nots.add(c.support[l.v]);
+        if (ls.length > 1) ands.add(litKey(c, imp));
+      }
+      n += c.imps.length > 1 ? Math.ceil((c.imps.length - 1) / 7) : c.inverted || (c.imps.length === 1 && literals(c.imps[0], c.support.length).length === 1) ? 1 : 0;
+    }
+    return n + nots.size + ands.size;
+  };
+  // Gates that go away: the outputs' gates and everything only they read.
+  const freed = (cs: Cand[]) => {
+    const gone = new Set<Cell>(cs.map((c) => logicCell(c.root)!));
+    const pool = [...new Set(cs.flatMap((c) => c.cone))];
+    for (let changed = true; changed; ) {
+      changed = false;
+      for (const c of pool)
+        if (!gone.has(c) && !readOutside.has(c.out) && !sinkSet.has(c.out) && (readers.get(c.out) ?? []).every((r) => gone.has(r))) {
+          gone.add(c);
+          changed = true;
+        }
+    }
+    return gone.size;
+  };
+
+  const cands: Cand[] = [];
+  for (const root of sinks) {
+    const support: number[] = [];
+    const cone: Cell[] = [];
+    const seen = new Set<number>();
+    const onStack = new Set<number>();
+    let ok = true;
+    const visit = (n: Bit) => {
+      if (n < 2 || seen.has(n) || !ok) return;
+      if (onStack.has(n)) {
+        ok = false;
+        return;
+      }
+      const c = logicCell(n);
+      if (n !== root && (!c || sinkSet.has(n))) {
+        seen.add(n);
+        support.push(n);
+        return;
+      }
+      if (!c) {
+        ok = false;
+        return;
+      }
+      onStack.add(n);
+      c.ins.forEach(visit);
+      onStack.delete(n);
+      seen.add(n);
+      if (c.kind !== 'const') cone.push(c);
+    };
+    visit(root);
+    const k = support.length;
+    if (!ok || k === 0 || k > 6 || cone.length <= 1) continue;
+    const pos = new Map(support.map((n, j) => [n, j]));
+    const ones: number[] = [];
+    const zeros: number[] = [];
+    for (let row = 0; row < 1 << k; row++) {
+      const memo = new Map<number, number>();
+      const val = (n: Bit): number => {
+        if (n === 0 || n === 1) return n;
+        if (n === Z) return 0;
+        const j = pos.get(n);
+        if (j !== undefined) return (row >> (k - 1 - j)) & 1;
+        const hit = memo.get(n);
+        if (hit !== undefined) return hit;
+        const c = logicCell(n)!;
+        const a = c.ins.map(val);
+        const and = a.every((x) => x === 1) ? 1 : 0;
+        const or = a.some((x) => x === 1) ? 1 : 0;
+        const xor = a.reduce((s, x) => s ^ x, 0);
+        const v: Record<CombKind, number> = {
+          const: c.value ?? 0,
+          not: 1 - a[0],
+          buf: a[0],
+          and,
+          nand: 1 - and,
+          or,
+          nor: 1 - or,
+          xor,
+          xnor: 1 - xor,
+          mux: a[2] ? a[1] : a[0],
+          tri: a[0]
+        };
+        memo.set(n, v[c.kind]);
+        return v[c.kind];
+      };
+      (val(root) ? ones : zeros).push(row);
+    }
+    const plain: Cand = { root, cone, support, imps: minimize(k, ones), inverted: false };
+    const inv: Cand = { root, cone, support, imps: minimize(k, zeros), inverted: true };
+    cands.push(cost([inv]) < cost([plain]) ? inv : plain);
+  }
+
+  // Outputs whose logic overlaps are decided together (a case statement is one mux tree).
+  const group = cands.map((_, i) => i);
+  const findG = (i: number): number => (group[i] === i ? i : (group[i] = findG(group[i])));
+  const owner = new Map<Cell, number>();
+  cands.forEach((c, i) =>
+    c.cone.forEach((cell) => {
+      const o = owner.get(cell);
+      if (o === undefined) owner.set(cell, i);
+      else group[findG(i)] = findG(o);
+    })
+  );
+  const groups = new Map<number, Cand[]>();
+  cands.forEach((c, i) => {
+    const g = findG(i);
+    const l = groups.get(g);
+    if (l) l.push(c);
+    else groups.set(g, [c]);
+  });
+  const chosen: Cand[] = [];
+  for (const cs of groups.values()) {
+    if (cost(cs) < freed(cs)) chosen.push(...cs);
+    else for (const c of cs) if (cost([c]) < freed([c])) chosen.push(c);
+  }
+
+  const removed = new Set<Cell>();
+  const added: Cell[] = [];
+  const products = new Map<string, number>();
+  const lit = (x: number, neg: boolean): Bit => {
+    if (!neg) return x;
+    let n = notOf.get(x);
+    if (n === undefined) {
+      n = nl.net();
+      added.push({ kind: 'not', ins: [x], out: n });
+      notOf.set(x, n);
+    }
+    return n;
+  };
+  for (const c of chosen) {
+    const { root, imps, inverted, support } = c;
+    removed.add(logicCell(root)!);
+    if (imps.length === 0 || (imps.length === 1 && literals(imps[0], support.length).length === 0)) {
+      added.push({ kind: 'const', ins: [], out: root, value: (imps.length === 0) === inverted ? 1 : 0 });
+      continue;
+    }
+    const term = (imp: Implicant, out: number | null): Bit => {
+      const ls = literals(imp, support.length).map((l) => lit(support[l.v], l.neg));
+      if (ls.length === 1 && out === null) return ls[0];
+      const key = litKey(c, imp);
+      const have = products.get(key);
+      if (have !== undefined && out === null) return have;
+      if (have !== undefined || ls.length === 1) {
+        added.push({ kind: 'buf', ins: [have ?? ls[0]], out: out! });
+        return out!;
+      }
+      const net = out ?? nl.net();
+      added.push({ kind: 'and', ins: ls, out: net });
+      products.set(key, net);
+      return net;
+    };
+    if (imps.length === 1 && !inverted) {
+      term(imps[0], root);
+      continue;
+    }
+    let level = imps.map((imp) => term(imp, null));
+    if (level.length === 1) {
+      added.push({ kind: 'not', ins: level, out: root });
+      continue;
+    }
+    while (level.length > 8) {
+      const next: Bit[] = [];
+      for (let i = 0; i < level.length; i += 8) {
+        const chunk = level.slice(i, i + 8);
+        if (chunk.length === 1) next.push(chunk[0]);
+        else {
+          const out = nl.net();
+          added.push({ kind: 'or', ins: chunk, out });
+          next.push(out);
+        }
+      }
+      level = next;
+    }
+    added.push({ kind: inverted ? 'nor' : 'or', ins: level, out: root });
+  }
+  return [...comb.filter((c) => !removed.has(c)), ...added];
+}
+
 function remap(s: SeqCell, f: (b: Bit) => Bit): SeqCell {
   switch (s.kind) {
     case 'dff':
@@ -1636,6 +1864,7 @@ function buildCircuit(
       ports.forEach((p) => (p.nets = p.nets.map(a)));
     }
   }
+  comb = minimizeCones(m, nl, comb, seq, ports, f);
   const inPorts = ports.filter((p) => p.dir === 'input' && !consumed.has(p.name));
   const outPorts = ports.filter((p) => p.dir === 'output' && !consumed.has(p.name));
 
@@ -1758,12 +1987,58 @@ function buildCircuit(
       if (r >= 2 && !labels.has(r)) labels.set(r, label);
     });
   }
+  // A memory's data outputs are called mem.q[k].
+  {
+    const offset = new Map<string, number>();
+    for (const s of seq) {
+      if (s.kind !== 'rom' && s.kind !== 'ram') continue;
+      const outs = s.kind === 'rom' ? s.d : s.o;
+      const lo = offset.get(s.name) ?? 0;
+      offset.set(s.name, lo + outs.length);
+      outs.forEach((n, k) => {
+        const l = `${s.name}.q[${lo + k}]`;
+        if (n >= 2 && !labels.has(n) && !used.has(l)) {
+          labels.set(n, l);
+          used.add(l);
+        }
+      });
+    }
+  }
   let gen = 0;
+  /**
+   * A gate over named signals is named by its expression: "a[0]^b[0]". A product of bits
+   * of one signal reads like a row of a truth table: ~count[3] & count[2] & count[0] is
+   * "count=01-1".
+   */
+  const exprName = (d: Cell): string | null => {
+    const op = d.kind === 'and' ? '&' : d.kind === 'or' ? '|' : d.kind === 'xor' ? '^' : null;
+    if (!op) return null;
+    const names = d.ins.map((n) => (n >= 2 ? labels.get(n) : undefined));
+    if (names.some((x) => x === undefined || !/^~?[A-Za-z_][\w$]*(\[\d+\])?$/.test(x))) return null;
+    const m1 = names.map((x) => /^(~?)([A-Za-z_][\w$]*)(?:\[(\d+)\])?$/.exec(x!)!);
+    const sig = m.sigs.get(m1[0][2]);
+    if (op === '&' && sig && sig.width > 1 && m1.every((x) => x[2] === m1[0][2] && x[3] !== undefined)) {
+      const bits = new Map(m1.map((x) => [+x[3], x[1] ? '0' : '1']));
+      const idx = Array.from({ length: sig.width }, (_, i) => (sig.msb >= sig.lsb ? sig.msb - i : sig.msb + i));
+      return `${sig.name}=${idx.map((i) => bits.get(i) ?? '-').join('')}`;
+    }
+    const s = names.join(op);
+    return s.length <= 20 ? s : null;
+  };
   const label = (n: number): string => {
     let l = labels.get(n);
     if (l) return l;
-    do l = `t${++gen}`;
-    while (used.has(l));
+    // An inverted signal is called ~name.
+    const d = combDriver(n);
+    const src = d?.kind === 'not' && d.ins[0] >= 2 ? d.ins[0] : null;
+    const inv = src !== null && (labels.has(src) || combDriver(src)?.kind !== 'not') ? `~${label(src)}` : null;
+    const prod = d ? exprName(d) : null;
+    if (inv && !used.has(inv)) l = inv;
+    else if (prod && !used.has(prod)) l = prod;
+    else
+      do l = `t${++gen}`;
+      while (used.has(l));
+    used.add(l);
     labels.set(n, l);
     return l;
   };
@@ -1848,6 +2123,18 @@ function buildCircuit(
     }
   }
   for (const p of outPorts) {
+    // Top level: a 7-bit output called seg…/disp… drives a seven-segment display (bit 0 = a),
+    // a 4-bit output called hex… a hexadecimal display.
+    if (top && p.width === 7 && /seg|disp/i.test(p.name)) {
+      const pins = 'abcdefg'.split('').map((s, i): [string, Laid | null] => [s, inTree(p.nets[i])]);
+      outBlocks.push(partNode(project, 'seg7', { id: `P_${p.name}`, label: p.name }, pins, [], null));
+      continue;
+    }
+    if (top && p.width === 4 && /^hex/i.test(p.name)) {
+      const pins = p.nets.map((n, i): [string, Laid | null] => [`d${i}`, inTree(n)]);
+      outBlocks.push(partNode(project, 'hex', { id: `P_${p.name}`, label: p.name }, pins, [], null));
+      continue;
+    }
     for (const ch of portChunks(p)) {
       const nets = p.nets.slice(ch.lo, ch.lo + ch.n);
       if (p.width === 1) outBlocks.push(partNode(project, 'out', { id: ch.id, label: ch.label }, [['i', inTree(nets[0])]], [], null));

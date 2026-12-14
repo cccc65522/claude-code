@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { findCircuit } from './engine/compile.ts';
 import { levelById } from './engine/levels.ts';
 import { decodeShare, encodeShare, parseProject, projectToJSON } from './engine/serialize.ts';
@@ -45,6 +45,9 @@ import { LevelsPanel } from './ui/LevelsPanel.tsx';
 import { Palette } from './ui/Palette.tsx';
 import { AnalysisPanel } from './ui/TruthPanel.tsx';
 import { Waveform } from './ui/Waveform.tsx';
+
+// The Verilog synthesizer is only loaded when its dialog opens.
+const VerilogImportDialog = lazy(() => import('./ui/VerilogImportDialog.tsx').then((m) => ({ default: m.VerilogImportDialog })));
 
 const save = () => saveProject(simctl.inputValues());
 
@@ -237,6 +240,9 @@ function FileMenu() {
           </button>
           <button role="menuitem" onClick={run(() => store.set({ dialog: 'verilog' }))} data-testid="menu-verilog">
             导出 Verilog…
+          </button>
+          <button role="menuitem" disabled={!free} onClick={run(() => store.set({ dialog: 'verilog-import' }))} data-testid="menu-verilog-import">
+            从 Verilog 生成电路…
           </button>
         </div>
       )}
@@ -589,6 +595,11 @@ export function App() {
       {dialog === 'help' && <HelpDialog />}
       {dialog === 'asm' && <AsmDialog />}
       {dialog === 'verilog' && <VerilogDialog />}
+      {dialog === 'verilog-import' && (
+        <Suspense fallback={null}>
+          <VerilogImportDialog />
+        </Suspense>
+      )}
       {toastMsg && (
         <div key={toastMsg.id} className={`toast ${toastMsg.kind}`} role="status" data-testid="toast">
           {toastMsg.text}

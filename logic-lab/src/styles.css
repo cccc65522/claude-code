@@ -2029,3 +2029,101 @@ pre.code.verilog {
     flex-basis: 100%;
   }
 }
+
+/* Verilog import: an editor made of a transparent textarea over highlighted code */
+.vimport-modal .verilog-opts {
+  align-items: center;
+}
+.vimport-help {
+  flex-basis: 100%;
+  font-size: 13px;
+}
+.vimport-help summary {
+  cursor: pointer;
+  color: var(--dim);
+}
+.vimport-help ul {
+  margin: 6px 0 0;
+  padding-left: 20px;
+  line-height: 1.6;
+}
+.vedit {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  margin: 8px 0;
+  height: min(46vh, 480px);
+  overflow: auto;
+  font: 12.5px/1.45 ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+}
+.vedit:focus-within {
+  border-color: var(--accent);
+}
+.vedit-gutter {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  padding: 8px 8px 8px 10px;
+  text-align: right;
+  color: var(--dim);
+  background: var(--panel-2);
+  border-right: 1px solid var(--border);
+  user-select: none;
+  min-height: 100%;
+}
+.vedit-gutter .err {
+  color: var(--danger);
+  font-weight: 700;
+}
+.vedit-code {
+  position: relative;
+  display: grid;
+  min-width: 0;
+}
+.vedit-code > pre,
+.vedit-code > textarea {
+  grid-area: 1 / 1;
+  margin: 0;
+  padding: 8px 10px;
+  border: 0;
+  font: inherit;
+  white-space: pre;
+  overflow: hidden;
+  tab-size: 2;
+}
+.vedit-code > pre {
+  pointer-events: none;
+}
+.vedit-code > textarea {
+  color: transparent;
+  caret-color: var(--text);
+  background: transparent;
+  resize: none;
+  outline: none;
+  min-height: 100%;
+}
+.vedit-code > textarea::selection {
+  background: color-mix(in srgb, var(--accent) 30%, transparent);
+}
+.vedit-errline {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 1.45em;
+  background: color-mix(in srgb, var(--danger) 16%, transparent);
+  pointer-events: none;
+}
+.vimport-status {
+  margin: 0 0 6px;
+}
+.linklike {
+  border: 0;
+  background: none;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
