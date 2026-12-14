@@ -306,7 +306,7 @@ export function quantizeStep(x, swing = 0) {
  * Cut a voice's timeline into patterns of `L` bars, reusing a pattern wherever chunks repeat.
  * @returns {{L, chunks: Array<{bar, key, items}>, distinct: number, cuts: number}}
  */
-function segment(items, L, drums) {
+export function segment(items, L, drums) {
   const span = L * STEPS_PER_BAR;
   const byChunk = new Map();
   let cuts = 0;

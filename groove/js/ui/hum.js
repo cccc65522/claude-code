@@ -16,6 +16,7 @@ export class Hum {
     this.take = null;
     $('#hum-start').onclick = () => (this.take ? this.finish() : this.start());
     $('#hum-file').onclick = () => $('#hum-file-input').click();
+    $('#hum-compose').onclick = () => { this.dlg.close(); this.app.select(this.trackId, this.patternId); this.app.compose.open(); };
     $('#hum-file-input').onchange = e => {
       const file = e.target.files[0];
       e.target.value = '';
@@ -29,6 +30,7 @@ export class Hum {
     this.patternId = pattern.id;
     $('#hum-target').textContent = `${track.name} · ${pattern.name}（${pattern.bars} 小节）`;
     this.status('准备好就点「开始」：先响一小节预备拍，然后跟着伴奏唱。');
+    $('#hum-compose').hidden = true;
     this.reset();
     this.dlg.showModal();
   }
@@ -209,6 +211,7 @@ export class Hum {
     const names = notes.slice(0, 8).map(n => noteName(n.pitch)).join(' ');
     this.status(`从${source}里听出 ${notes.length} 个音：${names}${notes.length > 8 ? ' …' : ''}`);
     toast(`已把 ${notes.length} 个音符写进「${pattern.name}」（可撤销）`);
+    $('#hum-compose').hidden = false;
   }
 
   drawTrace() {
