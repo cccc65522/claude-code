@@ -873,3 +873,60 @@ test('export Verilog: a combinational circuit gets a truth-table testbench', asy
   await page.keyboard.press('Escape');
   await expect(page.locator('.modal')).toHaveCount(0);
 });
+
+test('Verilog import: errors point at their line, the module becomes a working circuit, undo brings the old one back', async ({ page }) => {
+  await fresh(page);
+  await page.getByTestId('file-menu').click();
+  await page.getByTestId('menu-verilog-import').click();
+  // The first sample is ready to build.
+  await expect(page.getByTestId('vimport-summary')).toContainText('顶层 counter7');
+  const src = page.getByTestId('vimport-source');
+  await src.fill('module m (input a, input b, output y);\n  assign y = a & ~b\nendmodule');
+  await expect(page.getByTestId('vimport-error')).toContainText('第 3 行：这里应该是 “;”');
+  await expect(page.getByTestId('vimport-build')).toBeDisabled();
+  await expect(page.locator('.vedit-gutter .err')).toHaveText('3');
+  await src.fill('module m (input a, input b, output y);\n  assign y = a & ~b;\nendmodule');
+  await expect(page.getByTestId('vimport-summary')).toContainText('2 个门');
+  await page.getByTestId('vimport-build').click();
+  await expect(page.locator('.modal')).toHaveCount(0);
+  await expect(page.getByTestId('toast')).toContainText('已从 Verilog 生成“m”');
+
+  const y = readout(page, 'P_y');
+  await expect(y).toHaveText('0');
+  await clickPart(page, 'P_a');
+  await expect(y).toHaveText('1');
+  await clickPart(page, 'P_b');
+  await expect(y).toHaveText('0');
+
+  await page.keyboard.press('Control+z');
+  await expect(page.locator('.canvas [data-part="P_y"]')).toHaveCount(0);
+  await expect(page.locator('.canvas .part.kind-xor')).toHaveCount(1); // the half adder again
+});
+
+test('Verilog import samples: a counter on a 7-segment display and a terminal that prints', async ({ page }) => {
+  await fresh(page);
+  await page.getByTestId('file-menu').click();
+  await page.getByTestId('menu-verilog-import').click();
+  await page.getByTestId('vimport-sample').selectOption('counter7');
+  await page.getByTestId('vimport-build').click();
+  await expect(page.locator('.canvas .part.kind-seg7')).toHaveCount(1);
+  // Minimized decoder: product terms are named like truth-table rows.
+  await expect(page.locator('.canvas .part.kind-tunnel text', { hasText: /^count=[01-]{4}$/ }).first()).toBeVisible();
+  const count = page.locator('.canvas [data-part="P_count"] .num-hex');
+  await expect(count).toHaveText('0');
+  // Each step is half a clock period: six steps, three rising edges.
+  for (let i = 0; i < 6; i++) await page.getByTestId('step').click();
+  await expect(count).toHaveText('3');
+
+  await page.getByTestId('file-menu').click();
+  await page.getByTestId('menu-verilog-import').click();
+  // The editor keeps the last source; pick another sample.
+  await page.getByTestId('vimport-sample').selectOption('hello');
+  await expect(page.getByTestId('vimport-summary')).toContainText('1 个存储器');
+  await page.getByTestId('vimport-build').click();
+  await page.locator('.speed').selectOption('64');
+  await page.getByTestId('run').click();
+  await expect(page.locator('.canvas [data-part="P_done"] text.io-text')).toHaveText('1', { timeout: 15000 });
+  const screen = await page.locator('.canvas .part.kind-term .term-text').allTextContents();
+  expect(screen.join('').replace('▌', '')).toBe('Hello, Verilog!');
+});

@@ -2058,6 +2058,12 @@ pre.code.verilog {
   overflow: auto;
   font: 12.5px/1.45 ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
 }
+@media (max-width: 600px) {
+  /* Keep the build button on screen on a phone. */
+  .vedit {
+    height: max(150px, 30vh);
+  }
+}
 .vedit:focus-within {
   border-color: var(--accent);
 }
