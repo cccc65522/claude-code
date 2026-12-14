@@ -3,6 +3,21 @@
 // what only Safari's engine (JavaScriptCore, WebKit layout) gets wrong.
 import { test, expect } from '@playwright/test';
 
+// 币衡 asks CoinGecko for market data; the smoke test answers with a tiny fixed reply instead, so it
+// never depends on an outside API (or its rate limits).
+async function fakeCoinGecko(page) {
+  const coin = {
+    id: 'bitcoin', symbol: 'btc', name: 'Bitcoin', image: '', current_price: 432000, market_cap: 8.6e12, market_cap_rank: 1,
+    total_volume: 2e11, price_change_percentage_24h: 2.5, price_change_percentage_24h_in_currency: 2.5,
+    price_change_percentage_7d_in_currency: 3, sparkline_in_7d: { price: [420000, 425000, 431000, 432000] }
+  };
+  await page.route('https://api.coingecko.com/**', route => {
+    const path = new URL(route.request().url()).pathname;
+    const body = path.endsWith('/coins/markets') ? [coin] : path.endsWith('/global') ? { data: {} } : {};
+    return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(body) });
+  });
+}
+
 const APPS = [
   {
     name: '复习本', path: '',
@@ -55,6 +70,16 @@ const APPS = [
     }
   },
   {
+    name: '币衡', path: 'crypto/',
+    setup: fakeCoinGecko,
+    async check(page) {
+      await expect(page.locator('.coin-row').first()).toContainText('¥432,000.00');
+      await page.locator('#tabs [data-view="portfolio"]').tap();
+      await expect(page.getByText('还没有交易记录')).toBeVisible();
+      await expect(page.locator('#tabs')).toBeInViewport();
+    }
+  },
+  {
     name: '门道', path: 'logic-lab/',
     async check(page) {
       await expect(page.getByTestId('canvas')).toBeVisible();
@@ -68,6 +93,7 @@ for (const app of APPS) {
     const problems = [];
     page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
     page.on('console', (m) => { if (m.type() === 'error') problems.push(`console: ${m.text()}`); });
+    await app.setup?.(page);
     await page.goto(app.path);
     await app.check(page);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);

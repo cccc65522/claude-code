@@ -1,0 +1,19 @@
+{
+  "name": "biheng-crypto",
+  "version": "1.0.0",
+  "private": true,
+  "description": "币衡：加密货币行情、持仓记账（平均成本 / 先进先出）、定投回测、价格提醒，数据只存在浏览器里",
+  "type": "module",
+  "scripts": {
+    "start": "node scripts/serve.js",
+    "test": "node --test tests/unit/*.test.js",
+    "test:e2e": "playwright test",
+    "test:all": "npm test && npm run test:e2e"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.63.0"
+  }
+}
