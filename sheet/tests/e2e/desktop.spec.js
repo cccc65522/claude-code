@@ -15,6 +15,7 @@ test('the sample workbook loads and computes across three sheets', async ({ page
   await page.getByRole('tab', { name: '函数演示' }).click();
   await expect(cell(page, 'C12')).toHaveText('陈静');
   await expect(cell(page, 'C10')).toHaveText('¥548.30');
+  await expect(cell(page, 'C16')).toHaveText('-¥5,307.27'); // =PMT(...) shows as money
   await expectNoProblems(problems);
 });
 
