@@ -3,7 +3,7 @@ import { useRef, useState } from 'react';
 const RADIUS = 52;
 
 // 手机操作：左下角摇杆移动，在屏幕其他地方拖动转视角，右下角按钮挖 / 放 / 跳。
-export default function TouchControls({ input, onPause, flying, onToggleFly, onBag, onEat, onMap }) {
+export default function TouchControls({ input, onPause, flying, riding, onToggleFly, onBag, onEat, onMap }) {
   const joyId = useRef(null);
   const joyCenter = useRef([0, 0]);
   const lookId = useRef(null);
@@ -108,7 +108,7 @@ export default function TouchControls({ input, onPause, flying, onToggleFly, onB
         <button type="button" className="tbtn dig" {...hold('dig')}>挖</button>
         <button type="button" className="tbtn place" {...hold('place')}>放</button>
         <button type="button" className="tbtn jump" {...flag('touchJump')}>{flying ? '上' : '跳'}</button>
-        {flying && <button type="button" className="tbtn down" {...flag('touchDown')}>下</button>}
+        {(flying || riding) && <button type="button" className="tbtn down" {...flag('touchDown')}>{riding ? '下船' : '下'}</button>}
       </div>
 
       <div className="touch-top">

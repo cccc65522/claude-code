@@ -5,6 +5,10 @@ import Hud from './components/Hud.jsx';
 import TouchControls from './components/TouchControls.jsx';
 import Inventory from './components/Inventory.jsx';
 import Chest from './components/Chest.jsx';
+import SignEditor from './components/SignEditor.jsx';
+import PetCard from './components/PetCard.jsx';
+import { deserializeSigns, serializeSigns } from './game/signs.js';
+import { deserializeTreasures, serializeTreasures } from './game/treasure.js';
 import MapView from './components/MapView.jsx';
 import { MapData, packExplored, unpackExplored } from './game/map.js';
 import { sanitizeWeather, setWeather } from './game/weather.js';
@@ -15,12 +19,15 @@ import { HOTBAR, HOTBAR_KEYS } from './game/blocks.js';
 import { SEEDS, SURVIVAL_HOTBAR, armorOf, bestFood, eat, itemName, sanitizeInventory } from './game/items.js';
 import { craft } from './game/crafting.js';
 import { deserializeAnimals, serializeAnimals } from './game/animals.js';
+import { updatePet } from './game/pets.js';
+import { deserializeBoats, serializeBoats } from './game/boats.js';
 import {
   canUseCustomSlot, chestKey, deserializeChests, respawnPoint, serializeChests, sleepCheck, transfer,
 } from './game/home.js';
 import { MAX_AIR, MAX_HEALTH, MAX_HUNGER, sanitizeHealth, sanitizeHunger } from './game/health.js';
 import { Sim } from './game/sim.js';
 import { MORNING, NIGHT, clockText, skyAt, wrapTime } from './game/daynight.js';
+import { deserializeCampfires, serializeCampfires } from './game/campfire.js';
 import { clampVolume, sound } from './game/sound.js';
 
 const SAVE_KEY = 'voxel-world:v1';
@@ -118,12 +125,16 @@ function buildSession(save) {
   const inventory = sanitizeInventory(save?.inventory);
   const monsters = []; // 怪物不存档，会重新出现
   const animals = deserializeAnimals(save?.animals, world); // 动物存档
+  const boats = deserializeBoats(save?.boats, world); // 小船
   const chests = deserializeChests(save?.chests, world); // 箱子里的东西
+  const campfires = deserializeCampfires(save?.campfires, world); // 篝火上烤着的东西
+  const signs = deserializeSigns(save?.signs, world); // 告示牌上的字
+  const treasures = deserializeTreasures(save?.treasures, world); // 漂流瓶里藏宝图上的宝藏
   const custom = canUseCustomSlot(save?.custom) ? save.custom : SEEDS; // 快捷栏最后一格
   const map = new MapData(world, unpackExplored(save?.explored, world.sizeX * world.sizeZ)); // 地图和探索记录
   map.explore(player.pos[0], player.pos[2]);
   const weather = sanitizeWeather(save?.weather); // 天气
-  return { world, sim, player, time, mode, inventory, monsters, animals, chests, custom, map, weather, id: Math.random().toString(36).slice(2) };
+  return { world, sim, player, time, mode, inventory, monsters, animals, boats, chests, campfires, signs, treasures, custom, map, weather, id: Math.random().toString(36).slice(2) };
 }
 
 export default function App() {
@@ -132,6 +143,7 @@ export default function App() {
   const [paused, setPaused] = useState(true);
   const [selected, setSelected] = useState(0);
   const [flying, setFlying] = useState(session.player.flying);
+  const [riding, setRiding] = useState(false);
   const [toast, setToast] = useState(null);
   const [mode, setMode] = useState(session.mode);
   const [peaceful, setPeaceful] = useState(loadPeaceful);
@@ -139,13 +151,15 @@ export default function App() {
   peacefulRef.current = peaceful;
   const [bagOpen, setBagOpen] = useState(false);
   const [chestOpen, setChestOpen] = useState(null); // 打开的箱子的坐标 "x,y,z"
+  const [signOpen, setSignOpen] = useState(null); // 正在写的告示牌的坐标 "x,y,z"
+  const [petOpen, setPetOpen] = useState(null); // 打开的宠物卡片 { pet, fresh }（fresh：刚认主）
   const [custom, setCustom] = useState(session.custom);
   const [sleeping, setSleeping] = useState(false);
   const [audio, setAudio] = useState(loadVolume);
   const [mapOpen, setMapOpen] = useState(false);
   const [minimap, setMinimap] = useState(loadMinimap);
   const [, setTimeTick] = useState(0);
-  const panelOpen = bagOpen || chestOpen !== null || mapOpen;
+  const panelOpen = bagOpen || chestOpen !== null || signOpen !== null || petOpen !== null || mapOpen;
   const [health, setHealth] = useState(session.player.health);
   const [dead, setDead] = useState(null); // 死了的话是死因
   // The start or pause menu covers the game: the 3D view can stop redrawing (see Game).
@@ -196,10 +210,11 @@ export default function App() {
   playerRef.current = session.player;
 
   // 只在开发服务器里暴露，方便调试和浏览器测试；打包后的版本里没有
-  if (import.meta.env.DEV) window.__voxel = Object.assign(window.__voxel || {}, { session });
+  if (import.meta.env.DEV) window.__voxel = Object.assign(window.__voxel || {}, { session, timeRef });
 
   useEffect(() => {
     setFlying(session.player.flying);
+    setRiding(false);
     setHealth(session.player.health);
     setHunger(session.player.hunger);
     setAir(MAX_AIR);
@@ -239,7 +254,11 @@ export default function App() {
       mode: modeRef.current,
       inventory: session.inventory,
       animals: serializeAnimals(session.animals),
+      boats: serializeBoats(session.boats),
       chests: serializeChests(session.chests),
+      campfires: serializeCampfires(session.campfires),
+      signs: serializeSigns(session.signs),
+      treasures: serializeTreasures(session.treasures),
       explored: packExplored(session.map.explored),
       weather: session.weather,
       custom: session.custom,
@@ -309,6 +328,17 @@ export default function App() {
     if (!isTouch && document.pointerLockElement) document.exitPointerLock();
   }, [session]);
 
+  const openSign = useCallback((key) => {
+    setSignOpen(key);
+    if (!isTouch && document.pointerLockElement) document.exitPointerLock();
+  }, []);
+
+  // 宠物卡片：对着自己的宠物右键，或者刚把小动物喂成宠物时
+  const openPet = useCallback((pet, fresh) => {
+    setPetOpen({ pet, fresh });
+    if (!isTouch && document.pointerLockElement) document.exitPointerLock();
+  }, []);
+
   // 把一样东西放到快捷栏最后一格
   const setCustomSlot = useCallback(
     (id) => {
@@ -330,6 +360,8 @@ export default function App() {
     (resume = true) => {
       setBagOpen(false);
       setChestOpen(null);
+      setSignOpen(null);
+      setPetOpen(null);
       setMapOpen(false);
       if (resume) lockPointer();
       else setPaused(true);
@@ -355,6 +387,7 @@ export default function App() {
     }
     p.vel = [0, 0, 0];
     p.flying = false;
+    p.riding = null;
     p.fallStartY = null;
     p.health = MAX_HEALTH;
     p.sinceHurt = 99;
@@ -440,6 +473,7 @@ export default function App() {
 
   const toggleFly = useCallback(() => {
     const p = playerRef.current;
+    if (p.riding) return showToast('坐在船上不能飞，先按 C 下船');
     p.flying = !p.flying;
     p.vel[1] = 0;
     setFlying(p.flying);
@@ -450,6 +484,9 @@ export default function App() {
   useEffect(() => {
     const onKeyDown = (e) => {
       if (bagOpenRef.current) {
+        // 正在写告示牌时，E 和 M 是要写的字，不是关面板
+        const typing = e.target instanceof HTMLElement && (e.target.tagName === 'TEXTAREA' || e.target.tagName === 'INPUT');
+        if (typing && e.code !== 'Escape') return;
         if (e.code === 'KeyE' || e.code === 'KeyM') closeBag(true);
         else if (e.code === 'Escape') closeBag(false);
         return;
@@ -604,12 +641,19 @@ export default function App() {
         onAir={setAir}
         onHunger={setHunger}
         chests={session.chests}
+        campfires={session.campfires}
+        signs={session.signs}
+        treasures={session.treasures}
+        onEditSign={openSign}
+        onOpenPet={openPet}
         onOpenChest={openChest}
         onSleep={onSleep}
         map={session.map}
         weatherRef={weatherRef}
         monsters={session.monsters}
         animals={session.animals}
+        boats={session.boats}
+        onRidingChange={setRiding}
         onEdit={onEdit}
         onFlyingChange={setFlying}
         onCanvas={(c) => (canvasRef.current = c)}
@@ -638,6 +682,7 @@ export default function App() {
         <TouchControls
           input={input}
           flying={flying}
+          riding={riding}
           onToggleFly={toggleFly}
           onPause={() => setPaused(true)}
           onBag={openBag}
@@ -673,8 +718,42 @@ export default function App() {
         />
       )}
 
-      {mapOpen && <MapView map={session.map} playerRef={playerRef} mode="full" onClose={() => closeBag(true)} isTouch={isTouch} />}
-      {minimap && started && !panelOpen && !dead && <MapView map={session.map} playerRef={playerRef} mode="mini" />}
+      {signOpen !== null && (
+        <SignEditor
+          text={session.signs.get(signOpen)}
+          isTouch={isTouch}
+          onClose={() => closeBag(true)}
+          onSave={(text) => {
+            if (text) session.signs.set(signOpen, text);
+            else session.signs.delete(signOpen);
+            onEdit();
+            closeBag(true);
+          }}
+        />
+      )}
+
+      {petOpen !== null && (
+        <PetCard
+          key={petOpen.pet.id}
+          pet={petOpen.pet}
+          fresh={petOpen.fresh}
+          isTouch={isTouch}
+          onClose={() => {
+            if (petOpen.fresh) showToast(`${petOpen.pet.pet.name}会跟着你`);
+            closeBag(true);
+          }}
+          onSave={(next) => {
+            const pet = petOpen.pet;
+            updatePet(pet, next);
+            onEdit();
+            closeBag(true);
+            showToast(pet.pet.stay ? `${pet.pet.name}在这儿等你` : `${pet.pet.name}会跟着你`);
+          }}
+        />
+      )}
+
+      {mapOpen && <MapView map={session.map} playerRef={playerRef} treasures={session.treasures} animals={session.animals} mode="full" onClose={() => closeBag(true)} isTouch={isTouch} />}
+      {minimap && started && !panelOpen && !dead && <MapView map={session.map} playerRef={playerRef} treasures={session.treasures} animals={session.animals} mode="mini" />}
 
       {sleeping && <div className="sleep-fade" aria-label="正在睡觉" />}
 

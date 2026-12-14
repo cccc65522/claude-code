@@ -102,7 +102,8 @@ export function touching(m, player) {
 /**
  * 推进一只怪物。返回它这一步对玩家造成的伤害（0 或 MONSTER_DAMAGE）。
  */
-export function stepMonster(world, m, player, dt, { day = false, rand = Math.random } = {}) {
+// flee：离篝火太近时往外跑的方向（见 campfire.js 的 fleeDirection），这时不追人
+export function stepMonster(world, m, player, dt, { day = false, rand = Math.random, flee = null } = {}) {
   m.attackTimer = Math.max(0, m.attackTimer - dt);
   m.hurtFlash = Math.max(0, m.hurtFlash - dt);
   if (day) m.dissolve += dt;
@@ -110,7 +111,7 @@ export function stepMonster(world, m, player, dt, { day = false, rand = Math.ran
   const dx = player.pos[0] - m.pos[0];
   const dz = player.pos[2] - m.pos[2];
   const dist = Math.hypot(dx, dz);
-  const chasing = dist < CHASE_DISTANCE && player.health > 0;
+  const chasing = !flee && dist < CHASE_DISTANCE && player.health > 0;
   if (chasing && dist > 0.01) m.yaw = Math.atan2(dx, dz);
 
   // 在地上会很快停下，然后再跳
@@ -122,7 +123,10 @@ export function stepMonster(world, m, player, dt, { day = false, rand = Math.ran
     if (m.hopTimer <= 0 && m.dissolve === 0) {
       let dirX;
       let dirZ;
-      if (chasing && dist > 0.01) {
+      if (flee) {
+        [dirX, dirZ] = flee;
+        m.yaw = Math.atan2(dirX, dirZ);
+      } else if (chasing && dist > 0.01) {
         dirX = dx / dist;
         dirZ = dz / dist;
       } else {

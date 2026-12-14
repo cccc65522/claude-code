@@ -1,10 +1,10 @@
-import { AIR, BLOCKS, isLiquid, isOpaque, isTransparent, waterLevel } from './blocks.js';
+import { COMPOST_STAGES, AIR, BLOCKS, TILE, isLiquid, isOpaque, isTransparent, waterLevel } from './blocks.js';
 import { lightBrightness } from './light.js';
 import { panelBox } from './building.js';
 import { CHUNK } from './world.js';
 
 export const ATLAS_COLS = 4;
-export const ATLAS_ROWS = 16; // 4×16 = 64 格；TILE 编号要小于这个数（有测试检查）
+export const ATLAS_ROWS = 25; // 4×25 = 100 格；TILE 编号要小于这个数（有测试检查）
 
 // 每个面的四个角。三角形用 (0,1,2)(2,1,3)，从外面看是逆时针。
 // uv 的 v=1 是贴图上方，所以侧面的草在上面。
@@ -239,6 +239,85 @@ export function buildChunkGeometry(world, cx, cz) {
           // 比一格稍细一点
           const e = 1 / 16;
           addBox(solid, def.tiles, x, y, z, [e, 0, e], [1 - e, 1, 1 - e], lightBrightness(world.lightAt(x, y, z)), lightBrightness(world.skyAt(x, y, z)));
+          continue;
+        }
+
+        if (def.shape === 'jar') {
+          // 萤火虫瓶：小玻璃瓶加一个木盖子；瓶子自己发光，不受周围明暗影响
+          const jarSky = lightBrightness(world.skyAt(x, y, z));
+          addBox(solid, def.tiles.side, x, y, z, [0.3, 0, 0.3], [0.7, 0.55, 0.7], 1, jarSky);
+          addBox(solid, TILE.planks, x, y, z, [0.33, 0.55, 0.33], [0.67, 0.63, 0.67], lightBrightness(world.lightAt(x, y, z)), jarSky);
+          continue;
+        }
+
+        if (def.shape === 'sign') {
+          // 告示牌：一根小木桩，上面一块木板（字另外画，见 Game.jsx 的 Signs）
+          const signLight = lightBrightness(world.lightAt(x, y, z));
+          const signSky = lightBrightness(world.skyAt(x, y, z));
+          addBox(solid, TILE.logSide, x, y, z, [0.45, 0, 0.45], [0.55, 0.5, 0.55], signLight, signSky);
+          const alongX = def.sign === 0 || def.sign === 2; // 牌面朝南北：木板沿 x 方向摆
+          const t = 0.06;
+          if (alongX) addBox(solid, TILE.planks, x, y, z, [0.06, 0.5, 0.5 - t], [0.94, 1, 0.5 + t], signLight, signSky);
+          else addBox(solid, TILE.planks, x, y, z, [0.5 - t, 0.5, 0.06], [0.5 + t, 1, 0.94], signLight, signSky);
+          continue;
+        }
+
+        if (def.shape === 'bell') {
+          // 警铃：两根木桩架一根横梁，中间挂一口铃（上窄下宽两截）
+          const bl = lightBrightness(world.lightAt(x, y, z));
+          const bs = lightBrightness(world.skyAt(x, y, z));
+          const log = { top: TILE.logTop, side: TILE.logSide, bottom: TILE.logTop };
+          addBox(solid, log, x, y, z, [0.06, 0, 0.42], [0.2, 1, 0.58], bl, bs);
+          addBox(solid, log, x, y, z, [0.8, 0, 0.42], [0.94, 1, 0.58], bl, bs);
+          addBox(solid, TILE.planks, x, y, z, [0.06, 0.86, 0.4], [0.94, 1, 0.6], bl, bs);
+          addBox(solid, TILE.bell, x, y, z, [0.38, 0.62, 0.38], [0.62, 0.86, 0.62], bl, bs);
+          addBox(solid, TILE.bell, x, y, z, [0.32, 0.42, 0.32], [0.68, 0.62, 0.68], bl, bs);
+          continue;
+        }
+
+        if (def.shape === 'trampoline') {
+          // 蹦床：四条腿、一圈木框，中间一张垫子（比框低一点点）
+          const tl = lightBrightness(world.lightAt(x, y + 1, z));
+          const ts = lightBrightness(world.skyAt(x, y + 1, z));
+          const e = 0.12;
+          const log = { top: TILE.logTop, side: TILE.logSide, bottom: TILE.logTop };
+          for (const [lx, lz] of [[0, 0], [1 - e, 0], [0, 1 - e], [1 - e, 1 - e]]) addBox(solid, log, x, y, z, [lx, 0, lz], [lx + e, 0.82, lz + e], tl, ts);
+          addBox(solid, TILE.planks, x, y, z, [0, 0.82, 0], [1, 1, e], tl, ts);
+          addBox(solid, TILE.planks, x, y, z, [0, 0.82, 1 - e], [1, 1, 1], tl, ts);
+          addBox(solid, TILE.planks, x, y, z, [0, 0.82, e], [e, 1, 1 - e], tl, ts);
+          addBox(solid, TILE.planks, x, y, z, [1 - e, 0.82, e], [1, 1, 1 - e], tl, ts);
+          addBox(solid, def.tiles.top, x, y, z, [e, 0.9, e], [1 - e, 0.96, 1 - e], tl, ts);
+          continue;
+        }
+
+        if (def.shape === 'composter') {
+          // 堆肥箱：底板加四面薄墙，中间的堆肥按层数变高（好了的时候颜色变深、冒尖）
+          const boxLight = lightBrightness(world.lightAt(x, y + 1, z));
+          const boxSky = lightBrightness(world.skyAt(x, y + 1, z));
+          const t = 2 / 16;
+          const wood = TILE.composterSide;
+          addBox(solid, TILE.planks, x, y, z, [0, 0, 0], [1, t, 1], boxLight, boxSky);
+          addBox(solid, wood, x, y, z, [0, 0, 0], [1, 1, t], boxLight, boxSky);
+          addBox(solid, wood, x, y, z, [0, 0, 1 - t], [1, 1, 1], boxLight, boxSky);
+          addBox(solid, wood, x, y, z, [0, 0, t], [t, 1, 1 - t], boxLight, boxSky);
+          addBox(solid, wood, x, y, z, [1 - t, 0, t], [1, 1, 1 - t], boxLight, boxSky);
+          const level = def.compost;
+          if (level > 0) {
+            const ready = level === COMPOST_STAGES - 1;
+            const h = ready ? 14 / 16 : t + level * (3 / 16);
+            addBox(solid, ready ? TILE.compostReady : TILE.compost, x, y, z, [t, t, t], [1 - t, h, 1 - t], boxLight, boxSky);
+          }
+          continue;
+        }
+
+        if (def.shape === 'campfire') {
+          // 篝火：两根交叉的原木，上面一簇交叉的火苗（火苗自己发光）
+          const fireSky = lightBrightness(world.skyAt(x, y, z));
+          const logLight = lightBrightness(world.lightAt(x, y, z));
+          const log = { top: TILE.logTop, side: TILE.logSide, bottom: TILE.logTop };
+          addBox(solid, log, x, y, z, [0.08, 0, 0.36], [0.92, 0.2, 0.64], logLight, fireSky);
+          addBox(solid, log, x, y, z, [0.36, 0.14, 0.08], [0.64, 0.34, 0.92], logLight, fireSky);
+          addCross(solid, TILE.campfireFlame, x, y + 0.12, z, 1, fireSky);
           continue;
         }
 

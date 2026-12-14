@@ -6,19 +6,29 @@ import { lightBrightness } from '../game/light.js';
 import { sound, soundMaterial, stepFootsteps } from '../game/sound.js';
 import { raycast } from '../game/raycast.js';
 import { EYE_HEIGHT, eyeInWater, overlapsBlock, stepPlayer, touchesBlock } from '../game/player.js';
-import { AIR, BLOCKS, CACTUS, CHEST, EGG, FARMLAND, ICE, TORCH, WATER, WHEAT_BASE, isCrop, isLiquid } from '../game/blocks.js';
+import { AIR, BLOCKS, CACTUS, CAMPFIRE, CHEST, isSign, EGG, FARMLAND, ICE, TORCH, WATER, FIREFLY_JAR, HIVE_BASE, COMPOSTER_BASE, TREASURE, flowerSoil, isComposter, isCrop, isFlower, isHive, isLiquid, isSapling, saplingSoil } from '../game/blocks.js';
 import { BIOMES } from '../game/biomes.js';
 import { WEATHER, precipitationAt, sheltered, stepWeather } from '../game/weather.js';
 import { chestKey, emptyChestInto } from '../game/home.js';
 import { doorPlacement, ladderPlacement, toggleDoor } from '../game/building.js';
-import { GROW_STEP, cropDrops, plantTarget } from '../game/farming.js';
+import { GROW_STEP, SEED_CROPS, cropDrops, plantTarget } from '../game/farming.js';
 import {
   BUCKET, SURVIVAL_HOTBAR, WATER_BUCKET, addItem, countOf, dropFor, itemName, takeItem,
 } from '../game/items.js';
 import { digInfo, toolKindName } from '../game/tools.js';
 import { EXHAUSTION, addExhaustion, fallDamage, hurt, regenerate, updateAir, updateHunger } from '../game/health.js';
 import { attackDamage } from '../game/tools.js';
-import { COAL, DOOR_ITEM, LADDER_ITEM, SEEDS, STONE_HOE, armorOf, armoredDamage, bonusDrop } from '../game/items.js';
+import { SWEET_POTATO, DRIFT_BOTTLE, FERTILIZER, HONEY_JAR, PEBBLE, SIGN_ITEM, SLINGSHOT, BOAT, COAL, DOOR_ITEM, EMPTY_JAR, FISHING_ROD, LADDER_ITEM, SEEDS, STONE_HOE, armorOf, armoredDamage, bonusDrop } from '../game/items.js';
+import { CATCH_REACH, CATCH_SIZE, glowOf, isFireflyTime, updateFireflies } from '../game/fireflies.js';
+import { harvestHive, isBeeTime, updateBees } from '../game/bees.js';
+import { NEAR_HINT, openBottle, removeSite, siteKey, treasureLoot } from '../game/treasure.js';
+import { HEAR_DISTANCE, RING_COOLDOWN, bellAlarms, bellKey, directionText, scareMonsters, scaredDirection } from '../game/bell.js';
+import { READY as COMPOST_READY, compostLevel, describeComposter, fertilizePlan, useComposter } from '../game/compost.js';
+import { signFace, signKey, signPlacement } from '../game/signs.js';
+import { COOLDOWN as SHOT_COOLDOWN, MAX_SHOTS, PEBBLE_DAMAGE, createShot, stepShots } from '../game/slingshot.js';
+import { BURN_DAMAGE, campfireKey, describeCampfire, emptyCampfireInto, fleeDirection, stepCampfires, useCampfire } from '../game/campfire.js';
+import { boatPlacement, createBoat, dismountSpot, seatPosition, stepBoat } from '../game/boats.js';
+import { CAST_REACH, bobberOffset, castTarget, createLine, lineBroken, reel, stepLine } from '../game/fishing.js';
 import {
   damageMonster, rayHitMonster, shouldRemove, stepMonster, trySpawn, DISSOLVE_SECONDS, SUNLIT,
 } from '../game/monsters.js';
@@ -26,6 +36,7 @@ import {
   BABY_SCALE, SPECIES, animalDrops, animalName, breed, damageAnimal, feedAnimal, foodFor, shouldRemoveAnimal,
   stepAnimal, trySpawnAnimal,
 } from '../game/animals.js';
+import { SCARF_COLORS, canTame, isPet, petStatus, shootable, tamePet } from '../game/pets.js';
 import { DAY_SECONDS, clockText, skyAt, wrapTime } from '../game/daynight.js';
 
 const REACH = 6;
@@ -326,8 +337,9 @@ function Highlight({ targetRef, digRef }) {
   );
 }
 
-function Controller({ world, sim, renderer, materials, input, playerRef, selectedRef, modeRef, inventory, onInventory, onEdit, onMessage, statsRef, activeRef, onFlyingChange, timeRef, underwaterRef, digUiRef, hurtUiRef, onHealth, onDeath, onAir, onHunger, monsters, animals, peacefulRef, chests, onOpenChest, onSleep, map, weatherRef }) {
+function Controller({ world, sim, renderer, materials, input, playerRef, selectedRef, modeRef, inventory, onInventory, onEdit, onMessage, statsRef, activeRef, onFlyingChange, timeRef, underwaterRef, digUiRef, hurtUiRef, onHealth, onDeath, onAir, onHunger, monsters, animals, peacefulRef, chests, onOpenChest, onSleep, map, weatherRef, lineRef, boats, onRidingChange, fireflies, bees, campfires, shots, signs, onEditSign, treasures, onOpenPet }) {
   const { camera } = useThree();
+  const lastRiding = useRef(false);
   const targetRef = useRef(null);
   const statsTimer = useRef(0);
   const fluidTimer = useRef(0);
@@ -341,6 +353,11 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
   const lastHunger = useRef(null);
   const spawnTimer = useRef(0);
   const attackTimer = useRef(0);
+  const shotTimer = useRef(0); // 弹弓两发之间的间隔
+  const bellTimers = useRef(new Map()); // 警铃自己响过以后的冷却
+  const ringTimers = useRef(new Map()); // 手动敲铃的间隔
+  const alarmToast = useRef(0); // 警铃提示别刷屏
+  const treasureHints = useRef(new Set()); // 已经提示过“往下挖”的宝藏
   const lastFlying = useRef(playerRef.current.flying);
   // 生存模式挖方块的进度：key 是正在挖的方块坐标
   const digRef = useRef({ key: null, progress: 0, warned: null });
@@ -368,6 +385,26 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
       const n = emptyChestInto(chests, chestKey(x, y, z), inventory);
       if (n) {
         onMessage(`箱子里的 ${n} 件东西放进了背包`);
+        onInventory();
+      }
+    }
+    // 挖开宝箱：里面的东西放进背包，地图上的红叉去掉
+    if (t.block === TREASURE) {
+      removeSite(treasures, [x, y, z]);
+      const loot = treasureLoot();
+      for (const [id, n] of loot) addItem(inventory, id, n);
+      onInventory();
+      sound.chime();
+      onMessage(`挖开了宝箱！${loot.map(([id, n]) => `${itemName(id)} ×${n}`).join('、')}`);
+    }
+    // 拆掉告示牌（或者它底下的方块）：上面的字就没了
+    if (isSign(t.block)) signs.delete(signKey(x, y, z));
+    if (fell.some(isSign)) signs.delete(signKey(x, y + 1, z));
+    // 拆掉篝火（或者篝火底下的方块）：火上烤着的东西拿回来
+    for (const key of [campfireKey(x, y, z), ...(fell.includes(CAMPFIRE) ? [campfireKey(x, y + 1, z)] : [])]) {
+      const n = emptyCampfireInto(campfires, key, inventory);
+      if (n) {
+        onMessage(`篝火上的 ${n} 样东西放进了背包`);
         onInventory();
       }
     }
@@ -404,8 +441,233 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
     onEdit();
   };
 
-  // 用麦种对着草地 / 泥土 / 耕地右键：需要的话先用锄头翻土，再种下
-  const plant = (t) => {
+  // 这个位置现在有没有在下雨（下雨天鱼更容易咬钩）
+  const rainingAt = (pos) => weatherRef.current.state === 'rain' && precipitationAt(world, Math.floor(pos[0]), Math.floor(pos[2])) === 'rain';
+
+  // 钓竿：没抛竿时对着水抛竿；浮漂在水里时右键收竿（咬钩时收竿才钓得到）
+  const fish = () => {
+    const line = lineRef.current;
+    if (line) {
+      lineRef.current = null;
+      sound.reel();
+      const got = reel(line);
+      if (got === null) return onMessage('什么也没钓到：等浮漂往下一沉、听到水声再收竿');
+      if (modeRef.current === 'survival') {
+        addItem(inventory, got);
+        addExhaustion(playerRef.current, EXHAUSTION.dig);
+        onInventory();
+      }
+      sound.pickup();
+      return onMessage(`钓到了${itemName(got)}！`);
+    }
+    const w = raycast(world, camera.position.toArray(), lookDir().toArray(), CAST_REACH, { liquids: true });
+    const r = castTarget(world, w && isLiquid(w.block) ? w.hit : null);
+    if (r.error) return onMessage(r.error);
+    lineRef.current = createLine(r.pos, { raining: rainingAt(r.pos) });
+    sound.cast();
+    sound.splash(r.pos, false);
+  };
+
+  // ---------- 萤火虫 ----------
+  // 选着空瓶对着萤火虫右键：装进瓶子里（比方块近的才算）
+  const catchFirefly = () => {
+    // 萤火虫的位置是亮点的中心：碰撞盒以它为中心，比亮点大一圈，好抓一点
+    const boxes = fireflies.filter((f) => f.dissolve === 0).map((f) => ({ fly: f, pos: [f.pos[0], f.pos[1] - CATCH_SIZE, f.pos[2]], half: CATCH_SIZE, height: CATCH_SIZE * 2, dissolve: 0 }));
+    const hit = rayHitMonster(camera.position.toArray(), lookDir().toArray(), CATCH_REACH, boxes);
+    const t = targetRef.current;
+    if (!hit || (t && t.distance < hit.distance)) {
+      return onMessage(isFireflyTime(timeRef.current) ? '对准一只萤火虫再右键（它们会飘来飘去）' : '萤火虫天黑以后才出来，在平原和森林的花草上面');
+    }
+    fireflies.splice(fireflies.indexOf(hit.monster.fly), 1);
+    if (modeRef.current === 'survival') {
+      takeItem(inventory, EMPTY_JAR);
+      addItem(inventory, FIREFLY_JAR);
+      onInventory();
+    }
+    sound.chime([880, 1320, 1760], 0.05);
+    onMessage('抓到一只萤火虫！萤火虫瓶可以放在方块上当灯');
+  };
+
+  // ---------- 弹弓 ----------
+  // 右键射一颗石子出去（生存模式要有石子，创造模式不用）
+  const shoot = () => {
+    if (shotTimer.current > 0) return;
+    const survival = modeRef.current === 'survival';
+    if (survival && countOf(inventory, PEBBLE) <= 0) return onMessage('没有石子了：石头 ×1 能合成 4 颗石子');
+    if (shots.length >= MAX_SHOTS) return;
+    shotTimer.current = SHOT_COOLDOWN;
+    const dir = lookDir();
+    const origin = camera.position.clone().addScaledVector(dir, 0.4);
+    shots.push(createShot(origin.toArray(), dir.toArray()));
+    if (survival) {
+      takeItem(inventory, PEBBLE);
+      addExhaustion(playerRef.current, EXHAUSTION.attack);
+      onInventory();
+    }
+    sound.cast();
+  };
+
+  // ---------- 篝火 ----------
+  // 右键篝火：放一样生的上去烤，或者把烤好的拿走
+  const cookOn = (t) => {
+    const r = useCampfire(campfires, campfireKey(...t.hit), inventory);
+    if (r.error) return onMessage(r.error);
+    onInventory();
+    onEdit();
+    if (r.added) {
+      sound.block('wood', [t.hit[0] + 0.5, t.hit[1] + 0.5, t.hit[2] + 0.5], 'place');
+      return onMessage(`把${itemName(r.added)}放到火上了，10 秒后好`);
+    }
+    sound.pickup();
+    onMessage(`拿到了${r.collected.map(([id, n]) => `${itemName(id)} ×${n}`).join('、')}`);
+  };
+
+  // ---------- 蜂箱 ----------
+  // 选着空瓶对着装满的蜂箱右键：装一瓶蜂蜜，蜂箱变空
+  const collectHoney = (t) => {
+    const r = harvestHive(world, ...t.hit);
+    if (!r.ok) return onMessage(r.reason);
+    const dirty = sim.edit(...t.hit, HIVE_BASE);
+    if (dirty) renderer.rebuildKeys(dirty);
+    if (modeRef.current === 'survival') {
+      takeItem(inventory, EMPTY_JAR);
+      addItem(inventory, HONEY_JAR);
+      onInventory();
+    }
+    sound.pickup();
+    onMessage('装了一瓶蜂蜜！吃完瓶子还会留下');
+    onEdit();
+  };
+
+  // ---------- 堆肥箱 ----------
+  // 右键堆肥箱：好了就拿肥料，不然放一样植物进去（手上的能堆就用手上的，不然自动挑树叶、树苗、麦种、仙人掌）
+  const fillComposter = (t) => {
+    const survival = modeRef.current === 'survival';
+    const level = compostLevel(t.block);
+    const at = [t.hit[0] + 0.5, t.hit[1] + 0.5, t.hit[2] + 0.5];
+    const r = useComposter(level, inventory, selectedRef.current, Math.random, !survival);
+    if (r.error) return onMessage(r.error);
+    if (r.level !== level) {
+      const dirty = sim.edit(...t.hit, COMPOSTER_BASE + r.level);
+      if (dirty) renderer.rebuildKeys(dirty);
+    }
+    if (r.collected) {
+      addItem(inventory, FERTILIZER);
+      sound.pickup();
+      onMessage('拿到一份肥料：放到快捷栏最后一格，对着小麦、树苗或草地右键');
+    } else {
+      sound.block('leaves', at, 'place');
+      if (r.level === COMPOST_READY) onMessage('肥料堆好了！再右键一下拿出来');
+      else onMessage(`放进去一份${itemName(r.used)}${r.raised ? '，堆肥涨了一层' : ''}（${describeComposter(r.level)}）`);
+    }
+    onInventory();
+    onEdit();
+  };
+
+  // 选着肥料对着小麦 / 树苗 / 草地右键
+  const fertilize = (t) => {
+    if (!t) return onMessage('对着小麦、树苗或草地用肥料');
+    const survival = modeRef.current === 'survival';
+    const plan = fertilizePlan(world, ...t.hit);
+    if (plan.error) return onMessage(plan.error);
+    const dirty = new Set();
+    const add = (d) => d && d.forEach((k) => dirty.add(k));
+    if (plan.kind === 'tree') add(sim.growSaplingNow(...t.hit, Math.random));
+    for (const [x, y, z, id] of plan.set ?? []) add(sim.edit(x, y, z, id));
+    if (dirty.size) renderer.rebuildKeys(dirty);
+    if (survival) {
+      takeItem(inventory, FERTILIZER);
+      onInventory();
+    }
+    sound.block('leaves', [t.hit[0] + 0.5, t.hit[1] + 1, t.hit[2] + 0.5], 'place');
+    const text = { crop: '小麦长高了一截', tree: '树苗一下子长成了树！', wasted: '树苗抖了抖，这次没长成，再试试', flowers: `草地上冒出了 ${plan.set?.length ?? 0} 朵花` };
+    onMessage(text[plan.kind]);
+    onEdit();
+  };
+
+  // ---------- 漂流瓶 ----------
+  // 右键打开漂流瓶：里面是藏宝图，宝箱埋到 40–100 格外的地底下，地图上画个红叉
+  const readBottle = () => {
+    const p = playerRef.current;
+    const r = openBottle(world, treasures, p.pos);
+    if (r.error) return onMessage(r.error);
+    const dirty = sim.edit(...r.site, TREASURE);
+    if (dirty) renderer.rebuildKeys(dirty);
+    treasures.push(r.site);
+    if (modeRef.current === 'survival') {
+      takeItem(inventory, DRIFT_BOTTLE);
+      onInventory();
+    }
+    sound.pickup();
+    const where = directionText(p.pos, [r.site[0] + 0.5, r.site[1], r.site[2] + 0.5]);
+    onMessage(`瓶子里是一张藏宝图：宝藏埋在你${where}，地图（M）上画了红叉`);
+    onEdit();
+  };
+
+  // ---------- 警铃 ----------
+  // 右键敲铃：当的一声，8 格内的夜影吓得往外跑几秒
+  const ringBell = (t) => {
+    const key = bellKey(...t.hit);
+    const now = performance.now() / 1000;
+    if (now - (ringTimers.current.get(key) ?? -99) < RING_COOLDOWN) return;
+    ringTimers.current.set(key, now);
+    sound.bell([t.hit[0] + 0.5, t.hit[1] + 0.7, t.hit[2] + 0.5]);
+    const n = scareMonsters(monsters, t.hit);
+    onMessage(n ? `当——！${n} 只夜影被吓跑了` : '当——！');
+  };
+
+  // ---------- 小船 ----------
+  const placeBoat = () => {
+    const w = raycast(world, camera.position.toArray(), lookDir().toArray(), REACH, { liquids: true });
+    const r = boatPlacement(world, w && isLiquid(w.block) ? w.hit : null, boats);
+    if (r.error) return onMessage(r.error);
+    boats.push(createBoat(r.pos, playerRef.current.yaw));
+    sound.splash(r.pos, false);
+    if (modeRef.current === 'survival') {
+      takeItem(inventory, BOAT);
+      onInventory();
+    }
+    onMessage('右键坐上小船');
+    onEdit();
+  };
+
+  const board = (b) => {
+    const p = playerRef.current;
+    if (p.riding) return;
+    p.riding = b;
+    p.flying = false;
+    p.vel = [0, 0, 0];
+    lineRef.current = null;
+    sound.splash(b.pos, false);
+    onMessage('往前走就往镜头方向划（W / 摇杆），C 或“下船”按钮下来');
+  };
+
+  const dismount = () => {
+    const p = playerRef.current;
+    const b = p.riding;
+    if (!b) return;
+    p.riding = null;
+    p.pos = dismountSpot(world, b);
+    p.vel = [0, 0, 0];
+    p.fallStartY = null;
+  };
+
+  // 打一下就把船拆回背包（有人坐着的不行）
+  const breakBoat = (b) => {
+    if (playerRef.current.riding === b) return;
+    const i = boats.indexOf(b);
+    if (i < 0) return;
+    boats.splice(i, 1);
+    sound.block('wood', b.pos, 'break');
+    if (modeRef.current === 'survival') {
+      pickUp(BOAT);
+      onInventory();
+    }
+    onEdit();
+  };
+
+  // 用麦种或红薯对着草地 / 泥土 / 耕地右键：需要的话先用锄头翻土，再种下
+  const plant = (t, seed = SEEDS) => {
     if (!t) return;
     const survival = modeRef.current === 'survival';
     const target = plantTarget(world, t.hit);
@@ -416,24 +678,40 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
     const dirty = new Set();
     const add = (d) => d && d.forEach((k) => dirty.add(k));
     if (target.till) add(sim.edit(...target.base, FARMLAND));
-    add(sim.edit(...target.above, WHEAT_BASE));
+    add(sim.edit(...target.above, SEED_CROPS[seed]));
     if (!dirty.size) return;
     renderer.rebuildKeys(dirty);
     sound.block('leaves', [target.above[0] + 0.5, target.above[1] + 0.5, target.above[2] + 0.5], 'place');
     if (survival) {
-      takeItem(inventory, SEEDS);
+      takeItem(inventory, seed);
       addExhaustion(playerRef.current, EXHAUSTION.dig);
       onInventory();
     }
     onEdit();
   };
 
-  // 对着动物右键：用背包里它爱吃的东西喂它（创造模式不消耗）
+  // 对着动物右键：用背包里它爱吃的东西喂它（创造模式不消耗）。
+  // 对着自己的宠物右键打开它的卡片；小动物喂一口就认你当妈妈，变成宠物
   const feed = (e) => {
     const survival = modeRef.current === 'survival';
     const sp = SPECIES[e.species];
     const food = foodFor(e);
-    if (e.baby) return onMessage(`${animalName(e)}还太小，不用喂`);
+    if (isPet(e)) {
+      sound.animal(e.species, e.pos, 'idle');
+      return onOpenPet(e, false);
+    }
+    if (e.baby) {
+      if (!canTame(e)) return;
+      if (survival && countOf(inventory, food) <= 0) return onMessage(`${animalName(e)}爱吃${itemName(food)}，背包里没有。喂它一口，它就会认你当妈妈`);
+      if (survival) {
+        takeItem(inventory, food);
+        onInventory();
+      }
+      tamePet(e, animals);
+      sound.eat();
+      sound.animal(e.species, e.pos, 'idle');
+      return onOpenPet(e, true);
+    }
     if (survival && countOf(inventory, food) <= 0) return onMessage(`${sp.name}爱吃${itemName(food)}，背包里没有`);
     if (!feedAnimal(e)) {
       return onMessage(e.love > 0 ? `它已经吃过了，再喂一只${sp.name}` : `它刚生过${sp.babyName}，过一会儿再喂`);
@@ -478,6 +756,15 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
     return applyCells([r.cell], item, 'wood');
   };
 
+  // 立告示牌：牌子朝着自己，放好马上打开写字的框
+  const placeSign = (t) => {
+    if (!t) return;
+    const [x, y, z] = [0, 1, 2].map((a) => t.hit[a] + t.normal[a]);
+    const r = signPlacement(world, x, y, z, playerRef.current.yaw);
+    if (r.error) return onMessage(r.error);
+    if (applyCells([r.cell], SIGN_ITEM, 'wood')) onEditSign(signKey(x, y, z));
+  };
+
   // 开关门：站在门口时关不上
   const useDoor = (t) => {
     const cells = toggleDoor(world, ...t.hit);
@@ -495,18 +782,32 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
     const survival = modeRef.current === 'survival';
     const selected = selectedRef.current;
     const target = entityInSight();
+    if (target?.boat) return board(target);
     if (target && isAnimal(target)) return feed(target);
     // 对着床 / 箱子右键是用它，不是放方块
     const use = t && BLOCKS[t.block]?.interact;
     if (use === 'chest') return onOpenChest(chestKey(...t.hit));
     if (use === 'sleep') return onSleep([...t.hit]);
     if (use === 'door') return useDoor(t);
+    if (use === 'campfire') return cookOn(t);
+    if (use === 'sign') return onEditSign(signKey(...t.hit));
+    if (use === 'compost') return fillComposter(t);
+    if (use === 'bell') return ringBell(t);
     if (survival && countOf(inventory, selected) <= 0) {
       if (selected === SEEDS) return onMessage('没有麦种了：挖草方块有时能挖到，收割小麦也会给');
+      if (selected === SWEET_POTATO) return onMessage('没有红薯了：挖草方块偶尔能挖到，种下去熟了能收好几个');
       return onMessage(`没有${itemName(selected)}了，${selected < 100 ? '去背包里合成或者挖一些' : '可以在背包里合成'}`);
     }
+    if (selected === FISHING_ROD) return fish();
+    if (selected === BOAT) return placeBoat();
+    if (selected === SLINGSHOT) return shoot();
+    if (selected === FERTILIZER) return fertilize(t);
+    if (selected === DRIFT_BOTTLE) return readBottle();
+    if (selected === EMPTY_JAR && t && isHive(t.block)) return collectHoney(t);
+    if (selected === EMPTY_JAR) return catchFirefly();
     if (selected === BUCKET) return fillBucket();
-    if (selected === SEEDS) return plant(t);
+    if (selected === SEEDS || selected === SWEET_POTATO) return plant(t, selected);
+    if (selected === SIGN_ITEM) return placeSign(t);
     if (selected === DOOR_ITEM || selected === LADDER_ITEM) return build(t, selected);
     if (!t) return;
     const x = t.hit[0] + t.normal[0];
@@ -520,6 +821,15 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
     if (id === TORCH) {
       if (here !== AIR) return onMessage('火把不能放在水里');
       if (!world.isSolidBlock(x, y - 1, z)) return onMessage('火把要立在方块上面');
+    } else if (id === FIREFLY_JAR) {
+      if (here !== AIR) return onMessage('萤火虫瓶不能放在水里');
+      if (!world.isSolidBlock(x, y - 1, z)) return onMessage('萤火虫瓶要放在方块上面');
+    } else if (isFlower(id)) {
+      if (here !== AIR) return onMessage('花不能种在水里');
+      if (!flowerSoil(world.get(x, y - 1, z))) return onMessage('花要种在草地、泥土或耕地上');
+    } else if (isSapling(id)) {
+      if (here !== AIR) return onMessage('树苗不能种在水里');
+      if (!saplingSoil(world.get(x, y - 1, z))) return onMessage('树苗要种在草地、泥土或雪地上');
     } else if (!BLOCKS[id]?.passable && overlapsBlock(playerRef.current, x, y, z)) {
       return;
     }
@@ -579,7 +889,7 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
   // 准星对着的怪物（比方块近才算）
   // 准星对着的怪物或动物（比方块近才算）。怪物只在生存模式里有。
   const entityInSight = () => {
-    const list = modeRef.current === 'survival' ? [...monsters, ...animals] : animals;
+    const list = modeRef.current === 'survival' ? [...monsters, ...animals, ...boats] : [...animals, ...boats];
     if (!list.length) return null;
     const hit = rayHitMonster(camera.position.toArray(), lookDir().toArray(), 3.5, list);
     const t = targetRef.current;
@@ -593,10 +903,17 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
     attackTimer.current = 0.35;
     const survival = modeRef.current === 'survival';
     if (survival) addExhaustion(playerRef.current, EXHAUSTION.attack);
-    const from = playerRef.current.pos;
+    if (e.boat) return breakBoat(e);
+    if (isPet(e)) return onMessage(`别打${e.pet.name}呀，它是你的宠物`);
+    hurtEntity(e, attackDamage(inventory), playerRef.current.pos);
+  };
+
+  // 打夜影或动物（近身打、弹弓打都走这里）：扣血、往后弹，打死了掉东西
+  const hurtEntity = (e, amount, from) => {
+    const survival = modeRef.current === 'survival';
     if (isAnimal(e)) {
       sound.animal(e.species, e.pos, 'hit');
-      if (!damageAnimal(e, attackDamage(inventory), from, { hostile: survival && !peacefulRef.current })) return;
+      if (!damageAnimal(e, amount, from, { hostile: survival && !peacefulRef.current })) return;
       e.dissolve = 0.01;
       if (survival) {
         for (const [id, n] of animalDrops(e)) for (let i = 0; i < n; i++) pickUp(id);
@@ -605,7 +922,7 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
       return;
     }
     sound.monster(e.pos, 'hit');
-    if (damageMonster(e, attackDamage(inventory), from)) {
+    if (damageMonster(e, amount, from)) {
       sound.monster(e.pos, 'die');
       e.dissolve = 0.01; // 被打死：消散掉
       if (Math.random() < 0.5) {
@@ -648,8 +965,57 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
       sprint: k('ShiftLeft') || k('ShiftRight') || Math.hypot(move.x, move.y) > 0.95,
     };
     const prev = sfx.current.lastPos ?? p.pos;
-    const landed = stepPlayer(world, p, control, dt);
+    // 坐船：船跟着操作走，人坐在船上（不会摔、不会淹、不算走路）；按 C 下船
+    if (p.riding && (p.health <= 0 || !boats.includes(p.riding))) p.riding = null;
+    if (p.riding && active && control.down) dismount();
+    let landed = 0;
+    if (p.riding) {
+      stepBoat(world, p.riding, dt, active ? control : null, p.yaw);
+      p.pos = seatPosition(p.riding);
+      p.vel = [0, 0, 0];
+      p.onGround = true;
+      p.inWater = false;
+      p.fallStartY = null;
+    } else {
+      landed = stepPlayer(world, p, control, dt);
+    }
+    // 萤火虫：晚上在身边冒出来、飘来飘去，天亮散掉
+    updateFireflies(world, fireflies, p.pos, timeRef.current, dt);
+    stepCampfires(campfires, dt); // 火上烤着的东西
+    // 走到宝藏旁边：提示往下挖（每个宝藏提示一次）
+    for (const s of treasures) {
+      const key = siteKey(s);
+      if (treasureHints.current.has(key)) continue;
+      if (Math.hypot(p.pos[0] - s[0] - 0.5, p.pos[2] - s[2] - 0.5) < NEAR_HINT) {
+        treasureHints.current.add(key);
+        onMessage('宝藏就埋在脚下附近，往下挖！');
+      }
+    }
+    // 蜜蜂：白天在蜂箱和花之间飞来飞去，天黑、下雨回窝
+    {
+      const weather = weatherRef.current;
+      updateBees(world, bees, sim.hivePositions(), p.pos, timeRef.current, weather.state === 'rain' && weather.intensity > 0.3, dt);
+    }
+    // 没人坐的船漂在水上慢慢停下
+    for (const b of boats) if (b !== p.riding) stepBoat(world, b, dt);
+    if (Boolean(p.riding) !== lastRiding.current) {
+      lastRiding.current = Boolean(p.riding);
+      onRidingChange?.(lastRiding.current);
+    }
     const moving = Math.hypot(control.forward, control.right) > 0.1;
+    // 钓鱼：换了别的格子、走太远、水没了就把线收回来；咬钩时浮漂一沉、有水声
+    if (lineRef.current) {
+      const line = lineRef.current;
+      if (selectedRef.current !== FISHING_ROD || (modeRef.current === 'survival' && countOf(inventory, FISHING_ROD) <= 0) || p.health <= 0) {
+        lineRef.current = null;
+      } else if (lineBroken(world, line, p.pos)) {
+        lineRef.current = null;
+        onMessage('走得太远，钓线收回来了');
+      } else if (active) {
+        const ev = stepLine(line, dt, { raining: rainingAt(line.pos) });
+        if (ev === 'bite') sound.splash(line.pos, true);
+      }
+    }
     // 脚步、落地、落水、划水
     {
       const st = sfx.current;
@@ -657,10 +1023,14 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
       st.lastPos = [...p.pos];
       const feet = [p.pos[0], p.pos[1], p.pos[2]];
       const below = world.get(Math.floor(p.pos[0]), Math.floor(p.pos[1] - 0.05), Math.floor(p.pos[2]));
-      if (active && !p.flying && !p.inWater && stepFootsteps(st, moved, { onGround: p.onGround, sprinting: control.sprint })) {
+      if (active && !p.flying && !p.inWater && !p.riding && stepFootsteps(st, moved, { onGround: p.onGround, sprinting: control.sprint })) {
         sound.block(soundMaterial(below), feet, 'step');
       }
       if (landed > 1.2) sound.land(feet, landed);
+      if (p.bounced) {
+        sound.bounce(feet, p.bounced);
+        p.bounced = 0;
+      }
       if (p.inWater && !st.wasInWater && Math.abs(p.vel[1]) > 2) sound.splash(feet, true);
       st.wasInWater = p.inWater;
       if (p.inWater && moving) {
@@ -676,6 +1046,14 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
 
     // 生存模式：摔落、溺水、怪物，以及慢慢回血
     attackTimer.current = Math.max(0, attackTimer.current - dt);
+    shotTimer.current = Math.max(0, shotTimer.current - dt);
+    // 弹弓射出去的石子：打中夜影、动物就扣血，碰到方块就停
+    if (shots.length) {
+      for (const ev of stepShots(world, shots, dt, shootable(monsters, animals))) {
+        if (ev.kind === 'hit') hurtEntity(ev.target, PEBBLE_DAMAGE, p.pos);
+        else sound.block('stone', ev.pos, 'place');
+      }
+    }
     // armored：被咬、被撞、被扎这类伤害，背包里的护甲能挡掉一部分（摔落、溺水、饥饿不算）
     const takeDamage = (amount, cause, armored = false) => {
       const dmg = armored ? armoredDamage(amount, armorOf(inventory)) : amount;
@@ -692,6 +1070,12 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
     };
     if (modeRef.current === 'survival' && p.health > 0) {
       const health0 = p.health;
+      // 站进篝火里：每秒烧掉半颗心
+      sfx.current.burn = Math.max(0, (sfx.current.burn ?? 0) - dt);
+      if (sfx.current.burn === 0 && touchesBlock(world, p, CAMPFIRE, 0)) {
+        sfx.current.burn = 1;
+        takeDamage(BURN_DAMAGE, '被篝火烧倒了', true);
+      }
       // 碰到仙人掌：每半秒扎掉半颗心
       sfx.current.cactus = Math.max(0, (sfx.current.cactus ?? 0) - dt);
       if (sfx.current.cactus === 0 && touchesBlock(world, p, CACTUS)) {
@@ -730,10 +1114,12 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
           spawnTimer.current = 0;
           trySpawn(world, monsters, p, Math.random, { night: !day }); // 洞里白天也会有
         }
+        const firePositions = sim.campfirePositions(); // 夜影怕火
         for (const m of monsters) {
           // 只有晒得到太阳的才会消散（洞里的不会）
           const sunlit = day && world.skyAt(Math.floor(m.pos[0]), Math.floor(m.pos[1] + 0.4), Math.floor(m.pos[2])) >= SUNLIT;
-          const bite = stepMonster(world, m, p, dt, { day: sunlit });
+          const scared = scaredDirection(m, dt); // 被警铃吓到了
+          const bite = stepMonster(world, m, p, dt, { day: sunlit, flee: fleeDirection(m.pos, firePositions) ?? scared });
           // 离得近时偶尔咕噜一声
           m.growl = (m.growl ?? 2 + Math.random() * 4) - dt;
           if (m.growl <= 0 && m.dissolve === 0) {
@@ -754,6 +1140,18 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
         }
         for (let i = monsters.length - 1; i >= 0; i--) {
           if (shouldRemove(monsters[i], p)) monsters.splice(i, 1);
+        }
+        // 警铃：夜影走近就自己响，告诉玩家夜影在哪边
+        alarmToast.current = Math.max(0, alarmToast.current - dt);
+        for (const { bell, monster } of bellAlarms(sim.bellPositions(), monsters, bellTimers.current, dt)) {
+          const at = [bell[0] + 0.5, bell[1] + 0.7, bell[2] + 0.5];
+          const far = Math.hypot(at[0] - p.pos[0], at[1] - p.pos[1], at[2] - p.pos[2]);
+          if (far > HEAR_DISTANCE) continue;
+          sound.bell(at, far < 24);
+          if (alarmToast.current <= 0) {
+            alarmToast.current = 6;
+            onMessage(`警铃响了：夜影在你${directionText(p.pos, monster.pos)}`);
+          }
         }
       }
       if (active && p.health === health0 && regenerate(p, dt)) onHealth(p.health);
@@ -830,6 +1228,7 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
       for (const a of animals) {
         const ev = stepAnimal(world, a, p, dt, { lure, hostile });
         if (a.dissolve > 0) a.dissolve += dt * 2;
+        if (ev.teleported) sound.animal(a.species, a.pos, 'idle'); // 跟丢的宠物跑回来了
         // 野猪和鸭子时不时叫一声（兔子很安静）
         if (a.species !== 'rabbit' && a.dissolve === 0) {
           a.call = (a.call ?? 3 + Math.random() * 8) - dt;
@@ -861,7 +1260,7 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
         }
       }
       const born = breed(animals);
-      if (born) onMessage(`生了一只${SPECIES[born.species].babyName}！`);
+      if (born) onMessage(`生了一只${SPECIES[born.species].babyName}！趁它还小喂它一口${itemName(SPECIES[born.species].food)}，它就会认你当妈妈`);
       for (let i = animals.length - 1; i >= 0; i--) {
         if (shouldRemoveAnimal(animals[i])) animals.splice(i, 1);
       }
@@ -876,6 +1275,12 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
         const dirty = sim.grow(Math.random, weather.state === 'rain' && weather.intensity > 0.5);
         if (dirty) {
           renderer.rebuildKeys(dirty);
+          onEdit();
+        }
+        // 蜂箱攒蜂蜜（白天、不下雨，附近有花）
+        const honey = sim.fillHives(Math.random, isBeeTime(timeRef.current, weather.state === 'rain' && weather.intensity > 0.3));
+        if (honey) {
+          renderer.rebuildKeys(honey);
           onEdit();
         }
       }
@@ -914,7 +1319,7 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
           ? `  · ${precipitationAt(world, Math.floor(p.pos[0]), Math.floor(p.pos[2])) === 'snow' ? '下雪' : precipitationAt(world, Math.floor(p.pos[0]), Math.floor(p.pos[2])) === 'rain' ? WEATHER.rain.name : '阴天'}`
           : '') +
         (p.flying ? '  · 飞行中' : p.inWater ? '  · 游泳中' : '') +
-        ((e) => (e ? `  · 对准：${isAnimal(e) ? animalName(e) : '夜影'}` : t ? `  · 对准：${BLOCKS[t.block]?.name ?? '?'}` : ''))(entityInSight());
+        ((e) => (e ? `  · 对准：${e.boat ? '小船' : isPet(e) ? `${e.pet.name}（${animalName(e)}，${petStatus(e)}）` : isAnimal(e) ? animalName(e) : '夜影'}` : t ? `  · 对准：${BLOCKS[t.block]?.name ?? '?'}${t.block === CAMPFIRE ? `（${describeCampfire(campfires.get(campfireKey(...t.hit)))}）` : ''}${isComposter(t.block) ? `（${describeComposter(compostLevel(t.block))}）` : ''}` : ''))(entityInSight());
     }
   });
 
@@ -1082,8 +1487,49 @@ MODELS.lizard = (mat, shared) => {
 
 const BASE_COLOR = { rabbit: '#d8bf98', boar: '#6e4b33', duck: '#f1e8cf', lizard: '#d6b26a' };
 
+// 宠物的围巾：套在脖子上的一圈（比头大一点的扁盒子）加一截垂下来的围巾尾巴。[宽, 高, 厚, x, y, z]
+const SCARF = {
+  rabbit: { ring: [0.46, 0.42, 0.1, 0, 0.42, 0.21], tail: [0.1, 0.18, 0.05, 0.14, 0.3, 0.27] },
+  boar: { ring: [0.7, 0.6, 0.1, 0, 0.6, 0.52], tail: [0.12, 0.24, 0.06, 0.24, 0.4, 0.58] },
+  duck: { ring: [0.34, 0.08, 0.34, 0, 0.45, 0.2], tail: [0.08, 0.14, 0.04, 0.1, 0.38, 0.37] },
+  lizard: { ring: [0.3, 0.22, 0.07, 0, 0.18, 0.32], tail: [0.06, 0.12, 0.04, 0.1, 0.1, 0.36] },
+};
+const TAG_DISTANCE = 24; // 宠物头上的名字 24 格内才画
+
+// 宠物头上的名牌：半透明深色底、白字
+function nameTag(name) {
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d');
+  const font = '600 34px system-ui, "PingFang SC", "Noto Sans CJK SC", sans-serif';
+  ctx.font = font;
+  const w = Math.ceil(ctx.measureText(name).width) + 30;
+  canvas.width = w;
+  canvas.height = 52;
+  ctx.font = font;
+  ctx.fillStyle = 'rgba(20, 24, 36, 0.7)';
+  ctx.beginPath();
+  ctx.roundRect(0, 0, w, 52, 14);
+  ctx.fill();
+  ctx.fillStyle = '#ffffff';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(name, w / 2, 28);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false }));
+  sprite.scale.set((0.24 * w) / 52, 0.24, 1);
+  sprite.userData.name = name;
+  return sprite;
+}
+function disposeTag(sprite) {
+  sprite.material.map.dispose();
+  sprite.material.dispose();
+}
+
 function Animals({ animals, world }) {
   const group = useRef();
+  const tagGroup = useRef();
+  const tags = useRef(new Map()); // 宠物 id → 名牌
   const shared = useMemo(
     () => ({
       rabbitEar: box(0.08, 0.34, 0.06),
@@ -1108,6 +1554,7 @@ function Animals({ animals, world }) {
   const release = (obj) => {
     const keep = new Set([shared.rabbitEar, shared.tail, shared.eye, shared.heart]);
     obj.userData.mat.dispose();
+    obj.userData.scarf?.userData.mat.dispose();
     obj.traverse((o) => o.isMesh && !keep.has(o.geometry) && o.geometry.dispose());
   };
 
@@ -1115,6 +1562,8 @@ function Animals({ animals, world }) {
     () => () => {
       for (const obj of meshes.current.values()) release(obj);
       meshes.current.clear();
+      for (const t of tags.current.values()) disposeTag(t);
+      tags.current.clear();
       Object.values(shared).forEach((v) => v.dispose?.());
     },
     [shared],
@@ -1135,22 +1584,42 @@ function Animals({ animals, world }) {
         const heart = part(shared.heart, shared.heartMat, 0, model.heartY, 0.3);
         heart.rotation.z = Math.PI / 4;
         obj.add(heart);
-        obj.userData = { mat, base, heart, heartY: model.heartY, flop: model.flop ?? [] };
+        obj.userData = { mat, base, heart, heartY: model.heartY, flop: model.flop ?? [], scarf: null };
         meshes.current.set(a.id, obj);
         g.add(obj);
+      }
+      // 宠物的围巾（认主以后才加上；换了颜色就改颜色）
+      if (a.pet && !obj.userData.scarf) {
+        const { ring, tail } = SCARF[a.species];
+        const scarfMat = new THREE.MeshLambertMaterial({ color: SCARF_COLORS[a.pet.color].color, transparent: true });
+        const scarf = new THREE.Group();
+        scarf.add(part(box(ring[0], ring[1], ring[2]), scarfMat, ring[3], ring[4], ring[5]), part(box(tail[0], tail[1], tail[2]), scarfMat, tail[3], tail[4], tail[5]));
+        scarf.userData = { mat: scarfMat, color: a.pet.color, base: new THREE.Color(SCARF_COLORS[a.pet.color].color) };
+        obj.add(scarf);
+        obj.userData.scarf = scarf;
       }
       obj.position.set(a.pos[0], a.pos[1], a.pos[2]);
       obj.rotation.y = a.yaw;
       const size = a.baby ? BABY_SCALE : 1;
       const stretch = Math.max(-0.15, Math.min(0.2, a.vel[1] * 0.03));
       const fade = 1 - Math.min(1, a.dissolve / 0.8);
-      obj.scale.set(size * fade, size * (1 + stretch) * fade, size * fade);
-      const { mat, base, heart, heartY, flop } = obj.userData;
+      const sit = a.pet?.stay && a.onGround ? 0.82 : 1; // 等着的宠物坐下来（矮一点）
+      obj.scale.set(size * fade, size * (1 + stretch) * fade * sit, size * fade);
+      const { mat, base, heart, heartY, flop, scarf } = obj.userData;
       // 被打闪红；生气的野猪一直带点红
       const redness = a.hurtFlash > 0 ? 0.7 : a.anger > 0 ? 0.25 : 0;
-      mat.color.copy(base).lerp(shared.red, redness).multiplyScalar(entityBrightness(world, a.pos, a.height));
+      const light = entityBrightness(world, a.pos, a.height);
+      mat.color.copy(base).lerp(shared.red, redness).multiplyScalar(light);
+      if (scarf) {
+        if (scarf.userData.color !== a.pet.color) {
+          scarf.userData.color = a.pet.color;
+          scarf.userData.base.set(SCARF_COLORS[a.pet.color].color);
+        }
+        scarf.userData.mat.color.copy(scarf.userData.base).multiplyScalar(light);
+        scarf.userData.mat.opacity = fade;
+      }
       mat.opacity = fade;
-      heart.visible = a.love > 0;
+      heart.visible = a.love > 0 || a.happy > 0;
       heart.position.y = heartY + Math.sin(state.clock.elapsedTime * 4) * 0.05;
       for (const ear of flop) ear.rotation.x = a.onGround ? 0 : -0.35; // 跳起来时耳朵往后甩
     }
@@ -1160,13 +1629,447 @@ function Animals({ animals, world }) {
       release(obj);
       meshes.current.delete(id);
     }
+    // 宠物头上的名字（近处才画，改了名字就重画）
+    const tg = tagGroup.current;
+    if (!tg) return;
+    const cam = state.camera.position;
+    const shownTags = new Set();
+    for (const a of animals) {
+      if (!a.pet || a.dissolve > 0 || Math.hypot(a.pos[0] - cam.x, a.pos[2] - cam.z) > TAG_DISTANCE) continue;
+      shownTags.add(a.id);
+      let tag = tags.current.get(a.id);
+      if (tag && tag.userData.name !== a.pet.name) {
+        tg.remove(tag);
+        disposeTag(tag);
+        tag = null;
+      }
+      if (!tag) {
+        tag = nameTag(a.pet.name);
+        tags.current.set(a.id, tag);
+        tg.add(tag);
+      }
+      const size = a.baby ? BABY_SCALE : 1;
+      const sit = a.pet.stay && a.onGround ? 0.82 : 1;
+      tag.position.set(a.pos[0], a.pos[1] + (meshes.current.get(a.id)?.userData.heartY ?? 1) * size * sit + 0.26, a.pos[2]);
+    }
+    for (const [id, tag] of tags.current) {
+      if (shownTags.has(id)) continue;
+      tg.remove(tag);
+      disposeTag(tag);
+      tags.current.delete(id);
+    }
   });
 
+  return (
+    <>
+      <group ref={group} />
+      <group ref={tagGroup} />
+    </>
+  );
+}
+
+// 萤火虫：一个小亮点加一圈淡淡的光晕（不受光照影响，晚上才看得见）
+const MAX_FLIES_DRAWN = 32;
+function Fireflies({ fireflies }) {
+  const { dots, halos } = useMemo(() => {
+    const dots = new THREE.InstancedMesh(new THREE.BoxGeometry(0.07, 0.07, 0.07), new THREE.MeshBasicMaterial({ color: '#ffffff', toneMapped: false }), MAX_FLIES_DRAWN);
+    const halos = new THREE.InstancedMesh(
+      new THREE.SphereGeometry(0.22, 8, 6),
+      new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.35, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }),
+      MAX_FLIES_DRAWN,
+    );
+    for (const m of [dots, halos]) {
+      m.frustumCulled = false;
+      m.count = 0;
+      m.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX_FLIES_DRAWN * 3), 3);
+    }
+    return { dots, halos };
+  }, []);
+  useEffect(() => () => {
+    for (const m of [dots, halos]) {
+      m.geometry.dispose();
+      m.material.dispose();
+    }
+  }, [dots, halos]);
+  const tmp = useMemo(() => ({ m: new THREE.Matrix4(), c: new THREE.Color(), base: new THREE.Color('#d8ff6a') }), []);
+  useFrame((state) => {
+    const n = Math.min(fireflies.length, MAX_FLIES_DRAWN);
+    for (let i = 0; i < n; i++) {
+      const f = fireflies[i];
+      const g = glowOf(f, state.clock.elapsedTime);
+      tmp.m.makeTranslation(f.pos[0], f.pos[1], f.pos[2]);
+      dots.setMatrixAt(i, tmp.m);
+      halos.setMatrixAt(i, tmp.m);
+      tmp.c.copy(tmp.base).multiplyScalar(0.25 + g);
+      dots.setColorAt(i, tmp.c);
+      tmp.c.copy(tmp.base).multiplyScalar(g);
+      halos.setColorAt(i, tmp.c);
+    }
+    for (const m of [dots, halos]) {
+      m.count = n;
+      m.instanceMatrix.needsUpdate = true;
+      m.instanceColor.needsUpdate = true;
+    }
+  });
+  return (
+    <>
+      <primitive object={dots} />
+      <primitive object={halos} />
+    </>
+  );
+}
+
+// 蜜蜂：黄色的小身子、一道黑条纹、两片扇动的半透明翅膀（三个 InstancedMesh）
+const MAX_BEES_DRAWN = 48;
+function Bees({ bees, world }) {
+  const parts = useMemo(() => {
+    const make = (geo, mat, per = 1) => {
+      const m = new THREE.InstancedMesh(geo, mat, MAX_BEES_DRAWN * per);
+      m.frustumCulled = false;
+      m.count = 0;
+      m.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX_BEES_DRAWN * 3), 3);
+      return m;
+    };
+    return {
+      body: make(new THREE.BoxGeometry(0.1, 0.09, 0.15), new THREE.MeshBasicMaterial({ color: '#ffffff' })),
+      stripe: make(new THREE.BoxGeometry(0.105, 0.095, 0.035), new THREE.MeshBasicMaterial({ color: '#ffffff' })),
+      wing: make(
+        new THREE.BoxGeometry(0.11, 0.01, 0.07),
+        new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.55, depthWrite: false }),
+        2,
+      ),
+    };
+  }, []);
+  useEffect(() => () => {
+    for (const m of Object.values(parts)) {
+      m.geometry.dispose();
+      m.material.dispose();
+    }
+  }, [parts]);
+  const tmp = useMemo(() => ({
+    m: new THREE.Matrix4(), o: new THREE.Object3D(), c: new THREE.Color(),
+    yellow: new THREE.Color('#f2c230'), dark: new THREE.Color('#2a2016'), wing: new THREE.Color('#eef6ff'),
+  }), []);
+  useFrame((state) => {
+    const n = Math.min(bees.length, MAX_BEES_DRAWN);
+    const t = state.clock.elapsedTime;
+    const { o } = tmp;
+    let w = 0;
+    for (let i = 0; i < n; i++) {
+      const b = bees[i];
+      const s = 1 - Math.min(1, b.dissolve);
+      const light = entityBrightness(world, b.pos, 0);
+      o.position.set(b.pos[0], b.pos[1], b.pos[2]);
+      o.rotation.set(0, b.yaw, 0);
+      o.scale.setScalar(s);
+      o.updateMatrix();
+      parts.body.setMatrixAt(i, o.matrix);
+      parts.body.setColorAt(i, tmp.c.copy(tmp.yellow).multiplyScalar(light));
+      // 条纹在身子中间偏后一点
+      o.translateZ(-0.025 * s);
+      o.updateMatrix();
+      parts.stripe.setMatrixAt(i, o.matrix);
+      parts.stripe.setColorAt(i, tmp.c.copy(tmp.dark).multiplyScalar(light));
+      // 两片翅膀：在背上左右各一片，上下扇
+      const flap = Math.sin(t * 60 + i) * 0.6;
+      for (const side of [-1, 1]) {
+        o.position.set(b.pos[0], b.pos[1], b.pos[2]);
+        o.rotation.set(0, b.yaw, 0);
+        o.translateY(0.055 * s);
+        o.translateX(side * 0.06 * s);
+        o.rotateZ(side * flap);
+        o.translateX(side * 0.04 * s);
+        o.updateMatrix();
+        parts.wing.setMatrixAt(w, o.matrix);
+        parts.wing.setColorAt(w, tmp.c.copy(tmp.wing).multiplyScalar(light));
+        w++;
+      }
+    }
+    parts.body.count = n;
+    parts.stripe.count = n;
+    parts.wing.count = w;
+    for (const m of Object.values(parts)) {
+      m.instanceMatrix.needsUpdate = true;
+      m.instanceColor.needsUpdate = true;
+    }
+  });
+  return (
+    <>
+      <primitive object={parts.body} />
+      <primitive object={parts.stripe} />
+      <primitive object={parts.wing} />
+    </>
+  );
+}
+
+// 告示牌上的字：每块有字的牌子一张小画布贴在牌面前面（32 格内才画，字改了就重画）
+const SIGN_DISTANCE = 32;
+function signTexture(text) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 144;
+  const ctx = canvas.getContext('2d');
+  const lines = text.split('\n');
+  ctx.fillStyle = '#3a2814';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = '600 26px system-ui, "PingFang SC", "Noto Sans CJK SC", sans-serif';
+  lines.forEach((line, i) => ctx.fillText(line, 128, 72 + (i - (lines.length - 1) / 2) * 32, 240));
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+function Signs({ signs, world }) {
+  const group = useRef();
+  const shown = useRef(new Map()); // key → { mesh, text }
+  const geometry = useMemo(() => new THREE.PlaneGeometry(0.86, 0.48), []);
+  useEffect(() => () => {
+    for (const { mesh } of shown.current.values()) {
+      mesh.material.map.dispose();
+      mesh.material.dispose();
+    }
+    shown.current.clear();
+    geometry.dispose();
+  }, [geometry]);
+  useFrame((state) => {
+    const g = group.current;
+    if (!g) return;
+    const cam = state.camera.position;
+    const want = new Set();
+    for (const [key, text] of signs) {
+      const [x, y, z] = key.split(',').map(Number);
+      const id = world.get(x, y, z);
+      if (!isSign(id) || !text || Math.hypot(x + 0.5 - cam.x, z + 0.5 - cam.z) > SIGN_DISTANCE) continue;
+      want.add(key);
+      let s = shown.current.get(key);
+      if (s && (s.text !== text || s.id !== id)) {
+        g.remove(s.mesh);
+        s.mesh.material.map.dispose();
+        s.mesh.material.dispose();
+        s = null;
+      }
+      if (!s) {
+        const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ map: signTexture(text), transparent: true, depthWrite: false }));
+        const { center, normal } = signFace(x, y, z, id);
+        mesh.position.set(...center);
+        mesh.rotation.y = Math.atan2(normal[0], normal[2]);
+        g.add(mesh);
+        s = { mesh, text, id };
+        shown.current.set(key, s);
+      }
+      const light = entityBrightness(world, [x + 0.5, y + 0.5, z + 0.5], 0.5);
+      s.mesh.material.color.setScalar(light);
+    }
+    for (const [key, s] of shown.current) {
+      if (want.has(key)) continue;
+      g.remove(s.mesh);
+      s.mesh.material.map.dispose();
+      s.mesh.material.dispose();
+      shown.current.delete(key);
+    }
+  });
   return <group ref={group} />;
+}
+
+// 弹弓射出去的石子：灰色的小方块，边飞边转
+function Pebbles({ shots }) {
+  const mesh = useMemo(() => {
+    const m = new THREE.InstancedMesh(new THREE.BoxGeometry(0.12, 0.12, 0.12), new THREE.MeshLambertMaterial({ color: '#8d8d93' }), MAX_SHOTS);
+    m.frustumCulled = false;
+    m.count = 0;
+    return m;
+  }, []);
+  useEffect(() => () => {
+    mesh.geometry.dispose();
+    mesh.material.dispose();
+  }, [mesh]);
+  const o = useMemo(() => new THREE.Object3D(), []);
+  useFrame(() => {
+    const n = Math.min(shots.length, MAX_SHOTS);
+    for (let i = 0; i < n; i++) {
+      const s = shots[i];
+      o.position.set(...s.pos);
+      o.rotation.set(s.life * 9, s.life * 7, 0);
+      o.updateMatrix();
+      mesh.setMatrixAt(i, o.matrix);
+    }
+    mesh.count = n;
+    mesh.instanceMatrix.needsUpdate = true;
+  });
+  return <primitive object={mesh} />;
+}
+
+// 篝火的烟：每堆火上几团灰色的小方块，一边往上飘一边变大再变小（只按时间算位置，没有状态）
+const PUFFS_PER_FIRE = 7;
+const MAX_PUFFS = PUFFS_PER_FIRE * 12;
+const SMOKE_DISTANCE = 48;
+function Smoke({ sim, world }) {
+  const mesh = useMemo(() => {
+    const m = new THREE.InstancedMesh(
+      new THREE.BoxGeometry(1, 1, 1),
+      new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.45, depthWrite: false }),
+      MAX_PUFFS,
+    );
+    m.frustumCulled = false;
+    m.count = 0;
+    m.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX_PUFFS * 3), 3);
+    return m;
+  }, []);
+  useEffect(() => () => {
+    mesh.geometry.dispose();
+    mesh.material.dispose();
+  }, [mesh]);
+  const tmp = useMemo(() => ({ o: new THREE.Object3D(), c: new THREE.Color(), gray: new THREE.Color('#9a9a9a') }), []);
+  useFrame((state) => {
+    const t = state.clock.elapsedTime;
+    const cam = state.camera.position;
+    let n = 0;
+    for (const [x, y, z] of sim.campfirePositions()) {
+      if (n + PUFFS_PER_FIRE > MAX_PUFFS) break;
+      if (Math.hypot(x + 0.5 - cam.x, z + 0.5 - cam.z) > SMOKE_DISTANCE) continue;
+      const seed = (x * 7 + z * 13) % 10;
+      const light = Math.max(0.25, entityBrightness(world, [x + 0.5, y + 1, z + 0.5], 0));
+      for (let k = 0; k < PUFFS_PER_FIRE; k++) {
+        const p = (t * 0.28 + k / PUFFS_PER_FIRE + seed * 0.037) % 1; // 0 刚冒出来，1 散掉
+        const sway = Math.sin(t * 0.9 + k * 2.1 + seed) * 0.25 * p;
+        tmp.o.position.set(x + 0.5 + sway, y + 0.6 + p * 2.6, z + 0.5 + Math.cos(t * 0.7 + k * 1.3) * 0.2 * p);
+        tmp.o.rotation.set(0, k + t * 0.3, 0);
+        tmp.o.scale.setScalar(0.08 + Math.sin(Math.PI * p) * 0.3);
+        tmp.o.updateMatrix();
+        mesh.setMatrixAt(n, tmp.o.matrix);
+        mesh.setColorAt(n, tmp.c.copy(tmp.gray).multiplyScalar(light * (1.1 - p * 0.3)));
+        n++;
+      }
+    }
+    mesh.count = n;
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.instanceColor.needsUpdate = true;
+  });
+  return <primitive object={mesh} />;
+}
+
+// 小船：船底、四面船舷和一根横梁
+function Boats({ boats, world }) {
+  const group = useRef();
+  const meshes = useRef(new Map());
+  const shared = useMemo(() => ({
+    bottom: box(1.1, 0.08, 1.7),
+    side: box(0.08, 0.36, 1.7),
+    end: box(1.1, 0.36, 0.08),
+    seat: box(1.0, 0.06, 0.24),
+    base: new THREE.Color('#a8763e'),
+  }), []);
+  useEffect(() => () => {
+    for (const obj of meshes.current.values()) obj.userData.mat.dispose();
+    meshes.current.clear();
+    for (const v of Object.values(shared)) v.dispose?.();
+  }, [shared]);
+  useFrame(() => {
+    const g = group.current;
+    if (!g) return;
+    for (const b of boats) {
+      let obj = meshes.current.get(b);
+      if (!obj) {
+        const mat = new THREE.MeshLambertMaterial({ color: shared.base.clone() });
+        obj = new THREE.Group();
+        obj.add(
+          part(shared.bottom, mat, 0, 0.04, 0),
+          part(shared.side, mat, -0.55, 0.22, 0),
+          part(shared.side, mat, 0.55, 0.22, 0),
+          part(shared.end, mat, 0, 0.22, -0.81),
+          part(shared.end, mat, 0, 0.22, 0.81),
+          part(shared.seat, mat, 0, 0.3, 0.15),
+        );
+        obj.userData = { mat };
+        meshes.current.set(b, obj);
+        g.add(obj);
+      }
+      obj.position.set(b.pos[0], b.pos[1], b.pos[2]);
+      obj.rotation.y = b.yaw;
+      obj.userData.mat.color.copy(shared.base).multiplyScalar(entityBrightness(world, b.pos, 1));
+    }
+    for (const [b, obj] of meshes.current) {
+      if (boats.includes(b)) continue;
+      g.remove(obj);
+      obj.userData.mat.dispose();
+      meshes.current.delete(b);
+    }
+  });
+  return <group ref={group} />;
+}
+
+// 钓线和浮漂：线从竿尖（画面右下角）垂到水面上的浮漂
+const LINE_POINTS = 16;
+const ROD_TIP = new THREE.Vector3(0.32, -0.14, -0.6); // 竿尖（相对镜头）
+const ROD_BASE = new THREE.Vector3(0.5, -0.5, -0.42);
+function FishingLine({ lineRef, selectedRef }) {
+  const { camera } = useThree();
+  const { bobber, line, rod } = useMemo(() => {
+    // 选着钓竿时画面右下角拿着的竿子
+    const rod = new THREE.Group();
+    const len = ROD_TIP.distanceTo(ROD_BASE);
+    const stick = new THREE.Mesh(new THREE.BoxGeometry(0.022, len, 0.022), new THREE.MeshLambertMaterial({ color: '#b58c4a' }));
+    stick.position.copy(ROD_BASE).add(ROD_TIP).multiplyScalar(0.5);
+    stick.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), ROD_TIP.clone().sub(ROD_BASE).normalize());
+    rod.add(stick);
+    const bobber = new THREE.Group();
+    const top = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.08, 0.12), new THREE.MeshLambertMaterial({ color: '#d83a2c' }));
+    top.position.y = 0.06;
+    const bottom = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.08, 0.12), new THREE.MeshLambertMaterial({ color: '#f4f1ea' }));
+    bottom.position.y = -0.02;
+    bobber.add(top, bottom);
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(LINE_POINTS * 3), 3));
+    const line = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: '#e8e8e8', transparent: true, opacity: 0.8 }));
+    line.frustumCulled = false;
+    return { bobber, line, rod };
+  }, []);
+  useEffect(() => () => {
+    for (const g of [bobber, rod]) g.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); });
+    line.geometry.dispose();
+    line.material.dispose();
+  }, [bobber, line]);
+  const tip = useMemo(() => new THREE.Vector3(), []);
+  useFrame(() => {
+    const l = lineRef.current;
+    rod.visible = selectedRef.current === FISHING_ROD;
+    if (rod.visible) {
+      rod.position.copy(camera.position);
+      rod.quaternion.copy(camera.quaternion);
+    }
+    bobber.visible = line.visible = Boolean(l);
+    if (!l) return;
+    const y = l.pos[1] + bobberOffset(l);
+    bobber.position.set(l.pos[0], y, l.pos[2]);
+    tip.copy(ROD_TIP).applyQuaternion(camera.quaternion).add(camera.position);
+    const arr = line.geometry.attributes.position.array;
+    const end = [l.pos[0], y + 0.1, l.pos[2]];
+    const dist = Math.hypot(end[0] - tip.x, end[1] - tip.y, end[2] - tip.z);
+    for (let i = 0; i < LINE_POINTS; i++) {
+      const t = i / (LINE_POINTS - 1);
+      const sag = Math.sin(Math.PI * t) * Math.min(1.2, dist * 0.08); // 线中间往下垂一点
+      arr[i * 3] = tip.x + (end[0] - tip.x) * t;
+      arr[i * 3 + 1] = tip.y + (end[1] - tip.y) * t - sag;
+      arr[i * 3 + 2] = tip.z + (end[2] - tip.z) * t;
+    }
+    line.geometry.attributes.position.needsUpdate = true;
+  });
+  return (
+    <>
+      <primitive object={rod} />
+      <primitive object={bobber} />
+      <primitive object={line} />
+    </>
+  );
 }
 
 function WorldScene(props) {
   const { world, texture } = props;
+  const lineRef = useRef(null); // 钓鱼时水面上的浮漂（不存档）
+  const fireflies = useMemo(() => [], [world]); // 晚上的萤火虫（不存档）
+  const bees = useMemo(() => [], [world]); // 白天的蜜蜂（不存档）
+  const shots = useMemo(() => [], [world]); // 弹弓射出去还在飞的石子（不存档）
   const materials = useMemo(
     () => ({
       solid: withBlockLight(new THREE.MeshLambertMaterial({ map: texture, vertexColors: true, alphaTest: 0.5 })),
@@ -1192,7 +2095,7 @@ function WorldScene(props) {
     return r;
   }, [world, materials]); // eslint-disable-line react-hooks/exhaustive-deps
   // 开发服务器里方便调试：可以手动重建区块（打包后没有）
-  if (import.meta.env.DEV && window.__voxel) window.__voxel.renderer = renderer;
+  if (import.meta.env.DEV && window.__voxel) Object.assign(window.__voxel, { renderer, line: lineRef, fireflies, bees, shots, sim: props.sim });
   useEffect(() => () => {
     renderer.dispose();
     Object.values(materials).forEach((m) => m.dispose());
@@ -1206,7 +2109,14 @@ function WorldScene(props) {
       <Precipitation world={world} weatherRef={props.weatherRef} />
       <Monsters monsters={props.monsters} world={world} />
       <Animals animals={props.animals} world={world} />
-      <Controller {...props} renderer={renderer} materials={materials} />
+      <Boats boats={props.boats} world={world} />
+      <Fireflies fireflies={fireflies} />
+      <Bees bees={bees} world={world} />
+      <Smoke sim={props.sim} world={world} />
+      <Pebbles shots={shots} />
+      <Signs signs={props.signs} world={world} />
+      <FishingLine lineRef={lineRef} selectedRef={props.selectedRef} />
+      <Controller {...props} renderer={renderer} materials={materials} lineRef={lineRef} fireflies={fireflies} bees={bees} shots={shots} />
     </>
   );
 }

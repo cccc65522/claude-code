@@ -442,12 +442,13 @@ test('合成：原木 → 木板 → 木棍，加煤炭做火把；材料不够�
   assert.equal(countOf(inv, STICK), 3);
 });
 
+import { ITEMS as ITEMS_U } from '../src/game/items.js';
 test('每个配方的产物都能放或者能用来合成别的', () => {
   const used = new Set(RECIPES.flatMap((r) => r.inputs.map(([id]) => id)));
   for (const r of RECIPES) {
     const [out, n] = r.output;
     assert.ok(n > 0);
-    const usable = out < 100 || used.has(out) || TOOLS[out] || out === BUCKET || foodValue(out) > 0 || canUseCustomSlot(out) || armorOf({ [out]: 1 }) > 0;
+    const usable = out < 100 || used.has(out) || TOOLS[out] || out === BUCKET || foodValue(out) > 0 || canUseCustomSlot(out) || armorOf({ [out]: 1 }) > 0 || ITEMS_U[out]?.ammo;
     assert.ok(usable, `${itemName(out)} 有用处`);
   }
   const inv = {};
@@ -1942,4 +1943,1223 @@ test('护甲：放在背包里就生效，用最好的一件；只能做一件�
   assert.equal(craft(inv, recipe('ironArmor')), 1);
   assert.equal(countOf(inv, SCALE), 6);
   assert.equal(armorOf(inv), 0.45);
+});
+
+// ---------- 钓鱼 ----------
+import * as fishing from '../src/game/fishing.js';
+import { FISHING_ROD as ROD, RAW_FISH as FISH, GOLDFIN as GOLD, COOKED_FISH as COOKED_F, ITEMS as ALL_ITEMS } from '../src/game/items.js';
+import { RECIPES as ALL_RECIPES, craft as craftRecipe } from '../src/game/crafting.js';
+import { canUseCustomSlot as customOk } from '../src/game/home.js';
+import { WATER as W_SRC, flowId as flowOf } from '../src/game/blocks.js';
+
+test('钓鱼：只能抛到上面空着的平静水面上', () => {
+  const w = empty();
+  w.set(3, 5, 3, W_SRC);
+  assert.deepEqual(fishing.castTarget(w, [3, 5, 3]).pos.map((v) => Math.round(v * 100) / 100), [3.5, 5.88, 3.5]);
+  assert.ok(fishing.castTarget(w, null).error);
+  w.set(4, 5, 3, STONE);
+  assert.ok(fishing.castTarget(w, [4, 5, 3]).error);
+  w.set(5, 5, 3, flowOf(3));
+  assert.match(fishing.castTarget(w, [5, 5, 3]).error, /流动/);
+  w.set(3, 6, 3, GLASS);
+  assert.match(fishing.castTarget(w, [3, 5, 3]).error, /挡住/);
+});
+
+test('钓鱼：等一会儿咬钩，没及时收竿鱼就跑了；咬钩时收竿才钓得到', () => {
+  const r = () => 0.5;
+  const line = fishing.createLine([3.5, 5.88, 3.5], {}, r);
+  assert.equal(fishing.reel(line, r), null);
+  const wait = line.timer;
+  assert.ok(wait >= fishing.WAIT_SECONDS[0] && wait <= fishing.WAIT_SECONDS[1]);
+  let ev = null;
+  let t = 0;
+  while (!ev && t < 60) { ev = fishing.stepLine(line, 0.1, {}, r); t += 0.1; }
+  assert.equal(ev, 'bite');
+  assert.ok(fishing.bobberOffset(line) < -0.08, '咬钩时浮漂往下沉');
+  assert.equal(fishing.reel(line, () => 0), FISH);
+  assert.equal(fishing.reel(line, () => 0.7), GOLD);
+  // 不收竿：过一会儿鱼跑了，重新开始等
+  ev = null;
+  t = 0;
+  while (!ev && t < 5) { ev = fishing.stepLine(line, 0.1, {}, r); t += 0.1; }
+  assert.equal(ev, 'escaped');
+  assert.equal(line.phase, 'waiting');
+  assert.equal(fishing.reel(line, r), null);
+  // 下雨天等得短
+  const rainy = fishing.createLine([0, 0, 0], { raining: true }, r);
+  assert.ok(rainy.timer < wait);
+});
+
+test('钓鱼：掉落几率加起来是 1，走太远或水没了线就断', () => {
+  const sum = fishing.CATCHES.reduce((s, [, p]) => s + p, 0);
+  assert.ok(Math.abs(sum - 1) < 1e-9);
+  const w = empty();
+  w.set(3, 5, 3, W_SRC);
+  const line = fishing.createLine([3.5, 5.88, 3.5]);
+  assert.equal(fishing.lineBroken(w, line, [5, 6, 5]), false);
+  assert.equal(fishing.lineBroken(w, line, [3.5, 6, 3.5 + fishing.LINE_LENGTH + 1]), true);
+  w.set(3, 5, 3, AIR);
+  assert.equal(fishing.lineBroken(w, line, [5, 6, 5]), true);
+});
+
+test('钓鱼：钓竿能合成、能放到快捷栏，鱼能吃也能烤', () => {
+  const inv = { 100: 3, 113: 2 };
+  const rod = ALL_RECIPES.find((r) => r.output[0] === ROD);
+  assert.ok(craftRecipe(inv, rod));
+  assert.equal(inv[ROD], 1);
+  inv[100] = 3; inv[113] = 2;
+  assert.equal(craftRecipe(inv, rod), 0, '钓竿只做一把');
+  assert.ok(customOk(ROD));
+  assert.ok(ALL_ITEMS[FISH].food > 0 && ALL_ITEMS[GOLD].food > ALL_ITEMS[FISH].food && ALL_ITEMS[COOKED_F].food > ALL_ITEMS[GOLD].food);
+  assert.ok(ALL_RECIPES.some((r) => r.output[0] === COOKED_F && r.inputs.some(([id]) => id === FISH)));
+  assert.ok(ALL_RECIPES.some((r) => r.output[0] === COOKED_F && r.inputs.some(([id]) => id === GOLD)));
+});
+
+// ---------- 小船 ----------
+import * as boatsMod from '../src/game/boats.js';
+import { BOAT as BOAT_ID } from '../src/game/items.js';
+
+// 一个 12x12 的水池（水面在 y=5 那一层），四周是一格高的岸
+function pond() {
+  const w = empty();
+  for (let x = 0; x < 16; x++) for (let z = 0; z < 16; z++) {
+    w.set(x, 4, z, STONE);
+    w.set(x, 5, z, x >= 2 && x < 14 && z >= 2 && z < 14 ? W_SRC : GRASS);
+  }
+  return w;
+}
+
+test('小船：只能放在上面空着的水面上，不能叠在一起', () => {
+  const w = pond();
+  const r = boatsMod.boatPlacement(w, [6, 5, 6]);
+  assert.ok(r.pos);
+  assert.ok(Math.abs(r.pos[1] - (5 + 0.88 - boatsMod.SINK)) < 1e-9);
+  assert.ok(boatsMod.boatPlacement(w, [1, 5, 1]).error, '草地上放不了');
+  assert.ok(boatsMod.boatPlacement(w, null).error);
+  const b = boatsMod.createBoat(r.pos);
+  assert.match(boatsMod.boatPlacement(w, [6, 5, 6], [b]).error, /已经有/);
+  assert.ok(boatsMod.boatPlacement(w, [9, 5, 9], [b]).pos);
+  w.set(9, 6, 9, STONE);
+  assert.ok(boatsMod.boatPlacement(w, [9, 5, 9]).error);
+});
+
+test('小船：浮在水面上，往前划比游泳快，撞到岸就停', () => {
+  const w = pond();
+  const b = boatsMod.createBoat([7.5, 5.73, 12.5], 0);
+  const start = b.pos[2];
+  for (let i = 0; i < 30; i++) boatsMod.stepBoat(w, b, 0.05, { forward: 1 }, 0); // 1.5 秒，朝 -z 划
+  assert.ok(b.afloat);
+  assert.ok(start - b.pos[2] > 4.5, `划了 ${start - b.pos[2]}`);
+  assert.ok(Math.abs(b.pos[1] - (5.88 - boatsMod.SINK)) < 0.05, '船浮在水面上');
+  for (let i = 0; i < 60; i++) boatsMod.stepBoat(w, b, 0.05, { forward: 1 }, 0);
+  assert.ok(b.pos[2] >= 2 + boatsMod.BOAT_HALF - 0.01, '撞到岸边停下');
+  // 松开以后慢慢停下
+  for (let i = 0; i < 100; i++) boatsMod.stepBoat(w, b, 0.05);
+  assert.ok(Math.hypot(b.vel[0], b.vel[2]) < 0.1);
+});
+
+test('小船：船头慢慢转向镜头方向，倒退比前进慢', () => {
+  const w = pond();
+  const b = boatsMod.createBoat([7.5, 5.73, 7.5], 0);
+  boatsMod.stepBoat(w, b, 0.1, { forward: 0 }, Math.PI / 2);
+  assert.ok(b.yaw > 0.3 && b.yaw < Math.PI / 2, '一下子转不过去');
+  for (let i = 0; i < 20; i++) boatsMod.stepBoat(w, b, 0.1, { forward: 0 }, Math.PI / 2);
+  assert.ok(Math.abs(b.yaw - Math.PI / 2) < 1e-6);
+  const c = boatsMod.createBoat([7.5, 5.73, 7.5], 0);
+  for (let i = 0; i < 20; i++) boatsMod.stepBoat(w, c, 0.05, { forward: -1 }, 0);
+  assert.ok(c.vel[2] > 0 && c.vel[2] <= boatsMod.BOAT_SPEED * 0.5 + 1e-9);
+});
+
+test('小船：搁浅在地上走得很慢，没水的地方会掉下去', () => {
+  const w = pond();
+  const b = boatsMod.createBoat([0.9, 9, 8.5], -Math.PI / 2); // 岸上空中，船头朝 +x
+  for (let i = 0; i < 40; i++) boatsMod.stepBoat(w, b, 0.05);
+  assert.ok(b.onGround && !b.afloat);
+  assert.ok(Math.abs(b.pos[1] - 6) < 0.01, '落在草地上');
+  const x0 = b.pos[0];
+  boatsMod.stepBoat(w, b, 0.5, { forward: 1 }, -Math.PI / 2);
+  assert.ok(b.pos[0] - x0 < boatsMod.BEACHED_SPEED * 0.5 + 0.01);
+});
+
+test('小船：下船找岸上能站的地方；存档读档', () => {
+  const w = pond();
+  const near = boatsMod.createBoat([2.6, 5.73, 8.5]);
+  const spot = boatsMod.dismountSpot(w, near);
+  assert.equal(w.get(Math.floor(spot[0]), Math.floor(spot[1]) - 1, Math.floor(spot[2])), GRASS);
+  assert.ok(Math.abs(spot[0] - 2.6) <= 2.5);
+  const far = boatsMod.createBoat([7.5, 5.73, 7.5]);
+  assert.ok(boatsMod.dismountSpot(w, far)[1] > far.pos[1], '找不到岸就站到船上面');
+  const saved = JSON.parse(JSON.stringify(boatsMod.serializeBoats([near, far])));
+  const back = boatsMod.deserializeBoats([...saved, [1, 2], ['x', 1, 1, 1], [999, 5, 5, 0]], w);
+  assert.equal(back.length, 2);
+  assert.deepEqual(back[0].pos, [2.6, 5.73, 8.5]);
+  assert.deepEqual(boatsMod.deserializeBoats(null, w), []);
+  assert.ok(customOk(BOAT_ID));
+  assert.ok(ALL_RECIPES.some((r) => r.output[0] === BOAT_ID));
+});
+
+// ---------- 野花和彩色玻璃 ----------
+import { FLOWERS as ALL_FLOWERS, FLOWER_RED as F_RED, STAINED_RED as S_RED, isFlower as flowerQ, isPlant as plantQ, BLOCKS as BLOCKS_ALL, SAND as SAND_F } from '../src/game/blocks.js';
+import { Sim as SimF } from '../src/game/sim.js';
+import { canFlowInto as flowsInto } from '../src/game/fluid.js';
+import { digInfo as digInfoF } from '../src/game/tools.js';
+import { dropFor as dropForF } from '../src/game/items.js';
+import { creativePalette as paletteF } from '../src/game/home.js';
+
+test('野花：平原和森林的草地上一丛一丛地长，沙漠和雪原没有', () => {
+  const w = new World({ seed: 1 });
+  const count = { plains: 0, forest: 0, desert: 0, snow: 0 };
+  const colors = new Set();
+  for (let z = 0; z < w.sizeZ; z++) for (let x = 0; x < w.sizeX; x++) {
+    const y = w.topY(x, z);
+    const id = w.get(x, y + 1, z);
+    if (!flowerQ(id)) continue;
+    count[w.biomeAt(x, z)]++;
+    colors.add(id);
+    assert.equal(w.get(x, y, z), GRASS, '花长在草地上');
+  }
+  assert.ok(count.plains > 100, `平原有花：${count.plains}`);
+  assert.ok(count.forest > 10, `森林有花：${count.forest}`);
+  assert.equal(count.desert + count.snow, 0);
+  assert.equal(colors.size, 3, '三种颜色都有');
+});
+
+test('野花：topY 不算花；一碰就掉、掉自己；底下的草挖掉花也掉；水能冲走', () => {
+  const w = empty();
+  w.set(3, 4, 3, GRASS);
+  w.set(3, 5, 3, F_RED);
+  assert.equal(w.topY(3, 3), 4);
+  assert.ok(plantQ(F_RED) && flowerQ(F_RED) && !flowerQ(GRASS));
+  assert.equal(digInfoF(F_RED, {}).time, 0);
+  assert.equal(dropForF(F_RED), F_RED);
+  assert.ok(flowsInto(F_RED));
+  const sim = new SimF(w);
+  sim.edit(3, 4, 3, AIR);
+  assert.equal(w.get(3, 5, 3), AIR);
+  assert.deepEqual(sim.lastRemoved, [F_RED]);
+  // 沙子上的花也会掉
+  w.set(5, 4, 5, GRASS);
+  w.set(5, 5, 5, ALL_FLOWERS[2]);
+  sim.edit(5, 4, 5, SAND_F);
+  assert.equal(w.get(5, 5, 5), AIR);
+});
+
+test('彩色玻璃：玻璃 ×4 + 一朵花，透光；花和彩色玻璃都能放到快捷栏', () => {
+  const recipe = ALL_RECIPES.find((r) => r.output[0] === S_RED);
+  const inv = { [GLASS]: 4, [F_RED]: 1 };
+  assert.equal(craftRecipe(inv, recipe), 1);
+  assert.equal(inv[S_RED], 4);
+  assert.ok(BLOCKS_ALL[S_RED].transparent);
+  for (const id of [...ALL_FLOWERS, S_RED]) assert.ok(customOk(id), BLOCKS_ALL[id].name);
+  assert.ok(ALL_FLOWERS.every((id) => paletteF().includes(id)));
+  assert.equal(ALL_RECIPES.filter((r) => r.inputs.some(([id]) => flowerQ(id))).length, 4); // 三种彩色玻璃 + 蜂箱
+});
+
+// ---------- 萤火虫 ----------
+import * as flies from '../src/game/fireflies.js';
+import { FIREFLY_JAR as JAR_B } from '../src/game/blocks.js';
+import { EMPTY_JAR as JAR_I } from '../src/game/items.js';
+import { computeLight as computeLightF } from '../src/game/light.js';
+
+test('萤火虫：只在晚上、平原森林的草地上冒出来，最多 24 只', () => {
+  const w = new World({ seed: 1 });
+  assert.equal(flies.isFireflyTime(0), true, '午夜');
+  assert.equal(flies.isFireflyTime(0.5), false, '正午');
+  const list = [];
+  let r = 1;
+  const rand = () => ((r = (r * 16807) % 2147483647) / 2147483647);
+  const pos = [209.5, 30, 131.5]; // 种子 1 平原上一片有花的草地
+  for (let i = 0; i < 300; i++) flies.updateFireflies(w, list, pos, 0.5, 0.1, rand);
+  assert.equal(list.length, 0, '白天没有');
+  for (let i = 0; i < 300; i++) flies.updateFireflies(w, list, pos, 0, 0.1, rand);
+  assert.ok(list.length > 10 && list.length <= flies.MAX_FIREFLIES, `有 ${list.length} 只`);
+  for (const f of list) {
+    const biome = w.biomeAt(Math.floor(f.home[0]), Math.floor(f.home[2]));
+    assert.ok(biome === 'plains' || biome === 'forest');
+    assert.ok(!w.isSolid(Math.floor(f.pos[0]), Math.floor(f.pos[1]), Math.floor(f.pos[2])), '不在方块里');
+  }
+  // 沙漠里没有
+  const desert = [];
+  for (let i = 0; i < 300; i++) flies.updateFireflies(w, desert, [56.5, 30, 152.5], 0, 0.1, rand);
+  assert.ok(desert.every((f) => w.biomeAt(Math.floor(f.home[0]), Math.floor(f.home[2])) !== 'desert'), '不在沙漠里冒出来');
+  // 天亮以后慢慢散掉
+  for (let i = 0; i < 25; i++) flies.updateFireflies(w, list, pos, 0.5, 0.1, rand);
+  assert.equal(list.length, 0);
+});
+
+test('萤火虫：一闪一闪，飘不远；走远了就没了', () => {
+  const w = new World({ seed: 1 });
+  const f = flies.createFirefly([209.5, w.topY(209, 131) + 1.5, 131.5], () => 0.5);
+  const glows = [];
+  for (let t = 0; t < 6; t += 0.1) glows.push(flies.glowOf(f, t));
+  assert.ok(Math.min(...glows) < 0.2 && Math.max(...glows) > 0.9);
+  const list = [f];
+  for (let i = 0; i < 200; i++) flies.updateFireflies(w, list, [209.5, 30, 131.5], 0, 0.05, () => 0.99);
+  assert.ok(list.includes(f));
+  assert.ok(Math.hypot(f.pos[0] - f.home[0], f.pos[2] - f.home[2]) < 3.5, '在家附近绕');
+  flies.updateFireflies(w, list, [209.5 + flies.DESPAWN_DISTANCE + 5, 30, 131.5], 0, 0.05, () => 0.99);
+  assert.equal(list.length, 0);
+});
+
+test('萤火虫瓶：空瓶能合成、能放快捷栏；瓶子会发光，底下没了会掉', () => {
+  const inv = { [GLASS]: 1 };
+  assert.equal(craftRecipe(inv, ALL_RECIPES.find((r) => r.output[0] === JAR_I)), 1);
+  assert.equal(inv[JAR_I], 2);
+  assert.ok(customOk(JAR_I) && customOk(JAR_B));
+  const w = empty();
+  w.set(3, 4, 3, STONE);
+  w.set(3, 5, 3, JAR_B);
+  computeLightF(w);
+  assert.ok(w.lightAt(3, 5, 3) >= 10);
+  const sim = new SimF(w);
+  sim.edit(3, 4, 3, AIR);
+  assert.equal(w.get(3, 5, 3), AIR);
+  assert.deepEqual(sim.lastRemoved, [JAR_B]);
+});
+
+// ---------- 蜂箱和蜜蜂 ----------
+import * as beesMod from '../src/game/bees.js';
+import { HIVE_BASE as HIVE_B, HIVE_STAGES as HIVE_N, isHive as hiveQ, FLOWER_YELLOW as F_YEL, FLOWER_BLUE as F_BLUE2 } from '../src/game/blocks.js';
+import { HONEY_JAR as HONEY_I, EMPTY_JAR as JAR_E, dropFor as dropH, eat as eatH, bestFood as bestH } from '../src/game/items.js';
+import { canUseCustomSlot as customH, creativePalette as paletteH } from '../src/game/home.js';
+import { digInfo as digH } from '../src/game/tools.js';
+
+// 平地：y=10 一层草，蜂箱放在 (20,11,20)
+function hiveField(flowers) {
+  const w = new World({ seed: 1, chunks: 3, generate: false });
+  for (let x = 0; x < 48; x++) for (let z = 0; z < 48; z++) w.set(x, 10, z, GRASS);
+  w.set(20, 11, 20, HIVE_B);
+  flowers.forEach(([x, z], i) => w.set(x, 11, z, i % 2 ? F_YEL : F_BLUE2));
+  return w;
+}
+const lcg = (seed = 1) => {
+  let r = seed;
+  return () => ((r = (r * 16807) % 2147483647) / 2147483647);
+};
+
+test('蜂箱：附近花越多，白天攒蜂蜜越快；晚上、没花都不攒', () => {
+  const near = [[22, 20], [18, 22], [21, 17], [24, 23], [17, 19], [23, 18], [19, 24], [16, 21]];
+  assert.equal(beesMod.flowersNear(hiveField(near), 20, 11, 20).length, 8);
+  // 6 格外的花不算
+  assert.equal(beesMod.flowersNear(hiveField([[27, 20]]), 20, 11, 20).length, 0);
+  const secondsToFill = (flowers, working = true, seed = 7) => {
+    const w = hiveField(flowers);
+    const sim = new Sim(w);
+    assert.equal(sim.hives.size, 1);
+    const rand = lcg(seed);
+    for (let s = 1; s <= 3000; s++) {
+      sim.fillHives(rand, working);
+      if (w.get(20, 11, 20) === HIVE_B + HIVE_N - 1) return s;
+    }
+    return Infinity;
+  };
+  // 随机的，取 10 次平均
+  const avg = (flowers) => {
+    let sum = 0;
+    for (let seed = 1; seed <= 10; seed++) sum += secondsToFill(flowers, true, seed * 977);
+    return sum / 10;
+  };
+  const many = avg(near);
+  const few = avg(near.slice(0, 1));
+  assert.ok(many < 150, `8 朵花平均 ${many} 秒`);
+  assert.ok(few > many * 4, `1 朵花平均 ${few} 秒`);
+  assert.equal(secondsToFill([]), Infinity, '没花不攒');
+  assert.equal(secondsToFill(near, false), Infinity, '晚上不攒');
+  // 装满了就停在满的那一格
+  const w = hiveField(near);
+  const sim = new Sim(w);
+  for (let i = 0; i < 3000; i++) sim.fillHives(Math.random, true);
+  assert.equal(w.get(20, 11, 20), HIVE_B + HIVE_N - 1);
+  assert.equal(beesMod.harvestHive(w, 20, 11, 20).ok, true);
+  w.set(20, 11, 20, HIVE_B + 1);
+  assert.match(beesMod.harvestHive(w, 20, 11, 20).reason, /还没满/);
+  // 拆掉的蜂箱从列表里去掉
+  sim.edit(20, 11, 20, AIR);
+  assert.equal(sim.hives.size, 0);
+});
+
+test('蜂箱：能合成、能放快捷栏，挖掉只掉空蜂箱；蜂蜜吃完把瓶子还回来', () => {
+  const recipe = ALL_RECIPES.find((r) => r.output[0] === HIVE_B);
+  assert.ok(recipe);
+  const inv = { [PLANKS]: 6, [F_YEL]: 1 };
+  assert.equal(craftRecipe(inv, recipe), 1);
+  assert.equal(inv[HIVE_B], 1);
+  for (let h = 0; h < HIVE_N; h++) {
+    assert.ok(hiveQ(HIVE_B + h));
+    assert.equal(dropH(HIVE_B + h), HIVE_B);
+    assert.ok(Number.isFinite(digH(HIVE_B + h, {}).time));
+    assert.ok(digH(HIVE_B + h, { 104: 1 }).time < digH(HIVE_B + h, {}).time, '斧头挖得快');
+  }
+  assert.ok(customH(HIVE_B));
+  assert.ok(!customH(HIVE_B + HIVE_N - 1), '装满的蜂箱不单独列出来');
+  assert.equal(paletteH().filter((id) => hiveQ(id)).length, 1);
+  const bag = { [HONEY_I]: 1 };
+  const p = { hunger: 10 };
+  assert.equal(bestH(bag, p.hunger), HONEY_I);
+  assert.equal(eatH(bag, p, HONEY_I).ok, true);
+  assert.equal(p.hunger, 15);
+  assert.equal(bag[HONEY_I], undefined);
+  assert.equal(bag[JAR_E], 1, '空瓶还回来');
+});
+
+test('蜜蜂：白天从蜂箱飞到花上再飞回来，晚上和下雨都回窝', () => {
+  const near = [[22, 20], [18, 22], [21, 17], [24, 23], [17, 19], [23, 18]];
+  const w = hiveField(near);
+  const hives = [[20, 11, 20]];
+  const player = [20.5, 11, 25.5];
+  const rand = lcg(3);
+  const bees = [];
+  let fed = 0;
+  for (let i = 0; i < 600; i++) {
+    beesMod.updateBees(w, bees, hives, player, 0.5, false, 0.05, rand);
+    for (const b of bees) {
+      assert.ok(!w.isSolid(Math.floor(b.pos[0]), Math.floor(b.pos[1]), Math.floor(b.pos[2])), '不钻进方块');
+      if (b.phase === 'feed') fed++;
+    }
+  }
+  assert.equal(bees.length, beesMod.MAX_BEES_PER_HIVE, '6 朵花：3 只');
+  assert.ok(fed > 0, '停到过花上');
+  // 远处的蜂箱不放蜜蜂
+  const far = [];
+  for (let i = 0; i < 200; i++) beesMod.updateBees(w, far, hives, [90, 11, 90], 0.5, false, 0.05, rand);
+  assert.equal(far.length, 0);
+  // 下雨：都飞回去、进窝消失
+  for (let i = 0; i < 400 && bees.length; i++) beesMod.updateBees(w, bees, hives, player, 0.5, true, 0.05, rand);
+  assert.equal(bees.length, 0, '下雨回窝');
+  assert.equal(beesMod.isBeeTime(0), false, '午夜不干活');
+  // 蜂箱拆了：蜜蜂散掉
+  for (let i = 0; i < 100; i++) beesMod.updateBees(w, bees, hives, player, 0.5, false, 0.05, rand);
+  assert.ok(bees.length > 0);
+  w.set(20, 11, 20, AIR);
+  for (let i = 0; i < 30; i++) beesMod.updateBees(w, bees, [], player, 0.5, false, 0.05, rand);
+  assert.equal(bees.length, 0);
+});
+
+// ---------- 树苗 ----------
+import { SAPLING as SAP, LOG as LOG_S, LEAVES as LEAVES_S, SNOW as SNOW_S, DIRT as DIRT_S, SAND as SAND_S, isPlant as plantS, isSapling as sapQ } from '../src/game/blocks.js';
+import * as farmS from '../src/game/farming.js';
+import { bonusDrop as bonusS, APPLE as APPLE_S, ITEM_ORDER as ORDER_S } from '../src/game/items.js';
+import { canUseCustomSlot as customS } from '../src/game/home.js';
+import { digInfo as digS } from '../src/game/tools.js';
+
+function saplingField(ground = GRASS) {
+  const w = new World({ seed: 1, chunks: 3, generate: false });
+  for (let x = 0; x < 48; x++) for (let z = 0; z < 48; z++) w.set(x, 10, z, ground);
+  w.edits.clear();
+  return w;
+}
+
+test('树苗：树叶有时掉，种在草地 / 泥土 / 雪地上，一碰就掉；能放快捷栏', () => {
+  assert.equal(bonusS(LEAVES_S, () => 0.05), APPLE_S, '苹果照旧');
+  assert.equal(bonusS(LEAVES_S, () => 0.12), SAP);
+  assert.equal(bonusS(LEAVES_S, () => 0.5), null);
+  assert.ok(plantS(SAP) && sapQ(SAP));
+  assert.equal(digS(SAP, {}).time, 0);
+  assert.ok(customS(SAP));
+  assert.ok(ORDER_S.includes(SAP));
+  for (const soil of [GRASS, DIRT_S, SNOW_S]) assert.ok(farmS.supportedBy(SAP, soil));
+  assert.ok(!farmS.supportedBy(SAP, SAND_S));
+  // 底下的土挖掉，树苗也掉
+  const w = saplingField();
+  const sim = new Sim(w);
+  sim.edit(20, 11, 20, SAP);
+  assert.equal(sim.saplings.size, 1);
+  sim.edit(20, 10, 20, AIR);
+  assert.equal(w.get(20, 11, 20), AIR);
+  assert.deepEqual(sim.lastRemoved, [SAP]);
+  // topY 不算树苗
+  w.set(30, 11, 30, SAP);
+  assert.equal(w.topY(30, 30), 10);
+});
+
+test('树苗：过一阵长成树（存档里记着），雪地上长成雪松，头顶没地方就不长', () => {
+  const w = saplingField();
+  const sim = new Sim(w);
+  sim.edit(20, 11, 20, SAP);
+  w.edits.clear();
+  let dirty = null;
+  for (let s = 0; s < 3000 && w.get(20, 11, 20) === SAP; s++) dirty = sim.grow(Math.random) ?? dirty;
+  assert.equal(w.get(20, 11, 20), LOG_S, '树干从树苗那格长起');
+  assert.equal(w.get(20, 10, 20), DIRT_S, '树底下变成泥土');
+  let logs = 0;
+  let leaves = 0;
+  for (const [, id] of w.edits) {
+    if (id === LOG_S) logs++;
+    if (id === LEAVES_S) leaves++;
+  }
+  assert.ok(logs >= 4 && leaves > 10, `${logs} 根木头、${leaves} 片树叶都记作改动`);
+  assert.ok(dirty && dirty.size > 0);
+  assert.equal(sim.saplings.size, 0);
+  assert.ok(w.skyAt(20, 10, 20) < 15, '树下面变暗了');
+
+  // 雪地：雪松（树冠窄，最高处只有一格叶子）
+  const snow = saplingField(SNOW_S);
+  const sim2 = new Sim(snow);
+  sim2.edit(20, 11, 20, SAP);
+  for (let s = 0; s < 3000 && snow.get(20, 11, 20) === SAP; s++) sim2.grow(Math.random);
+  assert.equal(snow.get(20, 11, 20), LOG_S);
+  let trunk = 0;
+  while (snow.get(20, 11 + trunk, 20) === LOG_S) trunk++;
+  assert.ok(trunk >= 6, `雪松树干 ${trunk} 格`);
+
+  // 头顶有方块：不长
+  const roof = saplingField();
+  const sim3 = new Sim(roof);
+  sim3.edit(20, 11, 20, SAP);
+  roof.set(20, 15, 20, STONE);
+  assert.equal(farmS.saplingRoom(roof, 20, 11, 20), false);
+  for (let s = 0; s < 2000; s++) sim3.grow(() => 0);
+  assert.equal(roof.get(20, 11, 20), SAP);
+  // 树叶不算挡
+  roof.set(20, 15, 20, LEAVES_S);
+  assert.equal(farmS.saplingRoom(roof, 20, 11, 20), true);
+});
+
+// ---------- 篝火 ----------
+import * as fire from '../src/game/campfire.js';
+import { CAMPFIRE as FIRE_B, BLOCKS as BLOCKS_F, LOG as LOG_F } from '../src/game/blocks.js';
+import { RAW_MEAT as RAW_M, COOKED_MEAT as COOKED_M, RAW_FISH as RAW_FI, GOLDFIN as GOLD_FI, COOKED_FISH as COOKED_FI, COAL as COAL_F, STICK as STICK_F } from '../src/game/items.js';
+import { createMonster as monF, stepMonster as stepMonF } from '../src/game/monsters.js';
+import { touchesBlock as touchF } from '../src/game/player.js';
+
+test('篝火：能合成，会发光，要放在方块上，底下没了会掉', () => {
+  const recipe = ALL_RECIPES.find((r) => r.output[0] === FIRE_B);
+  const inv = { [LOG_F]: 3, [STICK_F]: 3, [COAL_F]: 1 };
+  assert.equal(craftRecipe(inv, recipe), 1);
+  assert.equal(inv[FIRE_B], 1);
+  assert.equal(BLOCKS_F[FIRE_B].light, 13);
+  assert.equal(BLOCKS_F[FIRE_B].interact, 'campfire');
+  const w = saplingField();
+  const sim = new Sim(w);
+  sim.edit(20, 11, 20, FIRE_B);
+  assert.deepEqual(sim.campfirePositions(), [[20, 11, 20]]);
+  assert.ok(w.lightAt(20, 11, 22) >= 10, '旁边被照亮');
+  sim.edit(20, 10, 20, AIR);
+  assert.equal(w.get(20, 11, 20), AIR);
+  assert.deepEqual(sim.lastRemoved, [FIRE_B]);
+  assert.deepEqual(sim.campfirePositions(), []);
+});
+
+test('篝火：放生肉 / 生鱼上去烤，10 秒后拿走熟的；最多 4 样；拆了东西回来；存档读档', () => {
+  const fires = new Map();
+  const key = fire.campfireKey(20, 11, 20);
+  const inv = { [RAW_M]: 5, [GOLD_FI]: 1 };
+  assert.equal(fire.useCampfire(fires, key, inv).added, RAW_M);
+  assert.equal(inv[RAW_M], 4);
+  assert.match(fire.useCampfire(fires, key, { }).error, /还在烤/);
+  for (let i = 0; i < 3; i++) fire.useCampfire(fires, key, inv);
+  assert.equal(fires.get(key).length, 4);
+  assert.match(fire.useCampfire(fires, key, inv).error, /放满了/);
+  fire.stepCampfires(fires, 5);
+  assert.match(fire.describeCampfire(fires.get(key)), /生肉（5 秒）/);
+  fire.stepCampfires(fires, 5);
+  const r = fire.useCampfire(fires, key, inv);
+  assert.deepEqual(r.collected, [[COOKED_M, 4]]);
+  assert.equal(inv[COOKED_M], 4);
+  assert.equal(fires.has(key), false);
+  // 金鳍鱼烤出两份
+  const fish = { [GOLD_FI]: 1 };
+  fire.useCampfire(fires, key, fish);
+  fire.stepCampfires(fires, 20);
+  fire.useCampfire(fires, key, fish);
+  assert.equal(fish[COOKED_FI], 2);
+  assert.match(fire.useCampfire(fires, key, {}).error, /没有能烤的/);
+  // 拆掉：生的熟的都回来
+  const bag = { [RAW_FI]: 2 };
+  fire.useCampfire(fires, key, bag);
+  fire.stepCampfires(fires, 10);
+  fire.useCampfire(fires, key, { [RAW_M]: 1 }); // 先拿走熟鱼……
+  fire.useCampfire(fires, key, bag); // ……再放一条生鱼
+  fire.stepCampfires(fires, 3);
+  const back = {};
+  assert.equal(fire.emptyCampfireInto(fires, key, back), 1);
+  assert.deepEqual(back, { [RAW_FI]: 1 });
+  // 存档读档：只留篝火还在的位置
+  const w = saplingField();
+  w.set(20, 11, 20, FIRE_B);
+  fires.set(key, [{ raw: RAW_M, t: 4.26 }]);
+  fires.set(fire.campfireKey(5, 11, 5), [{ raw: RAW_M, t: 1 }]);
+  const saved = JSON.parse(JSON.stringify(fire.serializeCampfires(fires)));
+  saved[key].push([999, 1], [RAW_FI, 'x']);
+  const loaded = fire.deserializeCampfires(saved, w);
+  assert.deepEqual([...loaded.keys()], [key]);
+  assert.deepEqual(loaded.get(key), [{ raw: RAW_M, t: 4.3 }, { raw: RAW_FI, t: 0 }]);
+  assert.equal(fire.deserializeCampfires('bad', w).size, 0);
+});
+
+test('篝火：夜影离火 5 格以内就往外跑；人站进火里算碰到', () => {
+  assert.equal(fire.fleeDirection([30, 11, 30], [[20, 11, 20]]), null);
+  const dir = fire.fleeDirection([22.5, 11, 20.5], [[20, 11, 20]]);
+  assert.deepEqual(dir, [1, 0]);
+  assert.equal(fire.fleeDirection([22.5, 30, 20.5], [[20, 11, 20]]), null, '上下离得远不算');
+  // 夜影在火和玩家中间：本来会扑向玩家，有火就往外跳
+  const w = saplingField();
+  w.set(20, 11, 20, FIRE_B);
+  const m = monF([23.5, 11, 20.5]);
+  m.onGround = true;
+  m.hopTimer = 0;
+  const player = { pos: [18.5, 11, 20.5], health: 20 };
+  stepMonF(w, m, player, 0.016, { flee: fire.fleeDirection(m.pos, [[20, 11, 20]]) });
+  assert.ok(m.vel[0] > 0, '往远离火的方向跳');
+  const m2 = monF([23.5, 11, 20.5]);
+  m2.onGround = true;
+  m2.hopTimer = 0;
+  stepMonF(w, m2, player, 0.016, {});
+  assert.ok(m2.vel[0] < 0, '没有火就扑向玩家');
+  assert.ok(touchF(w, { pos: [20.5, 11, 20.5] }, FIRE_B, 0));
+  assert.ok(!touchF(w, { pos: [22.5, 11, 20.5] }, FIRE_B, 0));
+});
+
+// ---------- 弹弓 ----------
+import * as sling from '../src/game/slingshot.js';
+import { SLINGSHOT as SLING_I, PEBBLE as PEBBLE_I, WHEAT as WHEAT_SL } from '../src/game/items.js';
+import { createMonster as monS } from '../src/game/monsters.js';
+import { FLOWER_RED as FLOWER_S } from '../src/game/blocks.js';
+
+test('弹弓：能合成（只做一把）、能放快捷栏；石头 ×1 → 石子 ×4', () => {
+  const r = ALL_RECIPES.find((x) => x.output[0] === SLING_I);
+  const inv = { [STICK_F]: 4, [WHEAT_SL]: 6 };
+  assert.equal(craftRecipe(inv, r), 1);
+  assert.equal(craftRecipe(inv, r), 0, '只做一把');
+  assert.ok(customS(SLING_I));
+  const p = ALL_RECIPES.find((x) => x.output[0] === PEBBLE_I);
+  const bag = { [STONE]: 2 };
+  assert.equal(craftRecipe(bag, p, 2), 2);
+  assert.equal(bag[PEBBLE_I], 8);
+});
+
+test('弹弓：石子沿抛物线飞，打中夜影，碰到墙就停，花挡不住', () => {
+  const w = saplingField();
+  const shots = [sling.createShot([10.5, 12.5, 20.5], [1, 0, 0])];
+  // 平射：一边往前飞一边往下掉
+  sling.stepShots(w, shots, 0.1);
+  assert.ok(shots[0].pos[0] > 12.5 && shots[0].pos[1] < 12.5);
+  // 前面 8 格站着一只夜影
+  const m = monS([18.5, 11, 20.5]);
+  const shots2 = [sling.createShot([10.5, 11.6, 20.5], [1, 0.05, 0])];
+  let events = [];
+  for (let i = 0; i < 20 && shots2.length; i++) events = events.concat(sling.stepShots(w, shots2, 0.05, [m]));
+  assert.equal(events.length, 1);
+  assert.equal(events[0].kind, 'hit');
+  assert.equal(events[0].target, m);
+  assert.equal(shots2.length, 0);
+  // 夜影前面有一堵墙：打在墙上
+  for (let y = 11; y < 14; y++) w.set(15, y, 20, STONE);
+  const shots3 = [sling.createShot([10.5, 11.6, 20.5], [1, 0.05, 0])];
+  events = [];
+  for (let i = 0; i < 20 && shots3.length; i++) events = events.concat(sling.stepShots(w, shots3, 0.05, [m]));
+  assert.equal(events[0].kind, 'block');
+  assert.ok(events[0].pos[0] >= 15 && events[0].pos[0] < 15.2, `停在墙面上 ${events[0].pos[0]}`);
+  // 花是能穿过的，挡不住石子
+  const w2 = saplingField();
+  w2.set(14, 11, 20, FLOWER_S);
+  const shots4 = [sling.createShot([10.5, 11.3, 20.5], [1, 0.08, 0])];
+  events = [];
+  for (let i = 0; i < 20 && shots4.length; i++) events = events.concat(sling.stepShots(w2, shots4, 0.05, [m]));
+  assert.equal(events[0]?.kind, 'hit');
+  // 往天上射：飞够 3 秒就没了
+  const up = [sling.createShot([10.5, 40, 20.5], [0, 1, 0])];
+  for (let i = 0; i < 40; i++) sling.stepShots(w, up, 0.1);
+  assert.equal(up.length, 0);
+  // 已经在消散的不算
+  const ghost = monS([18.5, 11, 20.5]);
+  ghost.dissolve = 0.5;
+  const shots5 = [sling.createShot([10.5, 11.6, 20.5], [1, 0.05, 0])];
+  events = [];
+  for (let i = 0; i < 20 && shots5.length; i++) events = events.concat(sling.stepShots(w2, shots5, 0.05, [ghost]));
+  assert.ok(events.every((e) => e.kind !== 'hit'));
+});
+
+// ---------- 告示牌 ----------
+import * as signsMod from '../src/game/signs.js';
+import { SIGN_BASE as SIGN_B, isSign as signQ } from '../src/game/blocks.js';
+import { SIGN_ITEM as SIGN_I, dropFor as dropSg } from '../src/game/items.js';
+import { creativePalette as paletteSg } from '../src/game/home.js';
+
+test('告示牌：整理字（4 行、每行 12 个字、去掉控制字符和末尾空行）', () => {
+  const s = signsMod.sanitizeSignText;
+  assert.equal(s('我的家'), '我的家');
+  assert.equal(s('一二三四五六七八九十一二三四'), '一二三四五六七八九十一二', '每行最多 12 个字');
+  assert.equal(s('1\n2\n3\n4\n5\n6'), '1\n2\n3\n4');
+  assert.equal(s('往东走 →\r\n\n\n'), '往东走 →', '去掉末尾空行、统一换行');
+  assert.equal(s('a\u0007b'), 'ab');
+  assert.equal(s('🌸🌸🌸🌸🌸🌸🌸🌸🌸🌸🌸🌸🌸'), '🌸'.repeat(12), 'emoji 也算一个字');
+  assert.equal(s(42), '');
+});
+
+test('告示牌：朝着放的人、要立在方块上、能合成、挖掉掉告示牌、底下没了会倒；存档读档', () => {
+  // 面朝北（yaw 0）放的牌子朝南（对着人）
+  assert.equal(signsMod.signFacing(0), 2);
+  assert.equal(signsMod.signFacing(Math.PI / 2), 1); // 面朝西 → 牌子朝东
+  const w = saplingField();
+  const r = signsMod.signPlacement(w, 20, 11, 20, 0);
+  assert.deepEqual(r.cell, [20, 11, 20, SIGN_B + 2]);
+  assert.match(signsMod.signPlacement(w, 20, 15, 20, 0).error, /立在方块上面/);
+  assert.match(signsMod.signPlacement(w, 20, 10, 20, 0).error, /空着/);
+  // 牌面在木板朝南那一面的外面
+  const face = signsMod.signFace(20, 11, 20, SIGN_B + 2);
+  assert.deepEqual(face.normal, [0, 0, 1]);
+  assert.ok(face.center[2] > 20.56 && face.center[2] < 20.6);
+  assert.equal(face.center[1], 11.75);
+  // 合成、物品、掉落
+  const recipe = ALL_RECIPES.find((x) => x.output[0] === SIGN_I);
+  const inv = { [PLANKS]: 3, [STICK_F]: 1 };
+  assert.equal(craftRecipe(inv, recipe), 1);
+  assert.equal(inv[SIGN_I], 2);
+  for (let f = 0; f < 4; f++) {
+    assert.ok(signQ(SIGN_B + f));
+    assert.equal(dropSg(SIGN_B + f), SIGN_I);
+    assert.ok(!customS(SIGN_B + f), '朝向方块不单独列出来');
+  }
+  assert.ok(customS(SIGN_I));
+  assert.ok(paletteSg().includes(SIGN_I));
+  // 底下的方块没了，牌子倒
+  const sim = new Sim(w);
+  sim.edit(...r.cell);
+  sim.edit(20, 10, 20, AIR);
+  assert.equal(w.get(20, 11, 20), AIR);
+  assert.deepEqual(sim.lastRemoved, [SIGN_B + 2]);
+  // 存档读档：只留还是告示牌的位置，字重新整理一遍
+  w.set(20, 10, 20, GRASS);
+  w.set(20, 11, 20, SIGN_B + 1);
+  const signs = new Map([[signsMod.signKey(20, 11, 20), '你好'], [signsMod.signKey(5, 11, 5), '没了'], [signsMod.signKey(6, 11, 6), '']]);
+  const saved = JSON.parse(JSON.stringify(signsMod.serializeSigns(signs)));
+  assert.deepEqual(Object.keys(saved), ['20,11,20', '5,11,5']);
+  saved['20,11,20'] = '你好\n1\n2\n3\n4\n5';
+  const loaded = signsMod.deserializeSigns(saved, w);
+  assert.deepEqual([...loaded], [['20,11,20', '你好\n1\n2\n3']]);
+  assert.equal(signsMod.deserializeSigns(null, w).size, 0);
+});
+
+// ---------- 堆肥箱和肥料 ----------
+import * as comp from '../src/game/compost.js';
+import { COMPOSTER_BASE as COMP_B, COMPOST_STAGES as COMP_N, BLOCKS as BLOCKS_C, WHEAT_BASE as WHEAT_C, FLOWERS as FLOWERS_C, isComposter as compQ, TILE as TILE_C } from '../src/game/blocks.js';
+import { FERTILIZER as FERT, BREAD as BREAD_C, ITEMS as ITEMS_C, dropFor as dropC, ITEM_ORDER as ORDER_C } from '../src/game/items.js';
+import { RECIPES as RECIPES_C } from '../src/game/crafting.js';
+import { ATLAS_COLS as COLS_C, ATLAS_ROWS as ROWS_C } from '../src/game/mesher.js';
+
+test('堆肥箱：放植物按几率涨层，满了拿肥料；不放吃的，不能堆的给提示', () => {
+  assert.equal(comp.READY, COMP_N - 1);
+  for (let l = 0; l < COMP_N; l++) assert.ok(compQ(COMP_B + l) && BLOCKS_C[COMP_B + l].interact === 'compost');
+  assert.ok(!BLOCKS_C[COMP_B].passable, '箱子挡路');
+  assert.equal(dropC(COMP_B + 3), COMP_B, '拆掉只拿回空箱子');
+  assert.ok(customS(COMP_B) && !customS(COMP_B + 2), '只有空箱子能放快捷栏');
+  assert.ok(customS(FERT) && ORDER_C.includes(FERT) && ORDER_C.includes(COMP_B));
+  assert.ok(RECIPES_C.some((r) => r.output[0] === COMP_B));
+  assert.equal(digS(COMP_B, { [104]: 1 }).time < digS(COMP_B, {}).time, true, '斧头砍得快');
+  assert.ok(TILE_C.fertilizer < COLS_C * ROWS_C);
+
+  // 手上拿着面包：用手上的（必涨不了也会被用掉）
+  const inv = { [BREAD_C]: 2, [LEAVES_S]: 5 };
+  let r = comp.useComposter(0, inv, BREAD_C, () => 0.5);
+  assert.deepEqual([r.used, r.raised, r.level], [BREAD_C, true, 1]);
+  assert.equal(inv[BREAD_C], 1);
+  // 手上拿着石头：自动挑树叶；几率 0.3，0.5 时不涨
+  r = comp.useComposter(1, inv, STONE, () => 0.5);
+  assert.deepEqual([r.used, r.raised, r.level], [LEAVES_S, false, 1]);
+  assert.equal(inv[LEAVES_S], 4);
+  // 背包里只有吃的、手上没拿：不会自动拿吃的去堆
+  r = comp.useComposter(1, { [BREAD_C]: 3 }, STONE, () => 0);
+  assert.ok(r.error);
+  // 满了：拿肥料，回到 0 层
+  r = comp.useComposter(comp.READY, {}, STONE);
+  assert.deepEqual(r, { collected: true, level: 0 });
+  // 创造模式不消耗
+  const cinv = {};
+  r = comp.useComposter(0, cinv, FLOWERS_C[0], () => 0, true);
+  assert.equal(r.level, 1);
+  assert.deepEqual(cinv, {});
+  // 平均下来：树叶大约要 4 / 0.3 ≈ 13 片才堆满
+  let total = 0;
+  for (let trial = 0; trial < 200; trial++) {
+    let level = 0;
+    const bag = { [LEAVES_S]: 1000 };
+    while (level < comp.READY) level = comp.useComposter(level, bag, LEAVES_S).level;
+    total += 1000 - bag[LEAVES_S];
+  }
+  const avg = total / 200;
+  assert.ok(avg > 10 && avg < 17, `平均 ${avg} 片树叶`);
+});
+
+test('肥料：小麦长 1–2 阶，树苗有几率马上长成树，草地上开花', () => {
+  const w = saplingField(FARMLAND);
+  const sim = new Sim(w);
+  sim.edit(10, 11, 10, WHEAT_C);
+  let plan = comp.fertilizePlan(w, 10, 11, 10, () => 0.9);
+  assert.deepEqual(plan, { kind: 'crop', set: [[10, 11, 10, WHEAT_C + 1]] });
+  plan = comp.fertilizePlan(w, 10, 11, 10, () => 0.1);
+  assert.equal(plan.set[0][3], WHEAT_C + 2);
+  sim.edit(10, 11, 10, WHEAT_C + 3);
+  assert.ok(comp.fertilizePlan(w, 10, 11, 10).error, '熟了就不用');
+  assert.ok(comp.fertilizePlan(w, 20, 10, 20).error, '耕地本身不行');
+
+  // 树苗：几率不够就白用，够了马上长成树（算改动、重算光照）
+  const g = saplingField();
+  const gs = new Sim(g);
+  gs.edit(20, 11, 20, SAP);
+  assert.deepEqual(comp.fertilizePlan(g, 20, 11, 20, () => 0.9), { kind: 'wasted' });
+  assert.deepEqual(comp.fertilizePlan(g, 20, 11, 20, () => 0.1), { kind: 'tree' });
+  g.edits.clear();
+  const dirty = gs.growSaplingNow(20, 11, 20, Math.random);
+  assert.ok(dirty && dirty.size > 0);
+  assert.equal(g.get(20, 11, 20), LOG_S);
+  assert.equal(gs.saplings.size, 0);
+  assert.ok(g.edits.size > 10);
+  assert.ok(g.skyAt(20, 10, 20) < 15);
+  // 头顶被挡住：报错，不白用
+  gs.edit(25, 11, 25, SAP);
+  g.set(25, 14, 25, STONE);
+  assert.ok(comp.fertilizePlan(g, 25, 11, 25, () => 0).error);
+  assert.equal(gs.growSaplingNow(25, 11, 25, Math.random), null);
+
+  // 草地：周围空着的草地上冒出 3–6 朵花
+  const f = saplingField();
+  plan = comp.fertilizePlan(f, 30, 10, 30, Math.random);
+  assert.equal(plan.kind, 'flowers');
+  assert.ok(plan.set.length >= 3 && plan.set.length <= 6);
+  for (const [x, y, z, id] of plan.set) {
+    assert.equal(y, 11);
+    assert.ok(Math.abs(x - 30) <= 2 && Math.abs(z - 30) <= 2);
+    assert.ok(FLOWERS_C.includes(id));
+  }
+  assert.ok(comp.fertilizePlan(f, 30, 10, 30, () => 0).set.length === 3);
+  assert.ok(comp.fertilizePlan(f, 30, 11, 30).error, '空气不行');
+  assert.ok(ITEMS_C[FERT].usable);
+});
+
+// ---------- 蹦床 ----------
+import { TRAMPOLINE as TRAMP, BLOCKS as BLOCKS_T, TILE as TILE_TRAMP } from '../src/game/blocks.js';
+import { bounceSpeed, TRAMPOLINE_JUMP as TJUMP, MAX_BOUNCE as TMAX } from '../src/game/player.js';
+import { RECIPES as RECIPES_T } from '../src/game/crafting.js';
+import { dropFor as dropT, ITEM_ORDER as ORDER_T } from '../src/game/items.js';
+import { ATLAS_COLS as COLS_T, ATLAS_ROWS as ROWS_T } from '../src/game/mesher.js';
+
+test('蹦床：弹回去的速度打折，按跳弹得高，太慢停下，按下蹲不弹', () => {
+  assert.equal(bounceSpeed(10), 8);
+  assert.equal(bounceSpeed(2), 0, '太慢就停在上面');
+  assert.equal(bounceSpeed(2, true), TJUMP, '按着跳弹到固定高度');
+  assert.equal(bounceSpeed(20, true), 16, '本来就快就按原来的');
+  assert.equal(bounceSpeed(100), TMAX);
+  assert.equal(bounceSpeed(20, true, true), 0);
+  assert.ok(BLOCKS_T[TRAMP].bouncy && !BLOCKS_T[TRAMP].passable);
+  assert.equal(dropT(TRAMP), TRAMP);
+  assert.ok(customS(TRAMP) && ORDER_T.includes(TRAMP));
+  assert.ok(RECIPES_T.some((r) => r.output[0] === TRAMP));
+  assert.ok(TILE_TRAMP.trampoline < COLS_T * ROWS_T);
+  assert.ok(digS(TRAMP, { [104]: 1 }).time < digS(TRAMP, {}).time);
+});
+
+test('蹦床：从高处掉上去不摔伤、弹起来，越弹越低最后停下；按住跳一直弹', () => {
+  const w = saplingField(STONE);
+  w.set(20, 11, 20, TRAMP);
+  const p = createPlayer([20.5, 22, 20.5]);
+  const idle = { forward: 0, right: 0, jump: false, down: false };
+  let maxLanded = 0;
+  let bounces = 0;
+  let apex = [];
+  let rising = false;
+  for (let t = 0; t < 600; t++) {
+    maxLanded = Math.max(maxLanded, stepPlayer(w, p, idle, 1 / 60));
+    if (p.bounced) {
+      bounces++;
+      p.bounced = 0;
+      rising = true;
+    }
+    if (rising && p.vel[1] <= 0) {
+      apex.push(p.pos[1]);
+      rising = false;
+    }
+  }
+  assert.equal(maxLanded, 0, '从 10 格高掉下来也不算摔');
+  assert.ok(bounces >= 3, `弹了 ${bounces} 次`);
+  for (let i = 1; i < apex.length; i++) assert.ok(apex[i] < apex[i - 1], '一次比一次低');
+  assert.ok(Math.abs(p.pos[1] - 12) < 0.01 && p.onGround, '最后停在蹦床上');
+  // 按住跳：每次都弹到 3 格以上
+  const q = createPlayer([20.5, 12.001, 20.5]);
+  const jump = { ...idle, jump: true };
+  let top = 0;
+  let n = 0;
+  for (let t = 0; t < 600; t++) {
+    stepPlayer(w, q, jump, 1 / 60);
+    top = Math.max(top, q.pos[1]);
+    if (q.bounced) {
+      n++;
+      q.bounced = 0;
+    }
+  }
+  assert.ok(n >= 3 && top - 12 > 3, `弹了 ${n} 次，最高 ${(top - 12).toFixed(2)} 格`);
+  // 按住下蹲：落稳不弹
+  const r = createPlayer([20.5, 16, 20.5]);
+  for (let t = 0; t < 120; t++) stepPlayer(w, r, { ...idle, down: true }, 1 / 60);
+  assert.ok(r.onGround && !r.bounced);
+});
+
+// ---------- 警铃 ----------
+import * as bellM from '../src/game/bell.js';
+import { BELL as BELL_B, BLOCKS as BLOCKS_BL, TILE as TILE_BELL } from '../src/game/blocks.js';
+import { RECIPES as RECIPES_BL } from '../src/game/crafting.js';
+import { dropFor as dropBL, ITEM_ORDER as ORDER_BL } from '../src/game/items.js';
+import { ATLAS_COLS as COLS_BL, ATLAS_ROWS as ROWS_BL } from '../src/game/mesher.js';
+
+test('警铃：夜影走近自己响，响过要冷却；正在消散、太远、上下离太远的不算', () => {
+  const timers = new Map();
+  const bells = [[10, 10, 10]];
+  const m = (x, y, z, dissolve = 0) => ({ pos: [x, y, z], dissolve });
+  assert.deepEqual(bellM.bellAlarms(bells, [m(30, 10, 10)], timers, 0.1), [], '20 格外不响');
+  assert.deepEqual(bellM.bellAlarms(bells, [m(15, 30, 10)], timers, 0.1), [], '上下差太多不响');
+  assert.deepEqual(bellM.bellAlarms(bells, [m(15, 10, 10, 0.5)], timers, 0.1), [], '正在消散的不算');
+  const near = m(14, 10, 10);
+  const far = m(20, 10, 10);
+  const r = bellM.bellAlarms(bells, [far, near], timers, 0.1);
+  assert.equal(r.length, 1);
+  assert.equal(r[0].monster, near, '报离得最近的那只');
+  assert.deepEqual(bellM.bellAlarms(bells, [near], timers, 1), [], '冷却中不响');
+  assert.equal(bellM.bellAlarms(bells, [near], timers, bellM.ALARM_COOLDOWN).length, 1, '冷却完了再响');
+});
+
+test('警铃：方向文字、手动敲铃吓跑附近的夜影；方块、配方、掉落', () => {
+  assert.equal(bellM.directionText([0, 0, 0], [0, 0, -20]), '北边 20 格');
+  assert.equal(bellM.directionText([0, 0, 0], [10, 0, -10]), '东北边 14 格');
+  assert.equal(bellM.directionText([0, 0, 0], [0, 0, 5]), '南边 5 格');
+  assert.equal(bellM.directionText([0, 0, 0], [-7, 0, 0]), '西边 7 格');
+  assert.equal(bellM.directionText([0, 0, 0], [1, 0, 0]), '身边');
+  const a = { pos: [14.5, 10, 10.5], dissolve: 0 };
+  const b = { pos: [30, 10, 10], dissolve: 0 };
+  const c = { pos: [11, 10, 11], dissolve: 1 };
+  assert.equal(bellM.scareMonsters([a, b, c], [10, 10, 10]), 1);
+  assert.equal(a.scared, bellM.SCARE_SECONDS);
+  assert.equal(b.scared, undefined);
+  const dir = bellM.scaredDirection(a, 1);
+  assert.ok(Math.abs(dir[0] - 1) < 1e-9 && Math.abs(dir[1]) < 1e-9, '往离铃远的方向跑');
+  a.scared = 0.01;
+  bellM.scaredDirection(a, 0.1);
+  assert.equal(bellM.scaredDirection(a, 0.1), null, '吓完就不跑了');
+  assert.equal(bellM.scaredDirection(b, 0.1), null);
+  // 被吓到的夜影不追人：往外跳
+  const world = saplingField(STONE);
+  const mon = createMonster([20.5, 11, 20.5]);
+  bellM.scareMonsters([mon], [21, 10, 20]);
+  const player = { pos: [24.5, 11, 20.5], health: 20 };
+  for (let t = 0; t < 120; t++) stepMonster(world, mon, player, 1 / 60, { flee: bellM.scaredDirection(mon, 1 / 60) });
+  assert.ok(mon.pos[0] < 20.5, `往铃的反方向跑了（x=${mon.pos[0].toFixed(2)}）`);
+
+  assert.ok(BLOCKS_BL[BELL_B].passable && BLOCKS_BL[BELL_B].interact === 'bell');
+  assert.equal(dropBL(BELL_B), BELL_B);
+  assert.ok(customS(BELL_B) && ORDER_BL.includes(BELL_B));
+  assert.ok(RECIPES_BL.some((r) => r.output[0] === BELL_B));
+  assert.ok(TILE_BELL.bellIcon < COLS_BL * ROWS_BL);
+  // Sim 记着铃的位置；底下没了会掉
+  const w = saplingField();
+  const sim = new Sim(w);
+  sim.edit(20, 11, 20, BELL_B);
+  assert.deepEqual(sim.bellPositions(), [[20, 11, 20]]);
+  sim.edit(20, 10, 20, AIR);
+  assert.equal(w.get(20, 11, 20), AIR);
+  assert.deepEqual(sim.bellPositions(), []);
+});
+
+// ---------- 漂流瓶和宝箱 ----------
+import * as tre from '../src/game/treasure.js';
+import { TREASURE as TREASURE_B, SAND as SAND_TR, WATER as WATER_TR, BLOCKS as BLOCKS_TR, TILE as TILE_TREASURE } from '../src/game/blocks.js';
+import { DRIFT_BOTTLE as BOTTLE, IRON_INGOT as IRON_TR, COAL as COAL_TR, ITEMS as ITEMS_TR, ITEM_ORDER as ORDER_TR, dropFor as dropTR } from '../src/game/items.js';
+import { creativePalette as paletteTR } from '../src/game/home.js';
+import { ATLAS_COLS as COLS_TR, ATLAS_ROWS as ROWS_TR } from '../src/game/mesher.js';
+
+// 一整片 256×256 的平地：1–9 层石头，第 10 层是 top
+function treasureField(top = SAND_TR) {
+  const w = new World({ seed: 1, chunks: 16, generate: false });
+  for (let x = 0; x < w.sizeX; x++) for (let z = 0; z < w.sizeZ; z++) {
+    for (let y = 1; y < 10; y++) w.data[w.index(x, y, z)] = STONE;
+    w.data[w.index(x, 10, z)] = top;
+  }
+  return w;
+}
+
+test('漂流瓶：藏宝图把宝箱埋在 40–100 格外的地底下；水上、洞里、重复的地方不埋', () => {
+  const w = treasureField();
+  const from = [128.5, 11, 128.5];
+  for (let i = 0; i < 30; i++) {
+    const s = tre.treasureSpot(w, from);
+    assert.ok(s, '平地上总找得到');
+    const d = Math.hypot(s[0] + 0.5 - from[0], s[2] + 0.5 - from[2]);
+    assert.ok(d >= tre.MIN_DISTANCE - 1 && d <= tre.MAX_DISTANCE + 1, `距离 ${d.toFixed(1)}`);
+    assert.equal(s[1], 10 - tre.BURY_DEPTH, '埋在地面往下第 2 格');
+    assert.ok(w.inBounds(...s));
+  }
+  // 草地上也行
+  assert.ok(tre.treasureSpot(treasureField(GRASS), from));
+  // 全是水：找不到
+  assert.equal(tre.treasureSpot(treasureField(WATER_TR), from), null);
+  // 同一个随机数总落在同一格：已经有宝藏了就不重复；那一格是洞也不埋
+  const fixed = () => 0.5;
+  const s = tre.treasureSpot(w, from, fixed);
+  assert.equal(tre.treasureSpot(w, from, fixed, new Set([tre.siteKey(s)])), null);
+  w.set(s[0], s[1], s[2], AIR);
+  assert.equal(tre.treasureSpot(w, from, fixed), null, '宝箱那格是空的（洞）');
+  // 离世界边上太近的不要
+  const corner = tre.treasureSpot(w, [2, 11, 2], () => 0.01);
+  assert.ok(corner === null || (corner[0] >= 4 && corner[2] >= 4));
+
+  // 打开漂流瓶：最多同时 6 个
+  const sites = [];
+  for (let i = 0; i < tre.MAX_TREASURES; i++) {
+    const r = tre.openBottle(w, sites, from);
+    assert.ok(r.site);
+    sites.push(r.site);
+  }
+  assert.equal(new Set(sites.map(tre.siteKey)).size, sites.length, '不重复');
+  assert.match(tre.openBottle(w, sites, from).error, /先去挖/);
+  assert.ok(tre.openBottle(treasureField(WATER_TR), [], from).error);
+});
+
+test('宝箱：挖出铁锭、煤炭和一两样别的；读档只留还埋着的；钓鱼会钓到漂流瓶', () => {
+  const extras = new Set();
+  let seconds = 0;
+  for (let i = 0; i < 400; i++) {
+    const loot = tre.treasureLoot();
+    const get = (id) => loot.find(([x]) => x === id)?.[1] ?? 0;
+    assert.ok(get(IRON_TR) >= 2 && get(IRON_TR) <= 4);
+    assert.ok(get(COAL_TR) >= 3 && get(COAL_TR) <= 6);
+    assert.ok(loot.length >= 3 && loot.length <= 4);
+    for (const [id, n] of loot.slice(2)) {
+      extras.add(id);
+      assert.ok(n > 0 && ITEMS_TR[id]);
+    }
+    if (loot.length === 4) seconds++;
+  }
+  assert.ok(extras.size >= 5, '别的东西五样都出现过');
+  assert.ok(seconds > 60 && seconds < 140, `${seconds}/400 次多给一样（约三成，同一样合并时不算）`);
+
+  // 挖掉了就从地图上去掉
+  const sites = [[1, 2, 3], [4, 5, 6]];
+  assert.equal(tre.removeSite(sites, [1, 2, 3]), true);
+  assert.deepEqual(sites, [[4, 5, 6]]);
+  assert.equal(tre.removeSite(sites, [9, 9, 9]), false);
+  // 存档读档：只留确实埋着宝箱的、不重复、格式对的
+  const w = treasureField();
+  w.set(50, 8, 50, TREASURE_B);
+  w.set(60, 8, 60, TREASURE_B);
+  const raw = JSON.parse(JSON.stringify(tre.serializeTreasures([[50, 8, 50], [60, 8, 60]])));
+  assert.deepEqual(tre.deserializeTreasures(raw, w), [[50, 8, 50], [60, 8, 60]]);
+  assert.deepEqual(tre.deserializeTreasures([[50, 8, 50], [50, 8, 50], [70, 8, 70], 'x', [1, 2], [1.5, 2, 3]], w), [[50, 8, 50]]);
+  assert.deepEqual(tre.deserializeTreasures(null, w), []);
+
+  // 方块和物品
+  assert.ok(BLOCKS_TR[TREASURE_B].treasure && !BLOCKS_TR[TREASURE_B].transparent);
+  assert.equal(dropTR(TREASURE_B), null, '宝箱本身不掉，里面的东西另算');
+  assert.ok(!customS(TREASURE_B), '玩家放不了宝箱');
+  assert.ok(digS(TREASURE_B, { [104]: 1 }).time < digS(TREASURE_B, {}).time);
+  assert.ok(ITEMS_TR[BOTTLE].usable && customS(BOTTLE) && ORDER_TR.includes(BOTTLE) && paletteTR().includes(BOTTLE));
+  assert.ok(TILE_TREASURE.driftBottle < COLS_TR * ROWS_TR);
+  // 钓鱼：最后 4% 是漂流瓶，鱼的几率没变
+  const bottle = fishing.CATCHES.find(([id]) => id === BOTTLE);
+  assert.ok(bottle && Math.abs(bottle[1] - 0.04) < 1e-9);
+  assert.equal(fishing.CATCHES[0][1], 0.62);
+  const line = fishing.createLine([0, 0, 0]);
+  line.phase = 'bite';
+  assert.equal(fishing.reel(line, () => 0.97), BOTTLE);
+});
+
+// ---------- 红薯 ----------
+import { POTATO_BASE as POT, CROP_STAGES as CROP_N, FARMLAND as FARM_P, BLOCKS as BLOCKS_P, TILE as TILE_POTATO, isCrop as cropQ, isPotato as potQ, isWheat as wheatQ, cropBase as cropBaseQ, cropStage as cropStageQ } from '../src/game/blocks.js';
+import { SWEET_POTATO as SPOT, ROAST_SWEET_POTATO as ROAST, COAL as COAL_P, FOODS as FOODS_P, ITEMS as ITEMS_P, ITEM_ORDER as ORDER_P, bonusDrop as bonusP, dropFor as dropP, foodValue as foodP, bestFood as bestP } from '../src/game/items.js';
+import { SEED_CROPS, cropDrops as dropsP, growCrops as growP, supportedBy as supportP, plantTarget as plantP } from '../src/game/farming.js';
+import { RECIPES as RECIPES_P } from '../src/game/crafting.js';
+import { creativePalette as paletteP } from '../src/game/home.js';
+import { ATLAS_COLS as COLS_P, ATLAS_ROWS as ROWS_P } from '../src/game/mesher.js';
+
+test('红薯：草地里偶尔挖到，自己就是种子，能吃、能烤、能堆肥', () => {
+  assert.equal(bonusP(GRASS, () => 0.41), SPOT, '草方块 3% 挖出红薯');
+  assert.equal(bonusP(GRASS, () => 0.3), SEEDS, '麦种照旧');
+  assert.equal(bonusP(GRASS, () => 0.5), null);
+  for (let s = 0; s < CROP_N; s++) {
+    const id = POT + s;
+    assert.ok(cropQ(id) && potQ(id) && !wheatQ(id));
+    assert.equal(cropBaseQ(id), POT);
+    assert.equal(cropStageQ(id), s);
+    assert.equal(BLOCKS_P[id].shape, 'crop');
+    assert.equal(dropP(id), null, '收获见 cropDrops');
+    assert.ok(supportP(id, FARM_P) && !supportP(id, GRASS), '只长在耕地上');
+    assert.ok(!customS(id), '红薯苗本身不进快捷栏');
+  }
+  assert.equal(BLOCKS_P[POT + 3].name, '成熟的红薯');
+  assert.equal(SEED_CROPS[SPOT], POT);
+  assert.ok(customS(SPOT) && paletteP().includes(SPOT) && ORDER_P.includes(SPOT) && ORDER_P.includes(ROAST));
+  assert.ok(FOODS_P.includes(SPOT) && FOODS_P.includes(ROAST));
+  assert.ok(foodP(ROAST) > foodP(SPOT) && foodP(ROAST) > foodP(BREAD_C), '烤红薯比面包顶饱');
+  // 有同样顶饱的东西时先吃别的，不先把红薯（种子）吃掉
+  assert.equal(bestP({ [SPOT]: 3, [BERRIES]: 1 }, 18), BERRIES);
+  // 合成：红薯 ×2 + 煤炭 → 烤红薯 ×2；篝火上烤一个出一个；能堆肥
+  const r = RECIPES_P.find((x) => x.output[0] === ROAST);
+  assert.deepEqual(r.inputs, [[SPOT, 2], [COAL_P, 1]]);
+  assert.deepEqual(fire.COOKS[SPOT], [ROAST, 1]);
+  const fires = new Map();
+  assert.deepEqual(fire.useCampfire(fires, '1,2,3', { [SPOT]: 1 }), { added: SPOT });
+  assert.ok(comp.compostChance(SPOT) > 0 && comp.compostChance(ROAST) > 0);
+  assert.ok(TILE_POTATO.roastSweetPotato < COLS_P * ROWS_P);
+});
+
+test('红薯：种在耕地上一阶阶长（不会变成小麦），熟了收 2–4 个；肥料也管用', () => {
+  const w = saplingField(FARM_P);
+  const sim = new Sim(w);
+  assert.ok(plantP(w, [10, 10, 10]).above, '耕地上能种');
+  sim.edit(10, 11, 10, SEED_CROPS[SPOT]);
+  sim.edit(12, 11, 10, SEED_CROPS[SEEDS]);
+  assert.equal(sim.crops.size, 2);
+  const seen = new Set();
+  for (let t = 0; t < 3000 && (w.get(10, 11, 10) !== POT + 3 || w.get(12, 11, 10) !== WHEAT_C + 3); t++) {
+    sim.grow(Math.random);
+    seen.add(w.get(10, 11, 10));
+  }
+  assert.ok([...seen].every(potQ), '红薯只会长成红薯');
+  assert.equal(w.get(10, 11, 10), POT + 3);
+  assert.equal(w.get(12, 11, 10), WHEAT_C + 3, '旁边的小麦照样是小麦');
+  // 收获
+  assert.deepEqual(dropsP(POT + 1), [[SPOT, 1]], '没熟只还回 1 个');
+  assert.deepEqual(dropsP(POT + 3, () => 0), [[SPOT, 2]]);
+  assert.deepEqual(dropsP(POT + 3, () => 0.99), [[SPOT, 4]]);
+  // 耕地挖掉，红薯也掉（Game 里按 cropDrops 捡）
+  sim.edit(10, 10, 10, AIR);
+  assert.deepEqual(sim.lastRemoved, [POT + 3]);
+  // 肥料：红薯苗长 1–2 阶，还是红薯；熟了不用
+  sim.edit(20, 11, 20, POT);
+  assert.deepEqual(comp.fertilizePlan(w, 20, 11, 20, () => 0.9).set[0], [20, 11, 20, POT + 1]);
+  assert.deepEqual(comp.fertilizePlan(w, 20, 11, 20, () => 0.1).set[0], [20, 11, 20, POT + 2]);
+  sim.edit(20, 11, 20, POT + 3);
+  assert.match(comp.fertilizePlan(w, 20, 11, 20).error, /熟了/);
+});
+
+// ---------- 宠物 ----------
+import {
+  canTame, tamePet, updatePet, pickPetName, sanitizePetName, isPet, shootable, petStatus, lostPet, teleportSpot,
+  PET_NAMES, MAX_NAME, FOLLOW_START, HAPPY_SECONDS, TELEPORT_DISTANCE,
+} from '../src/game/pets.js';
+
+test('宠物：小动物喂一口就认主，有名字和围巾；打不伤、石子打不到、不生小的；改名字和颜色', () => {
+  const adult = createAnimal([5.5, 11, 5.5]);
+  const baby = createAnimal([6.5, 11, 5.5], { baby: true });
+  const animals = [adult, baby];
+  assert.equal(canTame(adult), false, '长大的不认主');
+  assert.equal(canTame(baby), true);
+  const pet = tamePet(baby, animals, () => 0);
+  assert.equal(pet.name, PET_NAMES[0]);
+  assert.ok(isPet(baby) && !isPet(adult) && baby.pet.stay === false && baby.pet.color === 0);
+  assert.equal(canTame(baby), false, '已经是宠物了');
+  assert.equal(baby.happy, HAPPY_SECONDS, '头上冒红心');
+  assert.equal(petStatus(baby), '跟着你');
+  // 第二只：名字不重复，围巾换一个颜色
+  const duckling = createAnimal([7.5, 11, 5.5], { species: 'duck', baby: true });
+  animals.push(duckling);
+  tamePet(duckling, animals, () => 0);
+  assert.notEqual(duckling.pet.name, baby.pet.name);
+  assert.equal(duckling.pet.color, 1);
+  // 名字都用过了就在后面加数字
+  assert.equal(pickPetName(PET_NAMES.map((name) => ({ pet: { name } })), () => 0), `${PET_NAMES[0]}2`);
+  // 打不伤、不逃；长大了喂东西也不生小的；石子只打夜影和野生动物
+  const hp = baby.health;
+  assert.equal(damageAnimal(baby, 99, [0, 11, 0]), false);
+  assert.ok(baby.health === hp && baby.flee === 0 && baby.hurtFlash === 0);
+  baby.baby = false;
+  assert.equal(feedAnimal(baby), false);
+  const monster = { pos: [0, 0, 0] };
+  assert.deepEqual(shootable([monster], animals), [monster, adult]);
+  // 宠物卡片：改名字（只要第一行、最多 6 个字）、颜色、等着
+  assert.ok(updatePet(baby, { name: '  小麻薯麻薯麻薯\n第二行', stay: true, color: 3 }));
+  assert.equal(baby.pet.name, '小麻薯麻薯麻');
+  assert.ok(baby.pet.stay && baby.pet.color === 3);
+  assert.equal(petStatus(baby), '在等你');
+  updatePet(baby, { name: '   ', color: 99 });
+  assert.equal(baby.pet.name, '小麻薯麻薯麻', '空名字不改');
+  assert.equal(baby.pet.color, 3, '没有这个颜色就不改');
+  assert.equal(updatePet(adult, { name: '野猪' }), false, '野生的改不了');
+  // 名字：emoji 算一个字，去掉控制字符
+  assert.equal(sanitizePetName('🐰🐰🐰🐰🐰🐰🐰'), '🐰🐰🐰🐰🐰🐰');
+  assert.equal(sanitizePetName('a\u0007b'), 'ab');
+  assert.equal(sanitizePetName(42, '团子'), '团子');
+  assert.equal(sanitizePetName('', '团子'), '团子');
+  assert.equal(Array.from(sanitizePetName('一二三四五六七八')).length, MAX_NAME);
+});
+
+test('宠物：离远了跟上来、到身边停下，等着的坐着不动；跟丢了回到你身边；存档读档', () => {
+  const w = saplingField();
+  const player = createPlayer([24.5, 11, 24.5]);
+  player.onGround = true;
+  const rand = lcg(5);
+  // 四种动物都能从 10 格外跟到身边
+  for (const species of ['rabbit', 'boar', 'duck', 'lizard']) {
+    const a = createAnimal([14.5, 11, 24.5], { species, baby: true });
+    tamePet(a, [a]);
+    for (let i = 0; i < 30 * 8; i++) stepAnimal(w, a, player, 1 / 30, { rand });
+    const d = Math.hypot(a.pos[0] - 24.5, a.pos[2] - 24.5);
+    assert.ok(d <= FOLLOW_START + 0.5, `${species} 跟上来了：${d.toFixed(2)} 格`);
+  }
+  // 超过 4 格才跟，跟到 2 格以内才停（中间不来回动）
+  const h = createAnimal([21.5, 11, 24.5], { species: 'boar', baby: true });
+  tamePet(h, [h]);
+  stepAnimal(w, h, player, 1 / 30, { rand });
+  assert.equal(h.catchUp, false, '3 格：不用跟');
+  h.pos = [18.5, 11, 24.5];
+  stepAnimal(w, h, player, 1 / 30, { rand });
+  assert.equal(h.catchUp, true, '6 格：跟上来');
+  h.pos = [21.5, 11, 24.5];
+  stepAnimal(w, h, player, 1 / 30, { rand });
+  assert.equal(h.catchUp, true, '跟到 3 格还接着走');
+  h.pos = [23, 11, 24.5];
+  stepAnimal(w, h, player, 1 / 30, { rand });
+  assert.equal(h.catchUp, false, '到身边停下');
+
+  // 等着的：不跟、不被吃的引过去、不闲逛（兔子不跳），离得再远也不跑回来
+  const sitters = ['rabbit', 'boar'].map((species, i) => {
+    const a = createAnimal([14.5, 11, 20.5 + i * 4], { species, baby: true });
+    tamePet(a, [a]);
+    updatePet(a, { stay: true });
+    for (let k = 0; k < 30; k++) stepAnimal(w, a, player, 1 / 30, { rand }); // 先落地
+    return a;
+  });
+  for (const a of sitters) {
+    const before = [...a.pos];
+    for (let k = 0; k < 30 * 6; k++) stepAnimal(w, a, player, 1 / 30, { rand, lure: true });
+    assert.ok(Math.hypot(a.pos[0] - before[0], a.pos[2] - before[2]) < 0.05, `${a.species} 一直坐着`);
+  }
+  const far = sitters[0];
+  far.pos = [2.5, 11, 2.5];
+  assert.equal(stepAnimal(w, far, player, 1 / 30, { rand }).teleported, false, '等着的不会跑回来');
+
+  // 跟丢了：人站在地上时回到身边 2 格内能站的地方；人在天上（飞、跳、坐船）时先等着
+  const lost = createAnimal([3.5, 11, 3.5], { baby: true });
+  tamePet(lost, [lost]);
+  assert.ok(Math.hypot(24.5 - 3.5, 24.5 - 3.5) > TELEPORT_DISTANCE);
+  player.onGround = false;
+  assert.equal(stepAnimal(w, lost, player, 1 / 30, { rand }).teleported, false);
+  player.onGround = true;
+  assert.equal(stepAnimal(w, lost, player, 1 / 30, { rand }).teleported, true);
+  assert.ok(Math.hypot(lost.pos[0] - 24.5, lost.pos[2] - 24.5) <= 3 && Math.abs(lost.pos[1] - 11) < 0.5, `回来了：${lost.pos}`);
+  assert.equal(lostPet({ ...lost, pos: [24.5, 1, 24.5] }, player), true, '上下差太多也算跟丢');
+  // 身边都被堵住了就找不到地方
+  const boxed = saplingField();
+  for (let x = 20; x <= 28; x++) for (let z = 20; z <= 28; z++) for (const y of [11, 12]) if (x !== 24 || z !== 24) boxed.set(x, y, z, STONE);
+  assert.equal(teleportSpot(boxed, player), null);
+  boxed.set(25, 11, 24, AIR);
+  boxed.set(25, 12, 24, AIR);
+  assert.deepEqual(teleportSpot(boxed, player), [25.5, 11, 24.5]);
+  boxed.set(25, 11, 24, WATER);
+  assert.equal(teleportSpot(boxed, player), null, '不回到水里');
+
+  // 存档：宠物多三项（跟着 / 等着、围巾颜色、名字），野生的照旧
+  const wild = createAnimal([5.5, 11, 5.5]);
+  const saved = serializeAnimals([sitters[1], lost, wild]);
+  assert.deepEqual(saved[0].slice(8), [2, sitters[1].pet.color, sitters[1].pet.name]);
+  assert.deepEqual(saved[1].slice(8), [1, lost.pet.color, lost.pet.name]);
+  assert.equal(saved[2].length, 8);
+  const back = deserializeAnimals(JSON.parse(JSON.stringify(saved)), w);
+  assert.equal(back.length, 3);
+  assert.deepEqual(back[0].pet, sitters[1].pet);
+  assert.deepEqual(back[1].pet, lost.pet);
+  assert.equal(back[2].pet, null);
+  // 坏数据：跟着 / 等着、颜色不对的整条丢掉；名字太长截掉，空的用默认名
+  const head = saved[0].slice(0, 8);
+  const fixed = deserializeAnimals([[...head, 3, 0, '团子'], [...head, 1, 9, '团子'], [...head, 1, 0, 5], [...head, 1, 0], [...head, 1, 0, '一二三四五六七八'], [...head, 1, 2, '  ']], w);
+  assert.equal(fixed.length, 2);
+  assert.equal(fixed[0].pet.name, '一二三四五六');
+  assert.equal(fixed[1].pet.name, PET_NAMES[2]);
 });
