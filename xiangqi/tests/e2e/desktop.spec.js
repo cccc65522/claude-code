@@ -367,3 +367,50 @@ test('draw offers: too early is refused, later the other player can accept', asy
   await expect(page.locator('.history-item').first()).toContainText('双方议和');
   expectNoProblems(problems);
 });
+
+test('a share link opens the game for review, even mid-game after asking', async ({ page, context }) => {
+  const problems = trackErrors(page);
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await open(page);
+  await start(page, { mode: 'pvp' });
+  for (const t of ['炮二平五', '马8进7', '马二进三']) {
+    await page.locator('#move-text').fill(t);
+    await page.locator('#move-text').press('Enter');
+  }
+  await page.click('[data-cmd=resign]');
+  await page.locator('.modal').getByRole('button', { name: '认输' }).click();
+  await page.getByRole('button', { name: '再来一局' }).click();
+  // Bring the finished game back from the history and copy its link.
+  await page.click('[data-cmd=menu]');
+  await page.getByRole('menuitem', { name: '历史对局' }).click();
+  await page.locator('.history-item').first().click();
+  await page.click('[data-cmd=menu]');
+  await page.getByRole('menuitem', { name: '复制分享链接' }).click();
+  await expect(page.locator('#toast')).toContainText('已复制链接');
+  const url = await page.evaluate(() => navigator.clipboard.readText());
+  expect(url).toMatch(/#m=h2e2h9g7h0g2&r=resign-1$/);
+
+  // Someone else opens it: a fresh browser state goes straight to the review.
+  await page.evaluate(() => localStorage.clear());
+  await page.goto(url);
+  await page.waitForFunction(() => window.__xq);
+  await expect(page.locator('#review-label')).toHaveText('开局');
+  expect(await movetext(page)).toBe('1. 炮二平五 马8进7\n2. 马二进三');
+  expect(await page.evaluate(() => window.__xq.app.game.result?.text)).toBe('红方胜（黑方认输）');
+  expect(new URL(page.url()).hash).toBe(''); // the fragment is cleared once read
+
+  // Mid-game, a link asks before replacing the unfinished game.
+  await page.click('[data-cmd=review-exit]');
+  await start(page, { mode: 'pvp' });
+  await page.locator('#move-text').fill('兵七进一');
+  await page.locator('#move-text').press('Enter');
+  await page.evaluate(() => { location.hash = 'm=h2e2'; });
+  await expect(page.locator('.modal')).toContainText('替换你现在没下完的这盘');
+  await page.getByRole('button', { name: '不打开' }).click();
+  expect(await movetext(page)).toBe('1. 兵七进一');
+  await page.evaluate(() => { location.hash = 'm=h2e2h9g7h2h9'; });
+  await page.locator('.modal').getByRole('button', { name: '打开', exact: true }).click();
+  await expect(page.locator('#toast')).toContainText('只打开了前 2 手');
+  expect(await movetext(page)).toBe('1. 炮二平五 马8进7');
+  expectNoProblems(problems);
+});

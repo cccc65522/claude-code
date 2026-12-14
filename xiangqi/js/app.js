@@ -10,6 +10,7 @@ import { GRADES } from './engine/analysis.js';
 import { Clock, TIME_CONTROLS, formatClock } from './engine/clock.js';
 import { squaresFromFen, emptySquares, placePiece, movePiece, checkSetup, pieceCode, countOf, PALETTE_TYPES, MAX_COUNT } from './engine/editor.js';
 import { addToHistory, updateHistory, removeFromHistory, sanitizeHistory, historyKey } from './engine/history.js';
+import { shareHash, parseShareHash } from './engine/share.js';
 import { BoardView } from './ui/board-view.js';
 import { EngineClient } from './ui/engine-client.js';
 import { dialog, menu, toast, esc } from './ui/ui.js';
@@ -895,6 +896,7 @@ function moreMenu(anchor) {
     { label: '历史对局', action: historyDialog },
     '-',
     { label: '复制棋谱', action: copyRecord },
+    { label: '复制分享链接', action: copyShareLink },
     { label: '复制局面（FEN）', action: () => copyText(app.game.pos.toFen(), '已复制局面') },
     { label: '摆棋…', action: startEdit },
     { label: '导入棋谱…', action: importRecord },
@@ -922,6 +924,45 @@ function copyRecord() {
   const head = g.startFen === new Position().toFen() ? '' : `[FEN "${g.startFen}"]\n`;
   const tail = g.result ? `\n${g.result.text}` : '';
   copyText(`${head}${g.movetext()}${tail}`, '已复制棋谱');
+}
+
+function copyShareLink() {
+  const url = `${location.origin}${location.pathname}${shareHash(app.game)}`;
+  copyText(url, app.game.records.length ? '已复制链接，对方打开就能复盘这盘棋' : '已复制链接');
+}
+
+// Opening a link made by 复制分享链接: load the game and replay it from the first move.
+async function openShared() {
+  const parsed = parseShareHash(location.hash);
+  if (!parsed) return;
+  history.replaceState(null, '', location.pathname + location.search);
+  const { game, error } = parsed;
+  if (error && !game.records.length) { toast(error, 4000); return; }
+  const note = error ? `${error}，只打开了前 ${game.records.length} 手` : '';
+  const cur = app.game;
+  if (cur.records.length && !cur.result && app.mode !== 'puzzle') {
+    const ok = await dialog({
+      title: '打开分享的棋局',
+      body: `<p>链接里有一盘 ${game.records.length} 手的棋。打开它会替换你现在没下完的这盘。</p>`,
+      buttons: [{ label: '不打开', value: false }, { label: '打开', value: true, primary: true }]
+    });
+    if (!ok) return;
+  }
+  if (app.edit) cancelEdit();
+  stopEngine();
+  app.demo = false;
+  Object.assign(app, { mode: 'pvp', puzzleId: null, reviewIndex: null, selected: null, hint: 0, info: null, manualFlip: false, clock: null });
+  app.game = game;
+  recomputeOpening();
+  board.setPosition(game.pos, { animate: false });
+  save();
+  if (game.records.length) {
+    enterReview(-1);
+    toast(note || '分享的棋局：从第一步开始复盘，用 ◀ ▶ 翻看', note ? 4000 : 3000);
+  } else {
+    render();
+    toast('已打开分享的局面，双人对弈');
+  }
 }
 
 async function importFen() {
@@ -1253,11 +1294,13 @@ resumeClock();
 board.setPosition(app.game.pos, { animate: false });
 render();
 maybeEngine();
+openShared();
+window.addEventListener('hashchange', openShared);
 
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch(() => {});
 }
 
-window.__xq = { app, board, engine, startGame, startPuzzle, PUZZLES, analyzeGame, historyDialog, startEdit };
+window.__xq = { app, board, engine, startGame, startPuzzle, PUZZLES, analyzeGame, historyDialog, startEdit, shareHash };
 
 export { typeOf, sideTag };
