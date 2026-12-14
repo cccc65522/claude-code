@@ -7,6 +7,7 @@ import Inventory from './components/Inventory.jsx';
 import Chest from './components/Chest.jsx';
 import SignEditor from './components/SignEditor.jsx';
 import { deserializeSigns, serializeSigns } from './game/signs.js';
+import { deserializeTreasures, serializeTreasures } from './game/treasure.js';
 import MapView from './components/MapView.jsx';
 import { MapData, packExplored, unpackExplored } from './game/map.js';
 import { sanitizeWeather, setWeather } from './game/weather.js';
@@ -126,11 +127,12 @@ function buildSession(save) {
   const chests = deserializeChests(save?.chests, world); // 箱子里的东西
   const campfires = deserializeCampfires(save?.campfires, world); // 篝火上烤着的东西
   const signs = deserializeSigns(save?.signs, world); // 告示牌上的字
+  const treasures = deserializeTreasures(save?.treasures, world); // 漂流瓶里藏宝图上的宝藏
   const custom = canUseCustomSlot(save?.custom) ? save.custom : SEEDS; // 快捷栏最后一格
   const map = new MapData(world, unpackExplored(save?.explored, world.sizeX * world.sizeZ)); // 地图和探索记录
   map.explore(player.pos[0], player.pos[2]);
   const weather = sanitizeWeather(save?.weather); // 天气
-  return { world, sim, player, time, mode, inventory, monsters, animals, boats, chests, campfires, signs, custom, map, weather, id: Math.random().toString(36).slice(2) };
+  return { world, sim, player, time, mode, inventory, monsters, animals, boats, chests, campfires, signs, treasures, custom, map, weather, id: Math.random().toString(36).slice(2) };
 }
 
 export default function App() {
@@ -253,6 +255,7 @@ export default function App() {
       chests: serializeChests(session.chests),
       campfires: serializeCampfires(session.campfires),
       signs: serializeSigns(session.signs),
+      treasures: serializeTreasures(session.treasures),
       explored: packExplored(session.map.explored),
       weather: session.weather,
       custom: session.custom,
@@ -630,6 +633,7 @@ export default function App() {
         chests={session.chests}
         campfires={session.campfires}
         signs={session.signs}
+        treasures={session.treasures}
         onEditSign={openSign}
         onOpenChest={openChest}
         onSleep={onSleep}
@@ -717,8 +721,8 @@ export default function App() {
         />
       )}
 
-      {mapOpen && <MapView map={session.map} playerRef={playerRef} mode="full" onClose={() => closeBag(true)} isTouch={isTouch} />}
-      {minimap && started && !panelOpen && !dead && <MapView map={session.map} playerRef={playerRef} mode="mini" />}
+      {mapOpen && <MapView map={session.map} playerRef={playerRef} treasures={session.treasures} mode="full" onClose={() => closeBag(true)} isTouch={isTouch} />}
+      {minimap && started && !panelOpen && !dead && <MapView map={session.map} playerRef={playerRef} treasures={session.treasures} mode="mini" />}
 
       {sleeping && <div className="sleep-fade" aria-label="正在睡觉" />}
 

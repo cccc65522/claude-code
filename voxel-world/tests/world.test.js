@@ -2857,3 +2857,105 @@ test('警铃：方向文字、手动敲铃吓跑附近的夜影；方块、配�
   assert.equal(w.get(20, 11, 20), AIR);
   assert.deepEqual(sim.bellPositions(), []);
 });
+
+// ---------- 漂流瓶和宝箱 ----------
+import * as tre from '../src/game/treasure.js';
+import { TREASURE as TREASURE_B, SAND as SAND_TR, WATER as WATER_TR, BLOCKS as BLOCKS_TR, TILE as TILE_TREASURE } from '../src/game/blocks.js';
+import { DRIFT_BOTTLE as BOTTLE, IRON_INGOT as IRON_TR, COAL as COAL_TR, ITEMS as ITEMS_TR, ITEM_ORDER as ORDER_TR, dropFor as dropTR } from '../src/game/items.js';
+import { creativePalette as paletteTR } from '../src/game/home.js';
+import { ATLAS_COLS as COLS_TR, ATLAS_ROWS as ROWS_TR } from '../src/game/mesher.js';
+
+// 一整片 256×256 的平地：1–9 层石头，第 10 层是 top
+function treasureField(top = SAND_TR) {
+  const w = new World({ seed: 1, chunks: 16, generate: false });
+  for (let x = 0; x < w.sizeX; x++) for (let z = 0; z < w.sizeZ; z++) {
+    for (let y = 1; y < 10; y++) w.data[w.index(x, y, z)] = STONE;
+    w.data[w.index(x, 10, z)] = top;
+  }
+  return w;
+}
+
+test('漂流瓶：藏宝图把宝箱埋在 40–100 格外的地底下；水上、洞里、重复的地方不埋', () => {
+  const w = treasureField();
+  const from = [128.5, 11, 128.5];
+  for (let i = 0; i < 30; i++) {
+    const s = tre.treasureSpot(w, from);
+    assert.ok(s, '平地上总找得到');
+    const d = Math.hypot(s[0] + 0.5 - from[0], s[2] + 0.5 - from[2]);
+    assert.ok(d >= tre.MIN_DISTANCE - 1 && d <= tre.MAX_DISTANCE + 1, `距离 ${d.toFixed(1)}`);
+    assert.equal(s[1], 10 - tre.BURY_DEPTH, '埋在地面往下第 2 格');
+    assert.ok(w.inBounds(...s));
+  }
+  // 草地上也行
+  assert.ok(tre.treasureSpot(treasureField(GRASS), from));
+  // 全是水：找不到
+  assert.equal(tre.treasureSpot(treasureField(WATER_TR), from), null);
+  // 同一个随机数总落在同一格：已经有宝藏了就不重复；那一格是洞也不埋
+  const fixed = () => 0.5;
+  const s = tre.treasureSpot(w, from, fixed);
+  assert.equal(tre.treasureSpot(w, from, fixed, new Set([tre.siteKey(s)])), null);
+  w.set(s[0], s[1], s[2], AIR);
+  assert.equal(tre.treasureSpot(w, from, fixed), null, '宝箱那格是空的（洞）');
+  // 离世界边上太近的不要
+  const corner = tre.treasureSpot(w, [2, 11, 2], () => 0.01);
+  assert.ok(corner === null || (corner[0] >= 4 && corner[2] >= 4));
+
+  // 打开漂流瓶：最多同时 6 个
+  const sites = [];
+  for (let i = 0; i < tre.MAX_TREASURES; i++) {
+    const r = tre.openBottle(w, sites, from);
+    assert.ok(r.site);
+    sites.push(r.site);
+  }
+  assert.equal(new Set(sites.map(tre.siteKey)).size, sites.length, '不重复');
+  assert.match(tre.openBottle(w, sites, from).error, /先去挖/);
+  assert.ok(tre.openBottle(treasureField(WATER_TR), [], from).error);
+});
+
+test('宝箱：挖出铁锭、煤炭和一两样别的；读档只留还埋着的；钓鱼会钓到漂流瓶', () => {
+  const extras = new Set();
+  let seconds = 0;
+  for (let i = 0; i < 400; i++) {
+    const loot = tre.treasureLoot();
+    const get = (id) => loot.find(([x]) => x === id)?.[1] ?? 0;
+    assert.ok(get(IRON_TR) >= 2 && get(IRON_TR) <= 4);
+    assert.ok(get(COAL_TR) >= 3 && get(COAL_TR) <= 6);
+    assert.ok(loot.length >= 3 && loot.length <= 4);
+    for (const [id, n] of loot.slice(2)) {
+      extras.add(id);
+      assert.ok(n > 0 && ITEMS_TR[id]);
+    }
+    if (loot.length === 4) seconds++;
+  }
+  assert.ok(extras.size >= 5, '别的东西五样都出现过');
+  assert.ok(seconds > 60 && seconds < 140, `${seconds}/400 次多给一样（约三成，同一样合并时不算）`);
+
+  // 挖掉了就从地图上去掉
+  const sites = [[1, 2, 3], [4, 5, 6]];
+  assert.equal(tre.removeSite(sites, [1, 2, 3]), true);
+  assert.deepEqual(sites, [[4, 5, 6]]);
+  assert.equal(tre.removeSite(sites, [9, 9, 9]), false);
+  // 存档读档：只留确实埋着宝箱的、不重复、格式对的
+  const w = treasureField();
+  w.set(50, 8, 50, TREASURE_B);
+  w.set(60, 8, 60, TREASURE_B);
+  const raw = JSON.parse(JSON.stringify(tre.serializeTreasures([[50, 8, 50], [60, 8, 60]])));
+  assert.deepEqual(tre.deserializeTreasures(raw, w), [[50, 8, 50], [60, 8, 60]]);
+  assert.deepEqual(tre.deserializeTreasures([[50, 8, 50], [50, 8, 50], [70, 8, 70], 'x', [1, 2], [1.5, 2, 3]], w), [[50, 8, 50]]);
+  assert.deepEqual(tre.deserializeTreasures(null, w), []);
+
+  // 方块和物品
+  assert.ok(BLOCKS_TR[TREASURE_B].treasure && !BLOCKS_TR[TREASURE_B].transparent);
+  assert.equal(dropTR(TREASURE_B), null, '宝箱本身不掉，里面的东西另算');
+  assert.ok(!customS(TREASURE_B), '玩家放不了宝箱');
+  assert.ok(digS(TREASURE_B, { [104]: 1 }).time < digS(TREASURE_B, {}).time);
+  assert.ok(ITEMS_TR[BOTTLE].usable && customS(BOTTLE) && ORDER_TR.includes(BOTTLE) && paletteTR().includes(BOTTLE));
+  assert.ok(TILE_TREASURE.driftBottle < COLS_TR * ROWS_TR);
+  // 钓鱼：最后 4% 是漂流瓶，鱼的几率没变
+  const bottle = fishing.CATCHES.find(([id]) => id === BOTTLE);
+  assert.ok(bottle && Math.abs(bottle[1] - 0.04) < 1e-9);
+  assert.equal(fishing.CATCHES[0][1], 0.62);
+  const line = fishing.createLine([0, 0, 0]);
+  line.phase = 'bite';
+  assert.equal(fishing.reel(line, () => 0.97), BOTTLE);
+});

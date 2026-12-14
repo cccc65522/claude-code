@@ -2,7 +2,7 @@
 // 这时候再右键收竿就能钓到东西，慢了鱼就跑了。纯计算，可以在 Node 里测试。
 import { AIR, LEAVES, WATER, isLiquid } from './blocks.js';
 import { WATER_SURFACE } from './mesher.js';
-import { GOLDFIN, RAW_FISH, STICK } from './items.js';
+import { DRIFT_BOTTLE, GOLDFIN, RAW_FISH, STICK } from './items.js';
 
 export const CAST_REACH = 12; // 最远抛多远
 export const LINE_LENGTH = 16; // 走开超过这么远，线就断了（浮漂收回来）
@@ -10,12 +10,13 @@ export const WAIT_SECONDS = [6, 20]; // 抛下去到咬钩要等多久
 export const RAIN_FACTOR = 0.6; // 下雨天鱼更容易咬钩
 export const BITE_SECONDS = 1.2; // 咬钩以后多久不收竿，鱼就跑了
 
-// 钓上来什么：大多是鱼，偶尔是金鳍鱼，也会钩到木棍、树叶
+// 钓上来什么：大多是鱼，偶尔是金鳍鱼，也会钩到木棍、树叶，很少会钩到漂流瓶（里面是藏宝图）
 export const CATCHES = [
   [RAW_FISH, 0.62],
   [GOLDFIN, 0.13],
-  [STICK, 0.15],
-  [LEAVES, 0.1],
+  [STICK, 0.13],
+  [LEAVES, 0.08],
+  [DRIFT_BOTTLE, 0.04],
 ];
 
 const between = ([a, b], rand) => a + rand() * (b - a);

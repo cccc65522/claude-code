@@ -1,5 +1,5 @@
 import {
-  AIR, BED, BLOCKS, CAMPFIRE, COMPOSTER_BASE, TRAMPOLINE, BELL, isComposter, isSign, FIREFLY_JAR, HIVE_BASE, SAPLING, isHive, FLOWER_RED, FLOWER_BLUE, FLOWER_YELLOW, STAINED_RED, STAINED_BLUE, STAINED_YELLOW, BRICK, CHEST, COAL_ORE, DIRT, EGG, FARMLAND, ICE, isDoor, isLadder, GLASS, GRASS, IRON_ORE, LEAVES, LOG, PLANKS, SAND, SNOW, STONE, TILE, TORCH, isCrop,
+  AIR, BED, BLOCKS, CAMPFIRE, COMPOSTER_BASE, TRAMPOLINE, BELL, TREASURE, isComposter, isSign, FIREFLY_JAR, HIVE_BASE, SAPLING, isHive, FLOWER_RED, FLOWER_BLUE, FLOWER_YELLOW, STAINED_RED, STAINED_BLUE, STAINED_YELLOW, BRICK, CHEST, COAL_ORE, DIRT, EGG, FARMLAND, ICE, isDoor, isLadder, GLASS, GRASS, IRON_ORE, LEAVES, LOG, PLANKS, SAND, SNOW, STONE, TILE, TORCH, isCrop,
 } from './blocks.js';
 
 // 物品 = 方块（id < 100）+ 不能放的材料（id >= 100）
@@ -39,6 +39,7 @@ export const SLINGSHOT = 132;
 export const PEBBLE = 133;
 export const SIGN_ITEM = 134;
 export const FERTILIZER = 135;
+export const DRIFT_BOTTLE = 136;
 
 export const ITEMS = {
   [STICK]: { name: '木棍', icon: TILE.stick },
@@ -84,6 +85,8 @@ export const ITEMS = {
   [PEBBLE]: { name: '石子', icon: TILE.pebble, ammo: true }, // 弹弓的子弹
   // 肥料：堆肥箱里攒出来，放到快捷栏最后一格，对着小麦、树苗、草地右键
   [FERTILIZER]: { name: '肥料', icon: TILE.fertilizer, usable: true },
+  // 漂流瓶：钓鱼偶尔钓到，放到快捷栏最后一格右键打开，里面是一张藏宝图（见 treasure.js）
+  [DRIFT_BOTTLE]: { name: '漂流瓶', icon: TILE.driftBottle, usable: true },
   [HONEY_JAR]: { name: '蜂蜜', icon: TILE.honeyJar, food: 5, returns: EMPTY_JAR },
 };
 
@@ -110,6 +113,7 @@ export function dropFor(blockId) {
   if (isSign(blockId)) return SIGN_ITEM;
   if (isHive(blockId)) return HIVE_BASE; // 里面的蜂蜜就没了
   if (isComposter(blockId)) return COMPOSTER_BASE; // 里面的堆肥就没了
+  if (blockId === TREASURE) return null; // 宝箱里的东西见 treasure.js 的 treasureLoot
   if (blockId === COAL_ORE) return COAL;
   const def = BLOCKS[blockId];
   if (!def || def.unbreakable || def.liquid) return null;
@@ -126,7 +130,7 @@ export const ITEM_ORDER = [
   SEEDS, WHEAT, APPLE, BERRIES, BREAD, PIE, RAW_MEAT, COOKED_MEAT, DUCK_EGG, EGG_PANCAKE, BED, CHEST, DOOR_ITEM, LADDER_ITEM, SCALE, SCALE_ARMOR, IRON_ARMOR,
   FISHING_ROD, RAW_FISH, GOLDFIN, COOKED_FISH, BOAT,
   FLOWER_RED, FLOWER_BLUE, FLOWER_YELLOW, STAINED_RED, STAINED_BLUE, STAINED_YELLOW,
-  EMPTY_JAR, FIREFLY_JAR, HIVE_BASE, HONEY_JAR, SAPLING, CAMPFIRE, SLINGSHOT, PEBBLE, SIGN_ITEM, COMPOSTER_BASE, FERTILIZER, TRAMPOLINE, BELL,
+  EMPTY_JAR, FIREFLY_JAR, HIVE_BASE, HONEY_JAR, SAPLING, CAMPFIRE, SLINGSHOT, PEBBLE, SIGN_ITEM, COMPOSTER_BASE, FERTILIZER, TRAMPOLINE, BELL, DRIFT_BOTTLE,
 ];
 
 // ---------- 食物 ----------

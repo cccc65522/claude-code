@@ -31,11 +31,29 @@ function drawBed(ctx, x, y, size) {
   ctx.stroke();
 }
 
+// 宝藏：红色的叉，白边
+function drawCross(ctx, x, y, size) {
+  ctx.save();
+  ctx.lineCap = 'round';
+  for (const [color, width] of [['#ffffff', size * 0.75], ['#d32f2f', size * 0.42]]) {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    ctx.beginPath();
+    ctx.moveTo(x - size, y - size);
+    ctx.lineTo(x + size, y + size);
+    ctx.moveTo(x + size, y - size);
+    ctx.lineTo(x - size, y + size);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
 /**
  * 地图。mode="mini"：右上角的小地图；mode="full"：整个世界（按 M 打开）。
  * map 是 game/map.js 的 MapData；playerRef 里有位置、朝向和床的位置（spawn）。
+ * treasures：漂流瓶藏宝图上的宝藏 [[x,y,z], ...]，画成红叉；小地图上画不下的贴在边上。
  */
-export default function MapView({ map, playerRef, mode, onClose, isTouch }) {
+export default function MapView({ map, playerRef, treasures = [], mode, onClose, isTouch }) {
   const canvasRef = useRef(null);
   const source = useRef(null);
 
@@ -77,17 +95,25 @@ export default function MapView({ map, playerRef, mode, onClose, isTouch }) {
           const bz = (p.spawn[2] + 0.5 - sz) * scale;
           if (bx > 0 && bx < W && bz > 0 && bz < W) drawBed(ctx, bx, bz, 4);
         }
+        for (const [tx, , tz] of treasures) {
+          const cx = (tx + 0.5 - sx) * scale;
+          const cz = (tz + 0.5 - sz) * scale;
+          const inside = cx > 0 && cx < W && cz > 0 && cz < W;
+          const m = 8;
+          drawCross(ctx, Math.min(W - m, Math.max(m, cx)), Math.min(W - m, Math.max(m, cz)), inside ? 5 : 4.5);
+        }
         drawArrow(ctx, W / 2, W / 2, p.yaw, 7);
       } else {
         const scale = W / map.w;
         ctx.drawImage(src.canvas, 0, 0, map.w, map.h, 0, 0, W, W);
         if (p.spawn) drawBed(ctx, (p.spawn[0] + 0.5) * scale, (p.spawn[2] + 0.5) * scale, 6);
+        for (const [tx, , tz] of treasures) drawCross(ctx, (tx + 0.5) * scale, (tz + 0.5) * scale, 8);
         drawArrow(ctx, p.pos[0] * scale, p.pos[2] * scale, p.yaw, 10);
       }
     };
     raf = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(raf);
-  }, [map, playerRef, mode]);
+  }, [map, playerRef, treasures, mode]);
 
   if (mode === 'mini') {
     return <canvas ref={canvasRef} className="minimap" width={180} height={180} aria-label="小地图" role="img" />;
@@ -102,7 +128,7 @@ export default function MapView({ map, playerRef, mode, onClose, isTouch }) {
         </div>
         <canvas ref={canvasRef} className="fullmap" width={768} height={768} />
         <p className="bag-foot">
-          白色箭头是你，红点是你的床。已经探索了 {pct}%，没去过的地方是空白。{isTouch ? '点 × 回到游戏' : '按 M 或点 × 回到游戏'}
+          白色箭头是你，红点是你的床{treasures.length ? '，红叉是藏宝图上的宝藏（走过去往下挖）' : ''}。已经探索了 {pct}%，没去过的地方是空白。{isTouch ? '点 × 回到游戏' : '按 M 或点 × 回到游戏'}
         </p>
       </div>
     </div>

@@ -1,5 +1,5 @@
 import {
-  TRAMPOLINE, BELL, BED, BEDROCK, BRICK, CACTUS, CAMPFIRE, CHEST, COAL_ORE, DIRT, EGG, FARMLAND, GLASS, GRASS, ICE, IRON_ORE, LEAVES, LOG, PLANKS, SAND,
+  TRAMPOLINE, BELL, TREASURE, BED, BEDROCK, BRICK, CACTUS, CAMPFIRE, CHEST, COAL_ORE, DIRT, EGG, FARMLAND, GLASS, GRASS, ICE, IRON_ORE, LEAVES, LOG, PLANKS, SAND,
   SANDSTONE, SNOW, STONE, TORCH, STAINED_RED, STAINED_BLUE, STAINED_YELLOW, isComposter, isCrop, isDoor, isFlower, isHive, isLadder, isLiquid, isSapling, isSign,
 } from './blocks.js';
 
@@ -11,7 +11,7 @@ import {
 // 方块听起来像什么材质
 export function soundMaterial(id) {
   if (id === STONE || id === COAL_ORE || id === IRON_ORE || id === BRICK || id === BEDROCK || id === SANDSTONE) return 'stone';
-  if (id === LOG || id === PLANKS || id === CHEST || id === BED || id === TORCH || isDoor(id) || isLadder(id) || isHive(id) || isSign(id) || isComposter(id) || id === CAMPFIRE || id === TRAMPOLINE || id === BELL) return 'wood';
+  if (id === LOG || id === PLANKS || id === CHEST || id === BED || id === TORCH || isDoor(id) || isLadder(id) || isHive(id) || isSign(id) || isComposter(id) || id === CAMPFIRE || id === TRAMPOLINE || id === BELL || id === TREASURE) return 'wood';
   if (id === ICE) return 'glass';
   if (id === CACTUS) return 'leaves';
   if (id === SAND) return 'sand';

@@ -949,6 +949,54 @@ painters[TILE.bellIcon] = (put, rand) => {
   put(8, 13, 120, 84, 40); // 铃舌
 };
 
+// 宝箱：深色的旧木板，两道铁箍，正面一把小铜锁
+const TREASURE_WOOD = [104, 66, 38];
+painters[TILE.treasureSide] = (put, rand) => {
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    const seam = y % 5 === 4;
+    const v = (seam ? 0.7 : 1) * (1 + (rand() - 0.5) * 0.18);
+    put(x, y, ...TREASURE_WOOD.map((c) => Math.round(c * v)));
+  }
+  for (const bx of [2, 13]) for (let y = 0; y < 16; y++) for (let x = bx; x < bx + 2; x++) put(x, y, 120, 122, 128); // 铁箍
+  for (let y = 5; y < 10; y++) for (let x = 6; x < 10; x++) put(x, y, 224, 176, 70); // 锁
+  put(7, 7, 60, 40, 20);
+  put(8, 7, 60, 40, 20);
+  put(7, 8, 60, 40, 20);
+};
+painters[TILE.treasureTop] = (put, rand) => {
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    const v = (x % 5 === 4 ? 0.72 : 1) * (1 + (rand() - 0.5) * 0.18);
+    put(x, y, ...TREASURE_WOOD.map((c) => Math.round(c * v)));
+  }
+  for (const by of [2, 13]) for (let x = 0; x < 16; x++) for (let y = by; y < by + 2; y++) put(x, y, 120, 122, 128);
+};
+// 漂流瓶：斜躺着的绿玻璃瓶，木塞，里面卷着一张发黄的纸
+function segDist(px, py, ax, ay, bx, by) {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy)));
+  return Math.hypot(px - ax - t * dx, py - ay - t * dy);
+}
+painters[TILE.driftBottle] = (put, rand) => {
+  transparent(put);
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    const px = x + 0.5;
+    const py = y + 0.5;
+    const body = segDist(px, py, 4, 12, 9.5, 6.5);
+    const neck = segDist(px, py, 9.5, 6.5, 12.5, 3.5);
+    const cork = segDist(px, py, 12.8, 3.2, 14, 2);
+    const paper = segDist(px, py, 5, 11, 8.5, 7.5);
+    if (cork < 1.3) put(x, y, 150, 104, 58);
+    else if (paper < 1.1) put(x, y, 236, 220, 168);
+    else if (body < 3.2 || neck < 1.4) {
+      const edge = body > 2.4 && neck > 0.8;
+      const shine = Math.abs(px - py - 0) < 1 && body < 2.4; // 一道高光
+      const v = (edge ? 0.72 : shine ? 1.3 : 1) * (1 + (rand() - 0.5) * 0.08);
+      put(x, y, Math.round(92 * v), Math.round(168 * v), Math.round(130 * v), 235);
+    }
+  }
+};
+
 export function createAtlasCanvas(seed = 2024) {
   const canvas = document.createElement('canvas');
   canvas.width = ATLAS_COLS * TILE_PX;

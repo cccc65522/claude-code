@@ -6,7 +6,7 @@ import { lightBrightness } from '../game/light.js';
 import { sound, soundMaterial, stepFootsteps } from '../game/sound.js';
 import { raycast } from '../game/raycast.js';
 import { EYE_HEIGHT, eyeInWater, overlapsBlock, stepPlayer, touchesBlock } from '../game/player.js';
-import { AIR, BLOCKS, CACTUS, CAMPFIRE, CHEST, isSign, EGG, FARMLAND, ICE, TORCH, WATER, WHEAT_BASE, FIREFLY_JAR, HIVE_BASE, COMPOSTER_BASE, flowerSoil, isComposter, isCrop, isFlower, isHive, isLiquid, isSapling, saplingSoil } from '../game/blocks.js';
+import { AIR, BLOCKS, CACTUS, CAMPFIRE, CHEST, isSign, EGG, FARMLAND, ICE, TORCH, WATER, WHEAT_BASE, FIREFLY_JAR, HIVE_BASE, COMPOSTER_BASE, TREASURE, flowerSoil, isComposter, isCrop, isFlower, isHive, isLiquid, isSapling, saplingSoil } from '../game/blocks.js';
 import { BIOMES } from '../game/biomes.js';
 import { WEATHER, precipitationAt, sheltered, stepWeather } from '../game/weather.js';
 import { chestKey, emptyChestInto } from '../game/home.js';
@@ -18,9 +18,10 @@ import {
 import { digInfo, toolKindName } from '../game/tools.js';
 import { EXHAUSTION, addExhaustion, fallDamage, hurt, regenerate, updateAir, updateHunger } from '../game/health.js';
 import { attackDamage } from '../game/tools.js';
-import { FERTILIZER, HONEY_JAR, PEBBLE, SIGN_ITEM, SLINGSHOT, BOAT, COAL, DOOR_ITEM, EMPTY_JAR, FISHING_ROD, LADDER_ITEM, SEEDS, STONE_HOE, armorOf, armoredDamage, bonusDrop } from '../game/items.js';
+import { DRIFT_BOTTLE, FERTILIZER, HONEY_JAR, PEBBLE, SIGN_ITEM, SLINGSHOT, BOAT, COAL, DOOR_ITEM, EMPTY_JAR, FISHING_ROD, LADDER_ITEM, SEEDS, STONE_HOE, armorOf, armoredDamage, bonusDrop } from '../game/items.js';
 import { CATCH_REACH, CATCH_SIZE, glowOf, isFireflyTime, updateFireflies } from '../game/fireflies.js';
 import { harvestHive, isBeeTime, updateBees } from '../game/bees.js';
+import { NEAR_HINT, openBottle, removeSite, siteKey, treasureLoot } from '../game/treasure.js';
 import { HEAR_DISTANCE, RING_COOLDOWN, bellAlarms, bellKey, directionText, scareMonsters, scaredDirection } from '../game/bell.js';
 import { READY as COMPOST_READY, compostLevel, describeComposter, fertilizePlan, useComposter } from '../game/compost.js';
 import { signFace, signKey, signPlacement } from '../game/signs.js';
@@ -335,7 +336,7 @@ function Highlight({ targetRef, digRef }) {
   );
 }
 
-function Controller({ world, sim, renderer, materials, input, playerRef, selectedRef, modeRef, inventory, onInventory, onEdit, onMessage, statsRef, activeRef, onFlyingChange, timeRef, underwaterRef, digUiRef, hurtUiRef, onHealth, onDeath, onAir, onHunger, monsters, animals, peacefulRef, chests, onOpenChest, onSleep, map, weatherRef, lineRef, boats, onRidingChange, fireflies, bees, campfires, shots, signs, onEditSign }) {
+function Controller({ world, sim, renderer, materials, input, playerRef, selectedRef, modeRef, inventory, onInventory, onEdit, onMessage, statsRef, activeRef, onFlyingChange, timeRef, underwaterRef, digUiRef, hurtUiRef, onHealth, onDeath, onAir, onHunger, monsters, animals, peacefulRef, chests, onOpenChest, onSleep, map, weatherRef, lineRef, boats, onRidingChange, fireflies, bees, campfires, shots, signs, onEditSign, treasures }) {
   const { camera } = useThree();
   const lastRiding = useRef(false);
   const targetRef = useRef(null);
@@ -355,6 +356,7 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
   const bellTimers = useRef(new Map()); // 警铃自己响过以后的冷却
   const ringTimers = useRef(new Map()); // 手动敲铃的间隔
   const alarmToast = useRef(0); // 警铃提示别刷屏
+  const treasureHints = useRef(new Set()); // 已经提示过“往下挖”的宝藏
   const lastFlying = useRef(playerRef.current.flying);
   // 生存模式挖方块的进度：key 是正在挖的方块坐标
   const digRef = useRef({ key: null, progress: 0, warned: null });
@@ -384,6 +386,15 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
         onMessage(`箱子里的 ${n} 件东西放进了背包`);
         onInventory();
       }
+    }
+    // 挖开宝箱：里面的东西放进背包，地图上的红叉去掉
+    if (t.block === TREASURE) {
+      removeSite(treasures, [x, y, z]);
+      const loot = treasureLoot();
+      for (const [id, n] of loot) addItem(inventory, id, n);
+      onInventory();
+      sound.chime();
+      onMessage(`挖开了宝箱！${loot.map(([id, n]) => `${itemName(id)} ×${n}`).join('、')}`);
     }
     // 拆掉告示牌（或者它底下的方块）：上面的字就没了
     if (isSign(t.block)) signs.delete(signKey(x, y, z));
@@ -573,6 +584,25 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
     onEdit();
   };
 
+  // ---------- 漂流瓶 ----------
+  // 右键打开漂流瓶：里面是藏宝图，宝箱埋到 40–100 格外的地底下，地图上画个红叉
+  const readBottle = () => {
+    const p = playerRef.current;
+    const r = openBottle(world, treasures, p.pos);
+    if (r.error) return onMessage(r.error);
+    const dirty = sim.edit(...r.site, TREASURE);
+    if (dirty) renderer.rebuildKeys(dirty);
+    treasures.push(r.site);
+    if (modeRef.current === 'survival') {
+      takeItem(inventory, DRIFT_BOTTLE);
+      onInventory();
+    }
+    sound.pickup();
+    const where = directionText(p.pos, [r.site[0] + 0.5, r.site[1], r.site[2] + 0.5]);
+    onMessage(`瓶子里是一张藏宝图：宝藏埋在你${where}，地图（M）上画了红叉`);
+    onEdit();
+  };
+
   // ---------- 警铃 ----------
   // 右键敲铃：当的一声，8 格内的夜影吓得往外跑几秒
   const ringBell = (t) => {
@@ -754,6 +784,7 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
     if (selected === BOAT) return placeBoat();
     if (selected === SLINGSHOT) return shoot();
     if (selected === FERTILIZER) return fertilize(t);
+    if (selected === DRIFT_BOTTLE) return readBottle();
     if (selected === EMPTY_JAR && t && isHive(t.block)) return collectHoney(t);
     if (selected === EMPTY_JAR) return catchFirefly();
     if (selected === BUCKET) return fillBucket();
@@ -932,6 +963,15 @@ function Controller({ world, sim, renderer, materials, input, playerRef, selecte
     // 萤火虫：晚上在身边冒出来、飘来飘去，天亮散掉
     updateFireflies(world, fireflies, p.pos, timeRef.current, dt);
     stepCampfires(campfires, dt); // 火上烤着的东西
+    // 走到宝藏旁边：提示往下挖（每个宝藏提示一次）
+    for (const s of treasures) {
+      const key = siteKey(s);
+      if (treasureHints.current.has(key)) continue;
+      if (Math.hypot(p.pos[0] - s[0] - 0.5, p.pos[2] - s[2] - 0.5) < NEAR_HINT) {
+        treasureHints.current.add(key);
+        onMessage('宝藏就埋在脚下附近，往下挖！');
+      }
+    }
     // 蜜蜂：白天在蜂箱和花之间飞来飞去，天黑、下雨回窝
     {
       const weather = weatherRef.current;
