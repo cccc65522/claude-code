@@ -554,3 +554,28 @@ test('the board can be played from the keyboard, and each step is read out', asy
   await expect(page.locator('#board .marks .cursor')).toHaveCount(0);
   expectNoProblems(problems);
 });
+
+test('file numbers sit under each file, follow a flip, and can be hidden', async ({ page }) => {
+  const problems = trackErrors(page);
+  await open(page);
+  await start(page, { mode: 'pvp' });
+  // Text of a row read left to right on screen.
+  const row = id => page.evaluate(i => [...document.querySelectorAll(`#${i} span`)]
+    .sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left).map(s => s.textContent).join(''), id);
+  expect(await row('files-bottom')).toBe('九八七六五四三二一');
+  expect(await row('files-top')).toBe('123456789');
+  // Each number is centred on its file: 五 over the red king's file.
+  const king = await point(page, 4, 9);
+  const five = await page.locator('#files-bottom span', { hasText: '五' }).boundingBox();
+  expect(Math.abs(five.x + five.width / 2 - king.x)).toBeLessThan(2);
+  await page.click('[data-cmd=flip]');
+  expect(await row('files-bottom')).toBe('987654321');
+  expect(await row('files-top')).toBe('一二三四五六七八九');
+  await page.click('[data-cmd=menu]');
+  await page.getByRole('menuitem', { name: '棋盘路数' }).click();
+  await expect(page.locator('#files-top')).toBeHidden();
+  await page.reload();
+  await page.waitForFunction(() => window.__xq);
+  await expect(page.locator('#files-bottom')).toBeHidden();
+  expectNoProblems(problems);
+});

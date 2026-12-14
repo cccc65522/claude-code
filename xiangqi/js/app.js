@@ -41,6 +41,7 @@ const app = {
   lesson: null,       // { id, pos, steps } during a beginner lesson (入门)
   manualFlip: false,
   showAnalysis: true,
+  showFiles: true,     // file numbers around the board
   reviewIndex: null,   // record index being reviewed (-1 = start position), null = live
   selected: null,
   hint: 0,
@@ -61,7 +62,7 @@ const board = new BoardView($('board'), {
   onDrop: (from, to) => (app.lesson ? lessonMove(from, to) : app.edit ? editDrop(from, to) : tryMove(from, to)),
   onDragStart: s => { if (!app.edit) { app.selected = s; app.lesson ? renderLesson() : select(s); } },
   onDragCancel: () => render()
-});
+}, { fileRows: [$('files-top'), $('files-bottom')] });
 
 const now = () => performance.now();
 const level = () => LEVELS.find(l => l.id === app.levelId) || LEVELS[2];
@@ -75,7 +76,7 @@ function save() {
     localStorage.setItem(STORE, JSON.stringify({
       game: app.game.toJSON(), mode: app.mode, humanSide: app.humanSide, levelId: app.levelId,
       puzzleId: app.puzzleId, solved: app.solved, lessonsDone: app.lessonsDone, manualFlip: app.manualFlip,
-      showAnalysis: app.showAnalysis, sound: sound.enabled,
+      showAnalysis: app.showAnalysis, showFiles: app.showFiles, sound: sound.enabled,
       analysis: currentAnalysis(), timeId: app.timeId, clock: app.clock ? app.clock.toJSON(now()) : null
     }));
   } catch { /* private mode: fine */ }
@@ -89,7 +90,7 @@ function load() {
     Object.assign(app, {
       mode: s.mode || 'ai', humanSide: s.humanSide ?? RED, levelId: s.levelId || 'medium',
       puzzleId: s.puzzleId || null, solved: s.solved || [], lessonsDone: s.lessonsDone || [], manualFlip: !!s.manualFlip,
-      showAnalysis: s.showAnalysis !== false,
+      showAnalysis: s.showAnalysis !== false, showFiles: s.showFiles !== false,
       analysis: s.analysis || null, timeId: s.timeId || 'none'
     });
     app.clock = s.clock && !app.game.result ? new Clock(s.clock) : null;
@@ -600,6 +601,7 @@ function renderLesson() {
   $('move-input').hidden = true;
   $('editor').hidden = true;
   $('lesson').hidden = false;
+  document.documentElement.classList.toggle('no-files', !app.showFiles);
   $('player-top').hidden = $('player-bottom').hidden = true; // nobody plays black in a lesson
   document.querySelector('.title').textContent = `入门 · ${l.piece}`;
 }
@@ -1171,6 +1173,7 @@ function moreMenu(anchor) {
     { label: '全盘分析', action: analyzeGame },
     '-',
     { label: '声音', checked: sound.enabled, action: () => { sound.enabled = !sound.enabled; save(); toast(sound.enabled ? '声音已打开' : '声音已关闭'); } },
+    { label: '棋盘路数', checked: app.showFiles, action: () => { app.showFiles = !app.showFiles; save(); render(); } },
     { label: '引擎分析', checked: app.showAnalysis, action: () => { app.showAnalysis = !app.showAnalysis; save(); render(); } },
     '-',
     { label: '规则与帮助', action: help }
@@ -1462,6 +1465,7 @@ function render(animateMv = 0) {
   if (app.lesson) { renderLesson(); return; }
   $('lesson').hidden = true;
   $('player-top').hidden = $('player-bottom').hidden = false;
+  document.documentElement.classList.toggle('no-files', !app.showFiles);
   if (app.edit) { renderEditor(); return; }
   $('editor').hidden = true;
   if (app.trial && (isLive() || app.trial.ply !== app.reviewIndex + 1)) app.trial = null;

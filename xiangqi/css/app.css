@@ -144,10 +144,14 @@ button { cursor: pointer; }
 
 /* ---------- board ---------- */
 
-:root { --board-w: min(100vw - 20px, (100dvh - 250px) * 0.9, 620px); }
-@media (min-width: 900px) { :root { --board-w: min(100vw - 380px, (100dvh - 200px) * 0.9, 640px); } }
+:root { --files-h: 26px; --board-w: min(100vw - 20px, (100dvh - 236px - var(--files-h)) * 0.9, 620px); }
+.no-files { --files-h: 0px; }
+@media (min-width: 900px) { :root { --board-w: min(100vw - 380px, (100dvh - 200px - var(--files-h)) * 0.9, 640px); } }
 
 .board-wrap { position: relative; width: var(--board-w); max-width: 100%; }
+.files { position: relative; height: 13px; font: 12px/13px var(--kai); color: var(--muted); }
+.files span { position: absolute; top: 0; transform: translateX(-50%); }
+.no-files .files { display: none; }
 .board {
   position: relative;
   width: 100%;

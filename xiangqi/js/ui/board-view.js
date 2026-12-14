@@ -40,9 +40,13 @@ function boardSvg() {
   return s;
 }
 
+const RED_FILES = '九八七六五四三二一'; // red counts files from its own right
+
 export class BoardView {
-  constructor(root, handlers) {
+  // `fileRows`: optional [above, below] elements for the file numbers.
+  constructor(root, handlers, { fileRows = null } = {}) {
     this.root = root;
+    this.fileRows = fileRows;
     this.handlers = handlers; // { onTap(square), onDrop(from, to) -> bool, canDrag(square) -> bool }
     this.flipped = false;
     this.pieces = new Map(); // square -> element
@@ -55,6 +59,19 @@ export class BoardView {
     this.state = { selected: null, targets: [], lastMove: 0, hint: 0, check: null };
     this.bindInput();
     this.bindKeys();
+    this.renderFiles();
+  }
+
+  // File numbers: red's 一…九 on red's side, black's 1…9 on black's side.
+  renderFiles() {
+    if (!this.fileRows) return;
+    const row = red => Array.from({ length: 9 }, (_, x) => {
+      const dx = this.flipped ? 8 - x : x;
+      return `<span style="left:${((M + dx) / W) * 100}%">${red ? RED_FILES[x] : x + 1}</span>`;
+    }).join('');
+    const [top, bottom] = this.fileRows;
+    top.innerHTML = row(this.flipped);
+    bottom.innerHTML = row(!this.flipped);
   }
 
   // Display coordinates for a board square (flipped when Black is at the bottom).
@@ -71,6 +88,7 @@ export class BoardView {
     if (this.flipped === f) return;
     this.flipped = f;
     this.root.classList.toggle('flipped', f);
+    this.renderFiles();
     for (const [s, el] of this.pieces) this.place(el, s);
     this.renderMarks();
   }
