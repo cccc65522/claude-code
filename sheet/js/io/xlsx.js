@@ -129,7 +129,15 @@ function cellXml(ref, cell, s) {
   return '';
 }
 
-function sheetXml(sheet, styles, selected) {
+// The style written for a cell: its own, plus the number format a formula shows without one
+// (=DATE(...) as a date, =PMT(...) as money), which Excel would otherwise display as General.
+function exportStyle(wb, sheet, r, c, cell) {
+  if (!cell.ast || cell.style?.numFmt) return cell.style;
+  const fmt = wb.effectiveFormat(sheet.id, r, c);
+  return fmt === 'General' ? cell.style : { ...(cell.style || {}), numFmt: fmt };
+}
+
+function sheetXml(wb, sheet, styles, selected) {
   const rows = new Map();
   let maxR = 0, maxC = 0;
   for (const [k, cell] of sheet.cells) {
@@ -142,7 +150,7 @@ function sheetXml(sheet, styles, selected) {
   for (const r of sheet.rowHeights.keys()) if (!rows.has(r)) rows.set(r, []);
   const rowXml = [...rows.keys()].sort((a, b) => a - b).map(r => {
     const cells = rows.get(r).sort((a, b) => a[0] - b[0])
-      .map(([c, cell]) => cellXml(formatAddress(r, c), cell, styles.xfId(cell.style))).join('');
+      .map(([c, cell]) => cellXml(formatAddress(r, c), cell, styles.xfId(exportStyle(wb, sheet, r, c, cell)))).join('');
     const ht = sheet.rowHeights.get(r);
     const htAttr = ht ? ` ht="${Math.round(ht * 0.75 * 100) / 100}" customHeight="1"` : '';
     return cells || htAttr ? `<row r="${r + 1}"${htAttr}>${cells}</row>` : '';
@@ -164,7 +172,7 @@ export async function exportXlsx(wb, { activeSheetId = null, compress = true } =
   const styles = new StyleTable();
   const sheetFiles = wb.sheets.map((s, i) => ({
     name: `xl/worksheets/sheet${i + 1}.xml`,
-    data: sheetXml(s, styles, activeSheetId === null ? i === 0 : s.id === activeSheetId)
+    data: sheetXml(wb, s, styles, activeSheetId === null ? i === 0 : s.id === activeSheetId)
   }));
   const activeTab = Math.max(0, wb.sheets.findIndex(s => s.id === activeSheetId));
   const entries = [

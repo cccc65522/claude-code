@@ -1137,6 +1137,269 @@ def('WORKDAY', 'v n r?', ([a, days, h]) => {
   return d;
 }, '日期', 'WORKDAY(开始日期, 工作日数, [假日])', '若干个工作日之后的日期');
 
+// ---------- financial ----------
+//
+// Excel's sign convention: money paid out is negative, money received positive. A loan of
+// 1,000,000 (pv > 0, received) has negative payments, so =PMT(4.9%/12, 360, 1000000) is about
+// -5307.27. `type` 1 means payments at the start of each period, 0 (default) at the end.
+
+const finite = x => {
+  if (!Number.isFinite(x)) throw ERR.NUM;
+  return x;
+};
+const payType = t => (t ? 1 : 0);
+
+function fvOf(rate, nper, pmt, pv, type) {
+  if (rate === 0) return -(pv + pmt * nper);
+  const g = (1 + rate) ** nper;
+  return -(pv * g + pmt * (1 + rate * type) * (g - 1) / rate);
+}
+function pmtOf(rate, nper, pv, fv, type) {
+  if (nper === 0) throw rate === 0 ? ERR.DIV0 : ERR.NUM;
+  if (rate === 0) return -(pv + fv) / nper;
+  const g = (1 + rate) ** nper;
+  return -(rate * (fv + pv * g)) / ((1 + rate * type) * (g - 1));
+}
+// Interest part of payment `per` (1-based), as LibreOffice and Excel compute it.
+function ipmtOf(rate, per, nper, pv, fv, type) {
+  if (per < 1 || per > nper) throw ERR.NUM;
+  const pmt = pmtOf(rate, nper, pv, fv, type);
+  let ip;
+  if (per === 1) ip = type ? 0 : -pv;
+  else ip = type ? fvOf(rate, per - 2, pmt, pv, 1) - pmt : fvOf(rate, per - 1, pmt, pv, 0);
+  return ip * rate;
+}
+
+// Finds a rate in (-1, ∞) where f is zero; `f` returns [value, derivative, growth?].
+//
+// Newton's method from the guess, made safe: once two points with opposite signs are known, a
+// root lies between them, and any Newton step that would leave that bracket, or that would not
+// at least halve it, is replaced by bisection (as in Numerical Recipes' rtsafe). That matters for
+// RATE at high rates over many periods, where plain Newton overshoots into a region that grows
+// like (1+r)^nper and then crawls back in hundreds of tiny steps. Before a bracket is known, steps
+// that would cross -1 go halfway there instead.
+//
+// Without a bracket, settling is not enough: the steps also shrink when they crowd against -1
+// with no root there, so the value must have come out (close to) zero relative to `scale`, the
+// size of the amounts involved (times f's optional third value, for a form whose terms grow with
+// the rate). Throws #NUM! when no root is found.
+function solveRate(f, guess, scale, bracket = null) {
+  scale = Math.max(1, scale);
+  let x = guess, neg = null, pos = null, dxOld = Infinity, good = null;
+  if (bracket) [neg, pos] = bracket; // [a point where f < 0, one where f > 0]
+  for (let i = 0; i < 300; i++) {
+    const [y, dy] = f(x);
+    const bracketed = neg !== null && pos !== null;
+    if (!Number.isFinite(y)) {
+      // Overflowed (a big step towards -1 raises (1+r) to a large negative power): go back
+      // halfway towards the last point that could be evaluated.
+      if (bracketed) x = (neg + pos) / 2;
+      else if (good !== null && Math.abs(x - good) > 1e-12) x = (x + good) / 2;
+      else break;
+      continue;
+    }
+    good = x;
+    if (y === 0) return x;
+    if (y < 0) neg = x; else pos = x;
+    if (neg !== null && pos !== null) {
+      const lo = Math.min(neg, pos), hi = Math.max(neg, pos);
+      if (hi - lo <= 1e-15 + 1e-13 * Math.abs(x)) return x;
+      let next = Number.isFinite(dy) && dy !== 0 ? x - y / dy : NaN;
+      if (!(next > lo && next < hi) || Math.abs(next - x) * 2 > dxOld) next = (lo + hi) / 2;
+      dxOld = Math.abs(next - x);
+      x = next;
+      continue;
+    }
+    if (!Number.isFinite(dy) || dy === 0) break;
+    let next = x - y / dy;
+    if (next <= -1) next = (x - 1) / 2;
+    if (Math.abs(next - x) <= 1e-12 + 1e-10 * Math.abs(x)) {
+      const [y1, , grow1 = 1] = f(next);
+      if (next > -1 + 1e-9 && Math.abs(y1) <= 1e-9 * scale * grow1) return next;
+      break;
+    }
+    x = next;
+  }
+  throw ERR.NUM;
+}
+
+// Cash flows for IRR/NPV-style functions: numbers in ranges (text, logicals and blanks are
+// skipped); errors propagate.
+function cashFlows(arg) {
+  const out = [];
+  for (const v of flatValues(arg)) {
+    if (isError(v)) throw v;
+    if (typeof v === 'number') out.push(v);
+  }
+  return out;
+}
+const hasBothSigns = vs => vs.some(v => v > 0) && vs.some(v => v < 0);
+const total = vs => vs.reduce((a, v) => a + Math.abs(v), 0);
+
+// RATE, IRR and XIRR: Newton from the guess finds the root Excel finds (there may be several).
+// When it does not converge, which Excel answers with #NUM!, scan for a sign change and start
+// again from there.
+// The scan closes in on -1 geometrically (losing nearly everything within weeks is close to -100%
+// a year), then steps by 1% up to 100% and by 10% up to 1000%.
+const SCAN = [
+  ...Array.from({ length: 10 }, (_, k) => -1 + 10 ** -(12 - k)),
+  ...Array.from({ length: 200 }, (_, k) => (k - 99) / 100),
+  ...Array.from({ length: 90 }, (_, k) => 1.1 + k / 10)
+];
+function findRate(f, guess, scale) {
+  try { return solveRate(f, guess, scale); } catch {}
+  let prev = null, fp = NaN;
+  for (const x of SCAN) {
+    const fx = f(x)[0];
+    if (Number.isFinite(fp) && Number.isFinite(fx) && fx !== 0 && Math.sign(fx) !== Math.sign(fp)) {
+      return solveRate(f, (prev + x) / 2, scale, fx < 0 ? [x, prev] : [prev, x]);
+    }
+    if (fx === 0) return x;
+    prev = x; fp = fx;
+  }
+  throw ERR.NUM;
+}
+
+// XNPV/XIRR: values and dates as parallel lists; the first date is day 0.
+function datedFlows(values, dates) {
+  const vs = flatValues(values), ds = flatValues(dates);
+  if (vs.length !== ds.length) throw ERR.NUM;
+  const v = [], t = [];
+  for (let i = 0; i < vs.length; i++) {
+    if (isError(vs[i])) throw vs[i];
+    if (isError(ds[i])) throw ds[i];
+    if (typeof vs[i] !== 'number') throw ERR.VALUE;
+    let d = ds[i];
+    if (typeof d === 'string') {
+      const p = parseDateText(d);
+      d = p ? p.serial : textToNumber(d);
+    }
+    if (typeof d !== 'number' || d === null) throw ERR.VALUE;
+    d = Math.floor(d);
+    if (d < 0) throw ERR.NUM;
+    v.push(vs[i]); t.push(d);
+  }
+  if (!v.length) throw ERR.NUM;
+  for (let i = 1; i < t.length; i++) if (t[i] < t[0]) throw ERR.NUM;
+  return { v, years: t.map(d => (d - t[0]) / 365) };
+}
+const xnpvAt = (r, v, years) => {
+  let y = 0, dy = 0;
+  for (let i = 0; i < v.length; i++) {
+    const disc = (1 + r) ** years[i];
+    y += v[i] / disc;
+    dy -= years[i] * v[i] / (disc * (1 + r));
+  }
+  return [y, dy];
+};
+
+def('PMT', 'n n n n? n?', ([rate, nper, pv, fv = 0, type = 0]) => finite(pmtOf(rate, nper, pv, fv, payType(type))),
+  '财务', 'PMT(利率, 期数, 现值, [终值], [类型])', '每期还款额，如房贷月供：=PMT(4.9%/12, 360, 1000000)；贷款时结果为负数，表示付出');
+def('IPMT', 'n n n n n? n?', ([rate, per, nper, pv, fv = 0, type = 0]) => finite(ipmtOf(rate, per, nper, pv, fv, payType(type))),
+  '财务', 'IPMT(利率, 第几期, 期数, 现值, [终值], [类型])', '某一期还款里的利息部分');
+def('PPMT', 'n n n n n? n?', ([rate, per, nper, pv, fv = 0, type = 0]) => {
+  const t = payType(type);
+  return finite(pmtOf(rate, nper, pv, fv, t) - ipmtOf(rate, per, nper, pv, fv, t));
+}, '财务', 'PPMT(利率, 第几期, 期数, 现值, [终值], [类型])', '某一期还款里的本金部分');
+def('CUMIPMT', 'n n n n n n', ([rate, nper, pv, start, end, type]) => {
+  start = Math.trunc(start); end = Math.trunc(end);
+  if (rate <= 0 || nper <= 0 || pv <= 0 || start < 1 || end < start || end > nper || (type !== 0 && type !== 1)) throw ERR.NUM;
+  let sum = 0;
+  for (let p = start; p <= end; p++) sum += ipmtOf(rate, p, nper, pv, 0, type);
+  return finite(sum);
+}, '财务', 'CUMIPMT(利率, 期数, 现值, 开始期, 结束期, 类型)', '从开始期到结束期累计支付的利息（类型必填：0 期末，1 期初）');
+def('CUMPRINC', 'n n n n n n', ([rate, nper, pv, start, end, type]) => {
+  start = Math.trunc(start); end = Math.trunc(end);
+  if (rate <= 0 || nper <= 0 || pv <= 0 || start < 1 || end < start || end > nper || (type !== 0 && type !== 1)) throw ERR.NUM;
+  const pmt = pmtOf(rate, nper, pv, 0, type);
+  let sum = 0;
+  for (let p = start; p <= end; p++) sum += pmt - ipmtOf(rate, p, nper, pv, 0, type);
+  return finite(sum);
+}, '财务', 'CUMPRINC(利率, 期数, 现值, 开始期, 结束期, 类型)', '从开始期到结束期累计偿还的本金（类型必填：0 期末，1 期初）');
+def('FV', 'n n n n? n?', ([rate, nper, pmt, pv = 0, type = 0]) => finite(fvOf(rate, nper, pmt, pv, payType(type))),
+  '财务', 'FV(利率, 期数, 每期付款, [现值], [类型])', '按固定利率定期投入后的终值，如每月定投：=FV(3%/12, 120, -1000)');
+def('PV', 'n n n n? n?', ([rate, nper, pmt, fv = 0, type = 0]) => {
+  const t = payType(type);
+  if (rate === 0) return finite(-(fv + pmt * nper));
+  const g = (1 + rate) ** nper;
+  return finite(-(fv + pmt * (1 + rate * t) * (g - 1) / rate) / g);
+}, '财务', 'PV(利率, 期数, 每期付款, [终值], [类型])', '一系列未来付款的现值，如按月供倒推能贷多少');
+def('NPER', 'n n n n? n?', ([rate, pmt, pv, fv = 0, type = 0]) => {
+  const t = payType(type);
+  if (rate === 0) {
+    if (pmt === 0) throw ERR.NUM;
+    return finite(-(pv + fv) / pmt);
+  }
+  const a = pmt * (1 + rate * t);
+  const ratio = (a - fv * rate) / (a + pv * rate);
+  if (!(ratio > 0) || rate <= -1) throw ERR.NUM;
+  return finite(Math.log(ratio) / Math.log(1 + rate));
+}, '财务', 'NPER(利率, 每期付款, 现值, [终值], [类型])', '需要多少期才能还清贷款或攒够目标金额');
+def('RATE', 'n n n n? n? n?', ([nper, pmt, pv, fv = 0, type = 0, guess = 0.1]) => {
+  const t = payType(type);
+  if (nper <= 0) throw ERR.NUM;
+  // Solved in present-value form: pv + pmt·(1+r·type)·a(r) + fv·(1+r)^-nper = 0, where
+  // a(r) = (1 - (1+r)^-nper)/r. For a loan or a savings plan this rises steadily with r, so it has
+  // one root and the solver brackets it. The future-value form Excel iterates on (everything times
+  // (1+r)^nper) can dip before it rises, sending Newton away from a root at high rates, and its
+  // terms reach 10^11 at 25% over 117 periods.
+  const f = r => {
+    if (Math.abs(r) < 1e-10) {
+      // The limit at r = 0, and its derivative, so a zero rate is found exactly.
+      return [pv + pmt * nper + fv, pmt * (t * nper - nper * (nper + 1) / 2) - nper * fv];
+    }
+    const v = (1 + r) ** -nper;
+    const a = (1 - v) / r;
+    const da = (nper * v / (1 + r) * r - (1 - v)) / (r * r);
+    return [pv + pmt * (1 + r * t) * a + fv * v, pmt * (t * a + (1 + r * t) * da) - nper * fv * v / (1 + r)];
+  };
+  return findRate(f, guess, Math.abs(pv) + Math.abs(pmt) * nper + Math.abs(fv));
+}, '财务', 'RATE(期数, 每期付款, 现值, [终值], [类型], [猜测值])', '每期利率，如由月供倒推贷款利率：=RATE(360, -5307.27, 1000000)*12');
+def('NPV', 'n r+', ([rate, ...vals]) => {
+  if (rate === -1) throw ERR.DIV0;
+  const vs = numbers(vals);
+  let sum = 0;
+  vs.forEach((v, i) => { sum += v / (1 + rate) ** (i + 1); });
+  return finite(sum);
+}, '财务', 'NPV(折现率, 现金流1, [现金流2], …)', '净现值；第一笔现金流在第 1 期末（期初投入的本金要另外加上）');
+def('IRR', 'r n?', ([values, guess = 0.1]) => {
+  const vs = cashFlows(values);
+  if (!hasBothSigns(vs)) throw ERR.NUM;
+  return findRate(r => {
+    let y = 0, dy = 0;
+    for (let i = 0; i < vs.length; i++) {
+      const disc = (1 + r) ** i;
+      y += vs[i] / disc;
+      dy -= i * vs[i] / (disc * (1 + r));
+    }
+    return [y, dy];
+  }, guess, total(vs));
+}, '财务', 'IRR(现金流, [猜测值])', '内部收益率；现金流间隔相等，至少一正一负');
+def('XNPV', 'n r r', ([rate, values, dates]) => {
+  if (rate <= -1) throw ERR.NUM;
+  const { v, years } = datedFlows(values, dates);
+  return finite(xnpvAt(rate, v, years)[0]);
+}, '财务', 'XNPV(折现率, 现金流, 日期)', '按实际日期计算的净现值（按一年 365 天折算）');
+def('XIRR', 'r r n?', ([values, dates, guess = 0.1]) => {
+  const { v, years } = datedFlows(values, dates);
+  if (!hasBothSigns(v)) throw ERR.NUM;
+  return findRate(r => xnpvAt(r, v, years), guess, total(v));
+}, '财务', 'XIRR(现金流, 日期, [猜测值])', '按实际日期计算的年化收益率，适合不定期的投入和赎回');
+def('EFFECT', 'n n', ([nominal, npery]) => {
+  npery = Math.trunc(npery);
+  if (nominal <= 0 || npery < 1) throw ERR.NUM;
+  return finite((1 + nominal / npery) ** npery - 1);
+}, '财务', 'EFFECT(名义年利率, 每年复利次数)', '实际年利率，如按月复利 =EFFECT(3.6%, 12)');
+def('NOMINAL', 'n n', ([effect, npery]) => {
+  npery = Math.trunc(npery);
+  if (effect <= 0 || npery < 1) throw ERR.NUM;
+  return finite(npery * ((1 + effect) ** (1 / npery) - 1));
+}, '财务', 'NOMINAL(实际年利率, 每年复利次数)', '名义年利率');
+def('SLN', 'n n n', ([cost, salvage, life]) => {
+  if (life === 0) throw ERR.DIV0;
+  return (cost - salvage) / life;
+}, '财务', 'SLN(原值, 残值, 使用年限)', '直线法每期折旧额');
+
 // ---------- information ----------
 
 def('ISBLANK', 'e', ([v]) => v === null, '信息', 'ISBLANK(值)', '是否为空单元格');
