@@ -218,9 +218,12 @@ button, input, select { font: inherit; color: inherit; }
 
 .matbar {
   position: absolute;
-  left: 50%;
+  /* centred without left: 50%, which would cap its width at half the screen and hide the last chips */
+  left: 0;
+  right: 0;
+  margin: 0 auto;
+  width: max-content;
   bottom: calc(var(--safe-bottom) + 14px);
-  transform: translateX(-50%);
   display: flex;
   align-items: center;
   gap: 4px;
@@ -245,10 +248,17 @@ button, input, select { font: inherit; color: inherit; }
   flex: none;
 }
 .chip:hover { background: var(--hover); }
+.pair-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; vertical-align: 0; }
 .chip .swatch { width: 18px; height: 18px; border-radius: 6px; border: 1.5px solid rgba(0, 0, 0, 0.25); }
 .chip[aria-checked="true"] { border-color: var(--accent); background: var(--accent-soft); }
 .chip.fixed-toggle .swatch { background: var(--static); }
 .matbar .sep { width: 1px; height: 22px; background: var(--border); margin: 0 4px; flex: none; }
+.matbar.only-fixed [data-mat], .matbar.only-fixed .sep { display: none; }
+.matbar .kind { display: none; }
+.matbar.planet-mode .kind { display: inline-flex; }
+.matbar.planet-mode [data-mat], .matbar.planet-mode .fixed-toggle, .matbar.planet-mode .sep:not(.kind) { display: none; }
+.matbar.planet-mode .sep.kind { display: block; }
+.chip.free-toggle .swatch { background: linear-gradient(135deg, var(--accent-soft), var(--accent)); }
 
 /* ---------- inspector ---------- */
 
@@ -419,6 +429,27 @@ kbd { font: 12px ui-monospace, monospace; border: 1px solid var(--border); borde
 .phone-only { display: none !important; }
 
 /* ---------- phones ---------- */
+
+/* shorter desktop windows: tighter tools, so all of them fit without scrolling */
+@media (min-width: 761px) and (max-height: 1080px) {
+  .toolbar { max-height: calc(100% - 128px); gap: 1px; }
+  .tool { height: 40px; gap: 0; font-size: 11px; }
+  .tool svg { width: 22px; height: 22px; }
+}
+@media (min-width: 761px) and (max-height: 840px) {
+  .tool { height: 35px; font-size: 10px; }
+  .tool svg { width: 20px; height: 20px; }
+}
+@media (min-width: 761px) and (max-height: 750px) {
+  .tool { height: 32px; }
+  .tool svg { width: 18px; height: 18px; }
+}
+/* very short windows: two columns rather than a scrolling strip */
+@media (min-width: 761px) and (max-height: 700px) {
+  .toolbar { display: grid; grid-template-columns: repeat(2, auto); }
+  .tool { height: 36px; }
+  .tool svg { width: 20px; height: 20px; }
+}
 
 @media (max-width: 760px) {
   :root { --toolbar-h: 64px; }

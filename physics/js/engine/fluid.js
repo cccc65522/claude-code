@@ -25,6 +25,7 @@ const K_NEAR = 300; // near pressure
 const VISCOSITY = 0.08; // XSPH velocity smoothing
 const FRICTION = 0.08; // tangential slip against bodies
 const MAX_SPEED = 15;
+const LOCAL_G = { x: 0, y: 0 };
 
 // Rest density of the kernel Σ(1 − r/h)² for particles on a square grid at the rest spacing.
 function restDensity() {
@@ -184,6 +185,7 @@ export class Fluid {
   substep(hs, dt) {
     const { x, y, vx, vy, px, py, rho, rhoN, dx, dy } = this;
     const n = this.n, g = this.world.gravity;
+    if (this.world.gravitation) this.world.gravitation.pullWater(this, hs, dt);
     for (let i = 0; i < n; i++) {
       vx[i] += hs * g.x;
       vy[i] += hs * g.y;
@@ -242,6 +244,7 @@ export class Fluid {
     }
 
     this.collideBodies(hs, dt);
+    if (this.world.portals) this.world.portals.warpWater(this);
 
     const inv = 1 / hs;
     for (let i = 0; i < n; i++) {
@@ -288,11 +291,13 @@ export class Fluid {
     const W = this.walls, { x, y } = this;
     const tree = this.world.tree, nodes = tree.nodes, half = WATER.h / 2, h = WATER.h;
     const hit = { nx: 0, ny: 0, sep: 0 };
+    const holes = this.world.portals && this.world.portals.active.length ? this.world.portals : null;
     W.n = 0;
     for (let i = 0; i < this.n; i++) {
       const xi = x[i], yi = y[i];
       tree.query(xi - half, yi - half, xi + half, yi + half, id => {
         const f = nodes[id].data;
+        if (f.sensor || (holes && f.body.type !== 2 && holes.atHole(f, xi, yi, h))) return;
         if (!pointSeparation(f, xi, yi, half, hit)) return;
         const d = Math.max(0, hit.sep + half); // distance to the surface
         const k = W.n++;
@@ -317,12 +322,16 @@ export class Fluid {
     const world = this.world, tree = world.tree, nodes = tree.nodes;
     const r = WATER.radius, inv = 1 / hs, mass = this.mass;
     const hit = { nx: 0, ny: 0, sep: 0 };
+    const heat = world.heat;
+    const holes = world.portals && world.portals.active.length ? world.portals : null;
     for (let i = 0; i < this.n; i++) {
       let xi = x[i], yi = y[i];
       tree.query(xi - r, yi - r, xi + r, yi + r, id => {
         const f = nodes[id].data;
+        if (f.sensor || (holes && f.body.type !== 2 && holes.atHole(f, xi, yi, WATER.h))) return;
         if (!pointSeparation(f, xi, yi, r, hit)) return;
         const b = f.body;
+        if (b.hot && heat) heat.touch(i, b);
         // particle velocity before the response
         const vx0 = (xi - px[i]) * inv, vy0 = (yi - py[i]) * inv;
         // push out (at most a fraction of the interaction radius per substep, to stay gentle)
@@ -358,10 +367,18 @@ export class Fluid {
   // Still water presses on a resting body all the time; it only matters when it can move the body: when the
   // buoyancy is more than its weight (rising water lifts it) or the water pushes it sideways hard enough.
   wakeSleepers() {
-    const g = this.world.gravity, gl = Math.sqrt(g.x * g.x + g.y * g.y);
+    const grav = this.world.gravitation, src = grav && this.sleepers.length ? grav.sources() : null;
     for (const b of this.sleepers) {
       b.waterHit = false;
       if (b.awake) continue;
+      // the gravity where the body is: the world's, plus planets and black holes nearby
+      let g = this.world.gravity;
+      if (src && src.length) {
+        grav.pullAt(b.cx, b.cy, LOCAL_G, b, src);
+        LOCAL_G.x += g.x; LOCAL_G.y += g.y;
+        g = LOCAL_G;
+      }
+      const gl = Math.sqrt(g.x * g.x + g.y * g.y);
       const weight = b.mass * gl * Math.abs(b.gravityScale);
       let up, side;
       if (gl > 0) {

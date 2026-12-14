@@ -3,6 +3,7 @@
 
 import { buildWorld, saveScene } from './scene.js';
 import { collide, newManifold } from './collide.js';
+import { traceLasers, beamThrough } from './optics.js';
 
 export const HOLD_STEPS = 60; // 1 s inside the goal
 export const DT = 1 / 60;
@@ -31,9 +32,10 @@ export function ballIndex(scene) {
   return scene.bodies.findIndex(b => b.tag === 'ball');
 }
 
+const inRect = (r, p) => Math.abs(p.x - r.x) <= r.w / 2 && Math.abs(p.y - r.y) <= r.h / 2;
+
 export function inGoal(level, ball) {
-  const g = level.goal;
-  return Math.abs(ball.x - g.x) <= g.w / 2 && Math.abs(ball.y - g.y) <= g.h / 2;
+  return inRect(level.goal, ball);
 }
 
 // A stepper usable both by the app (one step per frame) and by tests (run to the end).
@@ -59,12 +61,17 @@ export class LevelRun {
   // Judge the current state (the app steps the world itself and calls this).
   update() {
     if (this.result) return this.result;
-    if (inGoal(this.level, this.ball)) {
+    // most levels want the ball in the goal; a light level wants the laser beam through the sensor
+    const there = this.level.win === 'beam' ? beamThrough(traceLasers(this.world), this.level.goal) : this.ball.world && inGoal(this.level, this.ball);
+    if (there) {
       if (++this.held >= HOLD_STEPS) this.result = 'won';
     } else this.held = 0;
-    if (!this.result && (this.ball.y < (this.level.floor ?? -15) || this.steps >= this.limit)) this.result = 'lost';
+    // the ball fell off the world, drifted off into space, or into a black hole
+    const fell = this.ball && (this.ball.y < (this.level.floor ?? -15) || !this.ball.world || (this.level.bounds && !inRect(this.level.bounds, this.ball)));
+    if (!this.result && (fell || this.steps >= this.limit)) this.result = 'lost';
     // everything has come to rest outside the goal: nothing more will happen
-    if (!this.result && this.steps > 30 && this.held === 0 && this.world.stats.awake === 0 && this.world.fluid.maxSpeed < 0.3) this.result = 'lost';
+    if (!this.result && this.steps > 30 && this.held === 0 && this.world.stats.awake === 0 && this.world.fluid.maxSpeed < 0.3 &&
+      !(this.world.heat && this.world.heat.active)) this.result = 'lost';
     return this.result;
   }
 
@@ -80,9 +87,15 @@ export function runLevel(level, user) {
 
 // What the player has used so far (for the level's limits).
 export function usage(world, level = null) {
-  const u = { shapes: 0, pins: 0, motors: 0, ropes: 0, springs: 0, welds: 0 };
+  const u = { shapes: 0, pins: 0, motors: 0, ropes: 0, springs: 0, welds: 0, portals: 0, planets: 0 };
   u.water = world.fluid.n - (level?.scene.water ? level.scene.water.length / 4 : 0);
-  for (const b of world.bodies) if (!b.locked && b.tag !== 'link') u.shapes++;
+  for (const b of world.bodies) {
+    if (b.locked || b.tag === 'link' || b.tag === 'jelly') continue;
+    if (b.tag === 'portal') u.portals++;
+    else if (b.tag === 'planet' || b.tag === 'hole') u.planets++;
+    else u.shapes++;
+  }
+  for (const sb of world.softBodies) if (sb.particles.length && !sb.particles[0].locked) u.shapes++;
   for (const j of world.joints) {
     if (j.locked || !j.kind) continue;
     if (j.rope === 2) u.ropes++;
@@ -104,6 +117,8 @@ export function placementProblem(world, body, level) {
       if (f.maxX > z.x - z.w / 2 && f.minX < z.x + z.w / 2 && f.maxY > z.y - z.h / 2 && f.minY < z.y + z.h / 2) return '不能画在斜线区域里';
     }
   }
+  // a portal sits on the level's walls: that's the point of it; a black hole touches nothing
+  if (body.tag === 'portal' || body.tag === 'hole') return null;
   let hit = false;
   for (const f of body.fixtures) {
     world.queryBox(f.minX, f.minY, f.maxX, f.maxY, g => {

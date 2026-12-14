@@ -5,7 +5,8 @@
 // check it wins, check that doing nothing loses, and check that nudging the solution a little still wins. Because
 // the engine is deterministic across browsers, a solution that passes in Node passes on an iPhone too.
 //
-// tools: which tools are available. limits: {shapes, pins, motors, ropes, springs, welds}.
+// tools: which tools are available. limits: {shapes, pins, motors, ropes, springs, welds, portals, planets}.
+// bounds (optional): the ball leaving this rectangle loses at once (for levels without a floor, like space).
 
 import { SceneBuilder, ropePieces, localOf } from './build.js';
 import { waterBlock } from './fluid.js';
@@ -328,6 +329,206 @@ LEVELS.push({
     u.box(px, py, 0.5, 1.2, { m: 'wood', a: Math.round(TILT * 1e4) / 1e4 });
     const [wx, wy] = tipped(-5, 3.6);
     return { bodies: u.bodies, joints: [], water: waterBlock(wx - 0.85, wy - 0.5, wx + 0.85, wy + WATER_H) };
+  }
+});
+
+LEVELS.push({
+  id: 'window',
+  name: '破窗',
+  hint: '小球被一块玻璃托着。在左边画个重东西砸下去，把玻璃砸碎。',
+  tools: ['box', 'circle', 'draw'],
+  limits: { shapes: 1 },
+  time: 15,
+  view: { x: 0, y: 3.5, w: 14, h: 9 },
+  goal: { x: 1.15, y: 0.7, w: 2.6, h: 1.4 },
+  noDraw: [{ x: 2.2, y: 5.6, w: 5.6, h: 5.6 }, { x: 1.15, y: 1, w: 3.6, h: 2 }],
+  build() {
+    const b = new SceneBuilder();
+    b.box(0, -0.5, 30, 1, S);
+    b.box(-2.3, 1.5, 0.3, 3, S);
+    b.box(3.3, 1.5, 0.3, 3, S);
+    b.line([[-0.25, 1.5], [-0.25, 0.1], [2.55, 0.1], [2.55, 1.5]], 0.16, S);
+    b.box(0.5, 3.1, 5.3, 0.2, { ...S, m: 'glass' });
+    b.ball(1.3, 3.55, 0.35, BALL);
+    return b.scene();
+  },
+  solution() {
+    const u = user();
+    u.box(-1.2, 6, 0.9, 0.9, { m: 'stone' });
+    return { bodies: u.bodies, joints: [] };
+  }
+});
+
+LEVELS.push({
+  id: 'beam',
+  name: '光路',
+  win: 'beam',
+  allowFixed: true,
+  hint: '让激光照进右上方的感光器，照满 1 秒。墙挡住了直路：画两块金属当镜子，勾选「固定」让它们停在空中。',
+  tools: ['box', 'draw'],
+  limits: { shapes: 2 },
+  time: 10,
+  view: { x: -0.5, y: 3.6, w: 15, h: 8.6 },
+  goal: { x: 4.5, y: 6, w: 1, h: 1 },
+  noDraw: [{ x: -1, y: 2.3, w: 1.6, h: 4.6 }, { x: 4.5, y: 3, w: 4, h: 6 }],
+  build() {
+    const b = new SceneBuilder();
+    b.box(0, -0.5, 30, 1, S);
+    b.box(-1, 2.2, 0.4, 4.4, S);
+    b.add({ shape: { t: 'box', w: 0.6, h: 0.26 }, x: -6, y: 1.2, a: 0, m: 'metal', tag: 'laser', beam: 'red', fixed: true, col: '#3a3f4a', lock: true });
+    b.box(5.6, 6, 0.3, 1.6, S);
+    return b.scene();
+  },
+  solution() {
+    const u = user();
+    // two fixed mirrors at 45°: up, then right over the wall
+    u.box(-4, 1.2, 1.2, 0.1, { m: 'metal', fixed: true, a: 0.7854 });
+    u.box(-4, 6, 1.2, 0.1, { m: 'metal', fixed: true, a: 0.7854 });
+    return { bodies: u.bodies, joints: [] };
+  }
+});
+
+LEVELS.push({
+  id: 'fuse',
+  name: '引火',
+  hint: '左边的火把烧完之前，把火引到托着小球的木板上：木头碰到火就会着。小球是石头做的，烧不着。',
+  tools: ['box', 'draw'],
+  limits: { shapes: 1 },
+  time: 20,
+  view: { x: -0.5, y: 3, w: 14, h: 8 },
+  goal: { x: 2.5, y: 0.7, w: 2, h: 1.4 },
+  build() {
+    const b = new SceneBuilder();
+    b.box(0, -0.5, 30, 1, S);
+    b.box(-4, 1.5, 1.2, 3, S); // the torch's pedestal
+    b.box(-4, 3.35, 0.7, 0.7, { lock: true, m: 'wood', burn: true });
+    b.box(1.2, 1.5, 0.4, 3, S);
+    b.box(3.8, 1.5, 0.4, 3, S);
+    b.box(2.5, 3.125, 3, 0.25, { lock: true, m: 'wood' });
+    b.ball(2.5, 3.55, 0.3, { ...BALL, m: 'stone' });
+    return b.scene();
+  },
+  solution() {
+    const u = user();
+    // a long stick from the top of the torch to the end of the plank: a fuse
+    const x0 = -4.2, y0 = 3.87, x1 = 1.6, y1 = 3.42;
+    u.box((x0 + x1) / 2, (y0 + y1) / 2, Math.hypot(x1 - x0, y1 - y0), 0.2, { m: 'wood', a: Math.atan2(y1 - y0, x1 - x0) });
+    return { bodies: u.bodies, joints: [] };
+  }
+});
+
+LEVELS.push({
+  id: 'gate',
+  name: '磁门',
+  allowFixed: true,
+  hint: '铁门只能往左开，木球推不动它。放一块磁铁把门吸开：磁铁只吸金属，不吸木头。记得勾选「固定」，不然磁铁会掉下去。',
+  tools: ['magnet'],
+  limits: { shapes: 1 },
+  time: 12,
+  view: { x: -0.5, y: 2.6, w: 14, h: 7 },
+  goal: { x: 3, y: 0.6, w: 2, h: 1.2 },
+  build() {
+    const b = new SceneBuilder();
+    b.box(0, -0.5, 30, 1, S);
+    b.poly([[-7, 0], [-2, 0], [-7, 2]], S); // the ramp
+    b.ball(-6.3, 2.05, 0.3, BALL);
+    b.box(0, 4.15, 0.4, 3.7, S); // the wall the gate hangs from
+    b.box(0, 1.3, 0.14, 1.7, { lock: true, m: 'metal' }); // the iron gate…
+    b.pin(-1, 4, 0, 2.05); // …on a hinge at its top
+    b.ball(0.17, 0.75, 0.08, S); // a stop: the gate can't swing to the right
+    b.box(4.3, 0.6, 0.4, 1.2, S);
+    return b.scene();
+  },
+  solution() {
+    const u = user();
+    // a fixed magnet up and to the left of the gate: it swings the gate up, and the ball rolls under both
+    u.add({ shape: { t: 'box', w: 1.2, h: 0.36 }, x: -1.3, y: 1.9, a: 0, m: 'metal', tag: 'magnet', mag: 1, fixed: true });
+    return { bodies: u.bodies, joints: [] };
+  }
+});
+
+LEVELS.push({
+  id: 'blast',
+  name: '炸柱',
+  hint: '石柱撑着翻板，小球在翻板上。激光照到炸药就会把它点着：在光路上放一块炸药（选「炸药」材料），离石柱近一点，把它炸倒，小球就掉进下面的框里。',
+  tools: ['box', 'draw'],
+  limits: { shapes: 1 },
+  time: 12,
+  view: { x: -0.5, y: 2.6, w: 14, h: 7 },
+  goal: { x: -0.9, y: 0.6, w: 1.8, h: 1.2 },
+  build() {
+    const b = new SceneBuilder();
+    b.box(0, -0.5, 30, 1, S);
+    b.box(-3.75, 2.6, 0.7, 0.8, S); // the trapdoor's hinge block (the laser shines underneath)
+    const door = b.box(-1.7, 3.1, 3.4, 0.2, { lock: true });
+    b.pin(-1, door, -3.3, 3.1);
+    b.box(-0.25, 1.5, 0.3, 3, { lock: true, m: 'stone' }); // the pillar holding it up
+    b.ball(-0.9, 3.5, 0.3, { ...BALL, m: 'stone' }); // stone, so the laser can't set it alight
+    b.box(-1.25, 3.25, 0.1, 0.1, { lock: true }); // a chock so the ball waits
+    b.add({ shape: { t: 'box', w: 0.6, h: 0.24 }, x: -6.2, y: 0.45, a: 0, m: 'metal', tag: 'laser', beam: 'red', fixed: true, lock: true });
+    return b.scene();
+  },
+  solution() {
+    const u = user();
+    u.box(-0.75, 0.3, 0.6, 0.6, { m: 'tnt' });
+    return { bodies: u.bodies, joints: [] };
+  }
+});
+
+LEVELS.push({
+  id: 'portal',
+  name: '穿墙',
+  hint: '小球关在一个封死的竖井里，井底有一个传送门，可它还没有另一头。放一个传送门和它连上：小球掉进井底的门，就从你放的门里原速飞出来。贴着斜坡点一下，门就开在坡面上，小球会斜着飞出去。',
+  tools: ['portal'],
+  limits: { portals: 1 },
+  time: 10,
+  view: { x: 2, y: 3.6, w: 21, h: 9 },
+  goal: { x: 10, y: 0.85, w: 1.7, h: 1.3 },
+  noDraw: [{ x: 8.75, y: 4.5, w: 10.5, h: 9 }],
+  build() {
+    const b = new SceneBuilder();
+    b.box(0, -0.5, 40, 1, S);
+    // the sealed shaft, the ball at the top and the portal at the bottom
+    b.box(-7.15, 3.5, 0.3, 7, S);
+    b.box(-4.85, 3.5, 0.3, 7, S);
+    b.box(-6, 7.15, 2.6, 0.3, S);
+    b.portal(-6, 0.01, 0, 1, 1.4, L);
+    b.ball(-6, 5.6, 0.3, { ...BALL, m: 'stone' });
+    // a slope to launch from, and the basket
+    b.poly([[-2.6, 0], [-0.4, 0], [-2.6, 2.2]], S);
+    b.box(9.05, 0.7, 0.2, 1.4, S);
+    b.box(10.95, 0.7, 0.2, 1.4, S);
+    return b.scene();
+  },
+  solution() {
+    const u = user();
+    const n = Math.SQRT1_2;
+    u.add({ shape: { t: 'box', w: 1.4, h: 0.16 }, x: -1.5 + n * 0.01, y: 1.1 + n * 0.01, a: -Math.PI / 4, m: 'stone', tag: 'portal', pid: 1, fixed: true });
+    return { bodies: u.bodies, joints: [] };
+  }
+});
+
+LEVELS.push({
+  id: 'slingshot',
+  name: '引力弹弓',
+  hint: '这里是失重的太空，小球正往右飘，直直撞向一个黑洞。放一颗星球把它的路拉弯，让它落到右上方的蓝色星球上。星球离小球的路越近，拉得越狠；从中心往外拖可以放大星球。',
+  tools: ['planet'],
+  limits: { planets: 1 },
+  time: 14,
+  view: { x: -1, y: 0, w: 22, h: 12 },
+  bounds: { x: -1, y: 0, w: 36, h: 24 }, // drifting out here means it's gone for good
+  goal: { x: 6, y: 2.5, w: 4.4, h: 4.4 },
+  build() {
+    const b = new SceneBuilder();
+    b.ball(-9, -3, 0.3, { ...BALL, v: [2.5, 0] });
+    b.hole(6, -3.5, 0.25, { ...L, fixed: true });
+    b.planet(6, 2.5, 1.4, 10, { ...L, fixed: true, col: '#4f9de0' }); // home
+    return b.scene({ g: [0, 0] });
+  },
+  solution() {
+    const u = user();
+    u.planet(-5.5, 0.4, 1, 10, { fixed: true });
+    return { bodies: u.bodies, joints: [] };
   }
 });
 

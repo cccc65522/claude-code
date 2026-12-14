@@ -12,7 +12,7 @@
 | 格算 | [打开](https://cccc65522.github.io/claude-code/sheet/) | 电子表格，公式引擎自己写的，能导入导出 Excel | 是 |
 | 弈 | [打开](https://cccc65522.github.io/claude-code/xiangqi/) | 和电脑下中国象棋，有残局练习 | 是 |
 | 方块小镇 | [打开](https://cccc65522.github.io/claude-code/voxel-world/) | 3D 方块世界，挖、放、合成、种地，有生存和创造模式 | 是 |
-| 造物 | [打开](https://cccc65522.github.io/claude-code/physics/) | 2D 物理沙盒，画东西、连机关、倒水，还能闯关 | 是 |
+| 造物 | [打开](https://cccc65522.github.io/claude-code/physics/) | 2D 物理沙盒，画东西、连机关、倒水、砸玻璃、捏果冻、玩激光、放火化冰、摆弄磁铁、爆破拆楼、开传送门、放星球和黑洞，还能闯关 | 是 |
 | 门道 | [打开](https://cccc65522.github.io/claude-code/logic-lab/) | 数字电路实验台：逻辑门、触发器、自定义芯片、真值表、波形 | 是 |
 | 律动 | [打开](https://cccc65522.github.io/claude-code/groove/) | 音乐工作室：鼓机、钢琴卷帘、合成器、琶音器、编曲混音，声音全由代码合成；对着麦克风哼唱就能变成音符；有节拍器和每轨效果器；能导出 WAV、导入导出 MIDI、用链接分享曲子 | 是 |
 
@@ -54,7 +54,7 @@ npm run test:e2e   # 浏览器端到端测试（需要 Playwright 的 Chromium�
 
 原生 JavaScript 的项目（复习本、格算、弈、造物、律动）不用构建，`npm start` 启动一个本地静态服务器就能打开。
 
-各应用自己的测试在 Chromium 里跑。[`smoke/`](smoke/) 是一个 Safari 冒烟测试：把整个网站按发布时的样子构建好，用 WebKit（Safari 的内核）模拟 iPhone 13 逐个打开七个应用，检查能正常启动、点得动、不横向溢出、没有报错：
+各应用自己的测试在 Chromium 里跑。[`smoke/`](smoke/) 是一个 Safari 冒烟测试：把整个网站按发布时的样子构建好，用 WebKit（Safari 的内核）模拟 iPhone 13 逐个打开七个应用，检查能正常启动、点得动、不横向溢出、没有报错；另外还检查造物的物理模拟在 Safari 内核里和在 Node 里逐位相同：
 
 ```bash
 scripts/build-site.sh .site/claude-code

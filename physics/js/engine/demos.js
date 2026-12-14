@@ -1,7 +1,8 @@
 // Built-in demo scenes. Each one returns scene JSON plus a camera view {x, y, w} (centre and visible width, m).
 
 import { SceneBuilder } from './build.js';
-import { rng } from './math.js';
+import { rng, cosSin } from './math.js';
+import { planetGm, holeGm } from './gravity.js';
 
 const RAINBOW = ['#ef6461', '#f39c4a', '#f7c948', '#8fcf5f', '#4cb7a5', '#4f9de0', '#7c74e0', '#c86fd0'];
 
@@ -309,4 +310,300 @@ DEMOS.push(
   }
 );
 
+DEMOS.push({
+  id: 'glass',
+  name: '玻璃房',
+  desc: '一颗铁球飞过来，撞穿玻璃窗，再砸进玻璃塔。玻璃按撞击点裂成碎片，碎片落地还会再碎。',
+  view: { x: 0, y: 3.6, w: 24, h: 9 },
+  build() {
+    const b = new SceneBuilder();
+    b.box(0, -0.5, 60, 1, { m: 'stone', fixed: true });
+    b.box(-2, 2.2, 0.1, 4.4, { m: 'glass', fixed: true });
+    b.box(-2, 4.5, 0.8, 0.2, { m: 'stone', fixed: true });
+    for (let r = 0; r < 5; r++) for (let c = 0; c < 3 - (r > 2 ? 1 : 0); c++) {
+      b.box(3.6 + c * 0.92 + (r > 2 ? 0.46 : 0), 0.45 + r * 0.9, 0.9, 0.88, { m: 'glass', sleep: true });
+    }
+    b.box(8.2, 0.9, 1.2, 1.8, { m: 'stone', fixed: true });
+    b.box(8.2, 2.0, 0.9, 0.4, { m: 'glass', sleep: true });
+    b.ball(-10, 2.2, 0.5, { m: 'metal', v: [22, 3] });
+    return b.scene();
+  }
+});
+
+DEMOS.push({
+  id: 'jelly',
+  name: '果冻',
+  desc: '软体：铁球砸进果冻垫子又被弹起来，几块形状各异的果冻掉下来、压扁、再弹回原形。运行时可以拖住果冻把它拉长。',
+  view: { x: 0, y: 4.2, w: 16, h: 10 },
+  build() {
+    const b = new SceneBuilder();
+    b.box(0, -0.5, 40, 1, { m: 'stone', fixed: true });
+    b.line([[8.6, 3.4], [5.2, 0.55]], 0.3, { fixed: true });
+    b.add({ shape: { t: 'box', w: 6, h: 0.9 }, x: -1, y: 0.47, a: 0, m: 'jelly' });
+    b.ball(-1.6, 6.5, 0.45, { m: 'metal' });
+    b.add({ shape: { t: 'box', w: 1.3, h: 1.3 }, x: -5.6, y: 5, a: 0.3, m: 'jelly', col: '#f39c4a' });
+    b.add({ shape: { t: 'circle', r: 0.65 }, x: 7.6, y: 5, a: 0, m: 'jelly', col: '#ef6f9a' });
+    const star = [];
+    for (let i = 0; i < 10; i++) {
+      const r = i % 2 ? 0.45 : 1, a = Math.PI / 2 + i * Math.PI / 5;
+      star.push(Math.round(r * Math.cos(a) * 1e4) / 1e4, Math.round(r * Math.sin(a) * 1e4) / 1e4);
+    }
+    b.add({ shape: { t: 'poly', pts: star }, x: 1.2, y: 7.5, a: 0, m: 'jelly', col: '#f7c948' });
+    return b.scene();
+  }
+});
+
+const laserAt = (b, x, y, a, beam = 'red') => b.add({ shape: { t: 'box', w: 0.6, h: 0.26 }, x, y, a, m: 'metal', tag: 'laser', beam, fixed: true, col: '#3a3f4a' });
+
+DEMOS.push(
+  {
+    id: 'prism',
+    name: '棱镜',
+    desc: '白光穿过玻璃三棱镜，分成一道彩虹；下面的红光穿过玻璃球被聚焦。拖动棱镜或者激光器试试。',
+    view: { x: 0, y: 3.6, w: 17, h: 8 },
+    build() {
+      const b = new SceneBuilder();
+      b.box(0, -0.5, 40, 1, { m: 'stone', fixed: true });
+      laserAt(b, -7.2, 2.6, 0.26, 'white');
+      b.poly([[-1.2, 3.2], [1.2, 3.2], [0, 5.3]], { m: 'glass', fixed: true });
+      b.box(7.6, 3.6, 0.3, 7.2, { m: 'stone', fixed: true });
+      laserAt(b, -7.2, 1.4, 0, 'red');
+      laserAt(b, -7.2, 1.9, 0, 'red');
+      laserAt(b, -7.2, 0.9, 0, 'red');
+      b.ball(-2.5, 1.4, 0.9, { m: 'glass', fixed: true });
+      return b.scene();
+    }
+  },
+  {
+    id: 'lightshow',
+    name: '激光秀',
+    desc: '四壁都是镜子的房间里，马达转着一个金属十字，三束激光在墙上来回反射；玻璃球和果冻掉进光里，把光折得乱七八糟。',
+    view: { x: 0, y: 5, w: 20, h: 11 },
+    build() {
+      const b = new SceneBuilder();
+      const wall = { m: 'metal', fixed: true };
+      b.box(0, -0.2, 19, 0.4, wall);
+      b.box(0, 10.2, 19, 0.4, wall);
+      b.box(-9.3, 5, 0.4, 10.8, wall);
+      b.box(9.3, 5, 0.4, 10.8, wall);
+      const r = 1.7, t = 0.12;
+      const cross = b.poly([[-r, -t], [-t, -t], [-t, -r], [t, -r], [t, -t], [r, -t], [r, t], [t, t], [t, r], [-t, r], [-t, t], [-r, t]].map(([x, y]) => [x, y + 5]), { m: 'metal', col: '#c9d3e0' });
+      b.pin(-1, cross, 0, 5, { motor: { s: 0.5, t: 2000 } });
+      laserAt(b, -8.6, 1.2, 0.42, 'red');
+      laserAt(b, 8.6, 8.8, Math.PI + 0.3, 'white');
+      laserAt(b, -8.6, 9, -0.2, 'red');
+      b.ball(-4, 8, 0.55, { m: 'glass' });
+      b.ball(4.5, 7, 0.45, { m: 'glass' });
+      b.add({ shape: { t: 'circle', r: 0.6 }, x: 3, y: 9, a: 0, m: 'jelly', col: '#7fd6c8' });
+      return b.scene();
+    }
+  }
+);
+
 export const demo = id => DEMOS.find(d => d.id === id);
+
+DEMOS.push({
+  id: 'fire',
+  name: '火与冰',
+  desc: '木塔从底下烧起来，火顺着绳子爬上去把气球烤爆；冰架在火上慢慢化成水，水又把火浇灭；激光烧断绳子，石块砸碎玻璃。用「火」工具点木头，用水灭火。',
+  view: { x: 0, y: 3.6, w: 20, h: 10 },
+  build() {
+    const b = new SceneBuilder();
+    b.box(0, -0.5, 40, 1, { m: 'stone', fixed: true });
+    // a wooden tower with a fire at its foot, and a balloon tied to its roof
+    b.box(-7, 0.2, 0.8, 0.4, { burn: true });
+    b.box(-7.7, 0.75, 0.3, 1.5);
+    b.box(-6.3, 0.75, 0.3, 1.5);
+    b.box(-7, 1.65, 1.9, 0.3);
+    b.box(-7.55, 2.4, 0.3, 1.2);
+    b.box(-6.45, 2.4, 0.3, 1.2);
+    const roof = b.poly([[-8.1, 3], [-5.9, 3], [-7, 3.8]]);
+    const bal = b.ball(-7, 5.6, 0.6, { m: 'balloon', col: '#ef6f9a' });
+    b.rope(roof, -7, 3.75, bal, -7, 5);
+    // ice over a fire: the water it melts into puts the fire out
+    b.box(-0.95, 0.8, 0.5, 1.6, { m: 'stone', fixed: true });
+    b.box(0.95, 0.8, 0.5, 1.6, { m: 'stone', fixed: true });
+    b.box(0, 0.3, 0.7, 0.6, { m: 'stone', fixed: true });
+    b.box(0, 0.85, 1.2, 0.5, { burn: true });
+    b.box(0, 1.95, 2.5, 0.7, { m: 'ice' });
+    // a laser burns through a rope; the stone falls on a pane of glass
+    laserAt(b, 9, 5.6, Math.PI, 'red');
+    b.box(2.6, 5.6, 0.3, 1.2, { m: 'stone', fixed: true }); // where the beam ends once the rope is gone
+    const stone = b.box(5, 4, 0.7, 0.7, { m: 'stone' });
+    b.rope(-1, 5, 8, stone, 5, 4.35);
+    b.box(4, 0.7, 0.4, 1.4, { m: 'stone', fixed: true });
+    b.box(6, 0.7, 0.4, 1.4, { m: 'stone', fixed: true });
+    b.box(5, 1.5, 2.6, 0.2, { m: 'glass' });
+    return b.scene();
+  }
+});
+
+const magnetAt = (b, x, y, a, opt = {}) => b.add({ shape: { t: 'box', w: opt.w ?? 1.2, h: opt.h ?? 0.36 }, x, y, a, m: 'metal', tag: 'magnet', mag: opt.mag ?? 1, ...(opt.fixed ? { fixed: true } : {}) });
+
+DEMOS.push({
+  id: 'magnets',
+  name: '磁铁',
+  desc: '一圈小磁针转过来对准磁场；玻璃管里同极相对的磁铁悬在半空；吊在绳子上的磁铁荡过去，把铁球吸起来，木块不理。淡淡的线是磁感线，拖动磁铁能看到它跟着变。',
+  view: { x: 0.5, y: 4, w: 20, h: 10 },
+  build() {
+    const b = new SceneBuilder();
+    b.box(0, -0.5, 40, 1, { m: 'stone', fixed: true });
+    // compass needles round a magnet
+    magnetAt(b, -6.5, 3.6, 0, { fixed: true });
+    for (let k = 0; k < 8; k++) {
+      const a = k * Math.PI / 4, x = -6.5 + 1.9 * Math.cos(a), y = 3.6 + 1.9 * Math.sin(a);
+      const n = magnetAt(b, x, y, 0, { w: 0.6, h: 0.1, mag: 0.25 });
+      b.pin(-1, n, x, y);
+    }
+    // levitation: like poles face each other in a glass tube
+    b.box(-0.25, 1.6, 0.1, 3.2, { m: 'glass', fixed: true });
+    b.box(0.25, 1.6, 0.1, 3.2, { m: 'glass', fixed: true });
+    magnetAt(b, 0, 0.4, Math.PI / 2, { w: 0.8, fixed: true });
+    magnetAt(b, 0, 2.6, -Math.PI / 2, { w: 0.8 });
+    // a crane: a magnet on a rope swings over iron balls (and a wooden block it ignores)
+    const crane = magnetAt(b, 2.2, 2.5, 0, { w: 1.4, mag: 1.4 });
+    b.rope(-1, 6, 8.6, crane, 2.2, 2.68);
+    for (const x of [5.2, 5.8, 6.4, 7.0]) b.ball(x, 0.25, 0.25, { m: 'metal' });
+    b.box(7.9, 0.35, 0.7, 0.7);
+    return b.scene();
+  }
+});
+
+DEMOS.push({
+  id: 'demolition',
+  name: '爆破',
+  desc: '火把点着导火索，火顺着绳子烧到楼外的第一包炸药；它一炸，绑在柱子上的炸药一包接一包跟着炸，柱子被炸飞，整栋楼塌下来，最后一包把玻璃塔炸碎。用「火」工具点炸药，或者用炸弹直接引爆。',
+  view: { x: 0.5, y: 3.6, w: 21, h: 10 },
+  build() {
+    const b = new SceneBuilder();
+    b.box(0, -0.5, 50, 1, { m: 'stone', fixed: true });
+    // the torch, the fuse and the first charge
+    b.box(-8.2, 0.6, 0.8, 1.2, { m: 'stone', fixed: true });
+    const torch = b.box(-8.2, 1.4, 0.6, 0.4, { burn: true });
+    const first = b.box(-6.4, 0.3, 0.6, 0.6, { m: 'tnt' });
+    b.rope(torch, -8, 1.4, first, -6.55, 0.4);
+    // a three-storey building: wooden pillars and floors, glass windows
+    const cols = [-3.9, -1.3, 1.3, 3.9], base = [];
+    for (let f = 0; f < 3; f++) {
+      const y0 = f * 1.9;
+      for (const x of cols) { const c = b.box(x, y0 + 0.8, 0.3, 1.6); if (f === 0) base.push(c); }
+      b.box(0, y0 + 1.75, 8.4, 0.3);
+      if (f > 0) for (const x of [-2.6, 0, 2.6]) b.box(x, y0 + 0.75, 0.08, 1.5, { m: 'glass' });
+    }
+    // charges strapped to the inner side of each ground-floor pillar, close enough to set each other off
+    [-3.45, -0.85, 0.85, 3.45].forEach((x, i) => b.weld(b.box(x, 0.3, 0.6, 0.6, { m: 'tnt' }), base[i], x + (x < cols[i] ? 0.3 : -0.3), 0.3));
+    // one more out in the open, and a glass tower beside it
+    b.box(6.1, 0.3, 0.6, 0.6, { m: 'tnt' });
+    for (let k = 0; k < 6; k++) b.box(8.3, 0.25 + k * 0.5, 1, 0.5, { m: 'glass' });
+    return b.scene();
+  }
+});
+
+DEMOS.push({
+  id: 'portals',
+  name: '传送门',
+  desc: '同色的两个传送门连成一对，从一个门的正面进去，就从另一个门的正面出来，速度不变。左边：玻璃管里的水掉进地上的门，从天花板上的门流出来，又掉回去，永远流不完；中间：石球掉进地上的门，从柱子侧面的门横着飞出去，撞倒木塔；右边：白光照进地上的门，从墙上的门射出来，穿过棱镜变成彩虹。',
+  view: { x: 0, y: 4.2, w: 25, h: 11 },
+  build() {
+    const b = new SceneBuilder();
+    const S = { m: 'stone', fixed: true };
+    b.box(0, -0.5, 50, 1, S);
+    // a waterfall that never runs out: the water drains through the floor and pours out of the ceiling again
+    b.box(-9.95, 3.75, 0.12, 7.5, { m: 'glass', fixed: true }); // a glass tube round it
+    b.box(-8.05, 3.75, 0.12, 7.5, { m: 'glass', fixed: true });
+    b.box(-9, 7.7, 3, 0.4, S);
+    b.portal(-9, 0.01, 0, 1);
+    b.portal(-9, 7.49, Math.PI, 1);
+    b.water(-9.75, 0.1, -8.25, 1.6);
+    // a ball dropped into the floor flies out of the side of a pillar into a wooden tower
+    b.ball(-3, 4.5, 0.35, { m: 'stone' });
+    b.portal(-3, 0.01, 0, 2);
+    b.box(-1.2, 1.5, 0.6, 3, S);
+    b.portal(-0.89, 2.2, -Math.PI / 2, 2);
+    for (let k = 0; k < 5; k++) b.box(3.2, 0.3 + k * 0.6, 0.6, 0.6);
+    // white light down into the floor and out of a wall, through a prism
+    b.add({ shape: { t: 'box', w: 0.6, h: 0.26 }, x: 8.1, y: 4.5, a: -Math.PI / 2, m: 'metal', tag: 'laser', beam: 'white', fixed: true, col: '#3a3f4a' });
+    b.portal(8.1, 0.01, 0, 3);
+    b.box(12, 3, 0.6, 6, S);
+    b.portal(11.69, 3.2, Math.PI / 2, 3);
+    b.poly([[9.2, 2.6], [10.4, 2.6], [9.8, 3.7]], { m: 'glass', fixed: true });
+    b.box(5.9, 1.2, 0.3, 2.4, S); // keeps the flying tower out of the light's portal
+    return b.scene();
+  }
+});
+
+// Starting state for something on a circular orbit of radius r round a fixed body of pull gm at (cx, cy),
+// at angle a, going anticlockwise.
+function orbitAt(gm, cx, cy, r, a, hole = 0) {
+  const v = hole ? Math.sqrt(gm * r) / (r - hole) : Math.sqrt(gm / r), q = cosSin(a, {});
+  return { x: cx + q.c * r, y: cy + q.s * r, v: [Math.round(-q.s * v * 1e4) / 1e4, Math.round(q.c * v * 1e4) / 1e4] };
+}
+
+// Water in rings round (cx, cy) from radius r0 to r1, every drop on a circular orbit of a body of pull gm (or
+// moving with velocity v when gm is 0).
+function waterRings(cx, cy, r0, r1, gm, v = [0, 0], hole = 0) {
+  const out = [], s = 0.13, r4 = x => Math.round(x * 1e4) / 1e4;
+  for (let r = r0, ring = 0; r <= r1 + 1e-9; r += s, ring++) {
+    const n = Math.floor(2 * Math.PI * r / s);
+    for (let k = 0; k < n; k++) {
+      const q = cosSin((k + ring * 0.5) / n * 2 * Math.PI, {});
+      const w = !gm ? 0 : hole ? Math.sqrt(gm * r) / (r - hole) : Math.sqrt(gm / r);
+      out.push(r4(cx + q.c * r), r4(cy + q.s * r), r4(v[0] - q.s * w), r4(v[1] + q.c * w));
+    }
+  }
+  return out;
+}
+
+DEMOS.push({
+  id: 'space',
+  name: '太空',
+  desc: '失重的太空里，一颗固定的太阳吸着一切：小行星带、带着海洋的蓝色星球、一颗拖着长尾巴的彗星都绕着它转（越靠里转得越快）。拖着星球甩一下试试，或者用「星球」工具再放一颗',
+  view: { x: 0, y: 0, w: 30, h: 19 },
+  build() {
+    const b = new SceneBuilder();
+    const sun = planetGm(1.6, 80);
+    b.planet(0, 0, 1.6, 80, { fixed: true, m: 'rubber', col: '#f6b13c' });
+    // a small rocky planet close in
+    const p1 = orbitAt(sun, 0, 0, 2.6, 2.4);
+    b.planet(p1.x, p1.y, 0.3, 4, { v: p1.v });
+    // an asteroid belt
+    for (let k = 0; k < 12; k++) {
+      const o = orbitAt(sun, 0, 0, 4.6 + ((k * 0.618) % 1 - 0.5) * 0.5, k / 12 * 2 * Math.PI + 0.3);
+      b.ball(o.x, o.y, Math.round((0.08 + ((k * 0.37) % 1) * 0.06) * 1e4) / 1e4, { m: 'stone', v: o.v, col: '#8d8478' });
+    }
+    // a blue planet with an ocean (the water goes round with it)
+    const p2 = orbitAt(sun, 0, 0, 8.6, 0.5);
+    b.planet(p2.x, p2.y, 0.5, 12, { v: p2.v, col: '#4f9de0' });
+    b.drops = waterRings(b.bodies[b.bodies.length - 1].x, b.bodies[b.bodies.length - 1].y, 0.59, 0.73, 0, p2.v);
+    // a comet on a long ellipse
+    b.ball(-12, 0, 0.14, { m: 'ice', v: [0, -3.28] });
+    return b.scene({ g: [0, 0] });
+  }
+});
+
+DEMOS.push({
+  id: 'blackhole',
+  name: '黑洞',
+  desc: '黑洞把周围的一切都往里吸：一圈水绕着它转，慢慢旋进去被吞掉；方块在外面的轨道上转；石球、铁板、橡胶块一个接一个掉进去，被拉长、吞掉。左边三束激光从它旁边经过：离得最近的那束掉了进去，中间那束绕着它转了一圈，最外面那束只是拐了个弯',
+  view: { x: -0.5, y: 0.5, w: 30, h: 17 },
+  build() {
+    const b = new SceneBuilder();
+    const r = 0.6, gm = holeGm(r);
+    b.hole(0, 0, r, { fixed: true });
+    // things on orbits further out
+    for (let k = 0; k < 6; k++) {
+      const o = orbitAt(gm, 0, 0, 5.6 + (k % 2) * 0.7, k / 6 * 2 * Math.PI + 0.4, r);
+      b.box(o.x, o.y, 0.32, 0.32, { m: k % 2 ? 'rubber' : 'stone', v: o.v, a: k * 0.5 }); // nothing the lasers could set alight
+    }
+    // things falling in: far out, and too slow sideways to stay on an orbit (the further out, the later)
+    const fall = (r, a) => { const q = cosSin(a, {}); return { x: q.c * r, y: q.s * r, v: [Math.round(-q.s * 0.4 * 1e4) / 1e4, Math.round(q.c * 0.4 * 1e4) / 1e4] }; };
+    const f1 = fall(6, 3.3), f2 = fall(9, 0.35), f3 = fall(12.5, -1.2);
+    b.ball(f1.x, f1.y, 0.3, { m: 'stone', v: f1.v });
+    b.box(f2.x, f2.y, 1.4, 0.2, { m: 'metal', v: f2.v, a: 0.6 });
+    b.box(f3.x, f3.y, 0.45, 0.45, { m: 'rubber', v: f3.v });
+    // red lasers passing it at different distances
+    for (const y of [1.05, 1.7, 2.7]) b.add({ shape: { t: 'box', w: 0.6, h: 0.26 }, x: -13.5, y, a: 0, m: 'metal', tag: 'laser', beam: 'red', fixed: true, col: '#3a3f4a' });
+    b.drops = waterRings(0, 0, 2.9, 3.18, gm, [0, 0], r);
+    return b.scene({ g: [0, 0] });
+  }
+});
