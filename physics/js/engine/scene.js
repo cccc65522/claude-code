@@ -5,7 +5,8 @@
 // of a level starts from the saved JSON, so a run is a pure function of the JSON and replays identically.
 //
 //   body:  { shape: {t:'circle', r} | {t:'box', w, h} | {t:'poly', pts:[x,y,…]} | {t:'line', pts:[x,y,…], w},
-//            x, y, a, v:[vx,vy], w, m: 'wood', fixed, tag, lock, heat, burn, fuel, melt, pid (a portal's pair) }
+//            x, y, a, v:[vx,vy], w, m: 'wood', fixed, tag, lock, heat, burn, fuel, melt, pid (a portal's pair),
+//            gm (a planet's or black hole's pull: tag 'planet' / 'hole') }
 //   joint: { t:'pin'|'spring'|'rod'|'rope'|'weld', a, b (body index, −1 = background), la:[x,y], lb:[x,y],
 //            ref, motor:{s,t}, lim:[lo,hi], len, hz, z }
 //   water: [x, y, vx, vy, …] for every water particle
@@ -19,6 +20,7 @@ import { createSoft, loadSoft, saveSoft, SOFT } from './soft.js';
 import { Heat, THERMAL, fuelOf } from './heat.js';
 import { Magnetism } from './magnet.js';
 import { Portals } from './portal.js';
+import { Gravitation, planetGm, holeGm } from './gravity.js';
 
 export const SCENE_VERSION = 1;
 
@@ -103,6 +105,12 @@ export function addBody(world, spec) {
     if (!world.portals) world.portals = new Portals(world);
     world.portals.dirty = true;
   }
+  if (b.tag === 'planet' || b.tag === 'hole') {
+    const r = spec.shape.r || 1;
+    b.gm = spec.gm ?? (b.tag === 'hole' ? holeGm(r) : planetGm(r));
+    if (!world.gravitation) world.gravitation = new Gravitation(world);
+    world.gravitation.dirty = true;
+  }
   if (spec.heat) b.heat = spec.heat;
   if (spec.burn) b.burning = true;
   if (spec.fuel !== undefined) b.fuel = spec.fuel;
@@ -110,7 +118,7 @@ export function addBody(world, spec) {
   if (mat.breakable) world.fracture = breakGlass;
   if (THERMAL[b.mat] && !world.heat) world.heat = new Heat(world);
   for (const s of shapesFor(spec.shape)) {
-    b.addFixture(s, { density: mat.density, friction: mat.friction, restitution: mat.restitution, group: spec.grp ?? (spec.tag === 'link' ? -1 : 0), sensor: spec.tag === 'portal' });
+    b.addFixture(s, { density: mat.density, friction: mat.friction, restitution: mat.restitution, group: spec.grp ?? (spec.tag === 'link' ? -1 : 0), sensor: spec.tag === 'portal' || spec.tag === 'hole' });
   }
   if (b.burning) {
     if (b.fuel === null) b.fuel = fuelOf(b);
@@ -213,6 +221,7 @@ export function bodySpec(b) {
   if (b.beam) s.beam = b.beam;
   if (b.tag === 'magnet') s.mag = b.mag;
   if (b.tag === 'portal') s.pid = b.pid;
+  if (b.gm) s.gm = b.gm;
   if (b.heat) s.heat = r4(b.heat);
   if (b.burning) s.burn = true;
   if (b.fuel !== null) s.fuel = r4(b.fuel);

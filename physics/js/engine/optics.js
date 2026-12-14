@@ -6,14 +6,16 @@
 // wavelength (a Cauchy-style term, made a few times stronger than real glass so the rainbow is easy to see),
 // so a prism fans white light out into a spectrum. Everything else absorbs the light.
 //
-// A beam that goes into the front of a linked portal comes out of the other one (portal.js).
+// A beam that goes into the front of a linked portal comes out of the other one (portal.js). Near a black hole
+// a beam bends (gravity.js): it is followed in small steps along its curved path, which is drawn as a polyline.
 //
 // Only arithmetic and Math.sqrt are used, so tracing is deterministic like the rest of the engine; levels can
 // ask whether the beam reaches a sensor.
 
 import { PORTAL } from './portal.js';
+import { lensesOf, lensEntry, lightStep } from './gravity.js';
 
-export const OPTICS = { maxDepth: 28, maxSegments: 700, far: 120, minIntensity: 0.06, eps: 1e-6 };
+export const OPTICS = { maxDepth: 28, maxSegments: 700, maxBend: 1500, far: 120, minIntensity: 0.06, eps: 1e-6 };
 
 // refractive index at 550 nm
 const INDEX = { glass: 1.5, ice: 1.31, jelly: 1.36 };
@@ -90,7 +92,7 @@ const tmpHit = { t: 0, nx: 0, ny: 0 };
 function targets(world) {
   const list = [];
   for (const b of world.bodies) {
-    if (!b.fixtures.length || b.tag === 'jelly' || b.tag === 'portal') continue;
+    if (!b.fixtures.length || b.tag === 'jelly' || b.tag === 'portal' || b.tag === 'hole') continue;
     list.push({ body: b, mat: b.mat, cx: b.cx, cy: b.cy, r: b.extent + 0.01, kind: 'rigid' });
   }
   for (const sb of world.softBodies) {
@@ -114,9 +116,9 @@ function targets(world) {
   return list;
 }
 
-// Nearest surface along the ray; fills hit {t, nx, ny, target}. skip: a body to ignore (the laser itself).
-function nearest(list, px, py, dx, dy, skip, hit) {
-  let best = Infinity, found = null, bnx = 0, bny = 0;
+// Nearest surface along the ray before maxT; fills hit {t, nx, ny, target}. skip: a body to ignore (the laser).
+function nearest(list, px, py, dx, dy, skip, hit, maxT = Infinity) {
+  let best = maxT, found = null, bnx = 0, bny = 0;
   for (const tg of list) {
     if (tg.body === skip) continue;
     // bounding circle: is it near the ray at all, and not behind it?
@@ -182,23 +184,74 @@ export function traceLasers(world) {
   if (portals) portals.update();
   const ends = portals ? portals.active : [];
   const ph = { t: 0, end: null }, mp = {}, md = {};
+  const lenses = lensesOf(world), ray = { x: 0, y: 0, vx: 0, vy: 0 };
+  let stack = null, budget = null;
+  // Follow a beam from (x, y) along (dx, dy) through the black holes' pull, as a polyline, until it falls in,
+  // leaves their reach (then it goes on straight), or is about to meet a surface or a portal (then it goes on
+  // straight from the last point, and the ordinary tracing finds what it meets).
+  const bent = (x, y, dx, dy, I, depth, skip, color, lambda) => {
+    ray.x = x; ray.y = y; ray.vx = dx; ray.vy = dy;
+    const pts = [x, y];
+    let fate = null;
+    for (let n = 0; n < OPTICS.maxBend; n++) {
+      const x0 = ray.x, y0 = ray.y;
+      fate = lightStep(lenses, ray);
+      if (fate === 'in') break;
+      let cx = ray.x - x0, cy = ray.y - y0;
+      const len = Math.sqrt(cx * cx + cy * cy);
+      cx /= len; cy /= len;
+      const any = nearest(list, x0, y0, cx, cy, skip, hit, len);
+      const lim = any ? hit.t + (hit.target.body.type === 2 ? 0 : PORTAL.laserSlack) : len;
+      if (any || (ends.length && portalHit(ends, x0, y0, cx, cy, lim, ph))) {
+        stack.push([x0, y0, cx, cy, I, null, depth + 1, skip, true]);
+        fate = 'hit';
+        break;
+      }
+      pts.push(ray.x, ray.y);
+      skip = null;
+      if (fate === 'out') break;
+    }
+    const k = pts.length;
+    if (k >= 4) {
+      out.segments.push({ x0: pts[0], y0: pts[1], x1: pts[k - 2], y1: pts[k - 1], pts, color, i: I, lambda });
+      budget.n++;
+    }
+    if (fate === 'out' && depth < OPTICS.maxDepth) {
+      const v = Math.sqrt(ray.vx * ray.vx + ray.vy * ray.vy);
+      stack.push([ray.x, ray.y, ray.vx / v, ray.vy / v, I, null, depth + 1, null, false]);
+    }
+  };
   for (const L of lasers) {
     const sp = L.shapeSpec, half = (sp.w || 0.6) / 2;
     const o = L.toWorld(half + 0.02, 0);
     const dx = L.c, dy = L.s;
     const colours = L.beam === 'white' ? SPECTRUM : RED;
     const power = 1 / colours.length;
-    const budget = { n: 0 };
+    budget = { n: 0 };
     for (const [lambda, color] of colours) {
       const intensity = 1;
-      // a stack of rays still to trace: [x, y, dx, dy, intensity, inside target, depth, skip]
-      const stack = [[o.x, o.y, dx, dy, intensity, null, 0, L]];
+      // a stack of rays still to trace: [x, y, dx, dy, intensity, inside target, depth, skip, straight (no
+      // bending before its first surface: the last stretch of a bent beam, which was found to end on one)]
+      stack = [[o.x, o.y, dx, dy, intensity, null, 0, L, false]];
       while (stack.length && budget.n < OPTICS.maxSegments) {
-        const [px, py, rx, ry, I, inside, depth, skip] = stack.pop();
+        const [px, py, rx, ry, I, inside, depth, skip, straight] = stack.pop();
         const any = nearest(list, px, py, rx, ry, skip, hit);
         // a portal in front of the first surface (or on it: the surface a portal sits on doesn't block it)
         const limit = !any ? Infinity : hit.t + (hit.target.body.type === 2 ? 0 : PORTAL.laserSlack);
-        if (ends.length && !inside && portalHit(ends, px, py, rx, ry, limit, ph)) {
+        const port = ends.length && !inside && portalHit(ends, px, py, rx, ry, limit, ph);
+        // a black hole's pull before that: follow the bent path
+        if (lenses.length && !inside && !straight) {
+          const tl = lensEntry(lenses, px, py, rx, ry);
+          if (tl < (port ? ph.t : any ? hit.t : Infinity)) {
+            if (tl > 0) {
+              out.segments.push({ x0: px, y0: py, x1: px + rx * tl, y1: py + ry * tl, color, i: I, lambda });
+              budget.n++;
+            }
+            bent(px + rx * tl, py + ry * tl, rx, ry, I, depth, skip, color, lambda);
+            continue;
+          }
+        }
+        if (port) {
           const e = ph.end, hx = px + rx * ph.t, hy = py + ry * ph.t;
           out.segments.push({ x0: px, y0: py, x1: hx, y1: hy, color, i: I, lambda });
           budget.n++;
@@ -261,18 +314,22 @@ export function traceLasers(world) {
 // Does any part of the light (bright enough) pass through the rectangle {x, y, w, h}?
 export function beamThrough(trace, r, minI = 0.2) {
   const x0 = r.x - r.w / 2, x1 = r.x + r.w / 2, y0 = r.y - r.h / 2, y1 = r.y + r.h / 2;
+  // Liang–Barsky clip of a segment against the rectangle
+  const crosses = (ax, ay, bx, by) => {
+    let t0 = 0, t1 = 1;
+    const dx = bx - ax, dy = by - ay;
+    for (const [p, q] of [[-dx, ax - x0], [dx, x1 - ax], [-dy, ay - y0], [dy, y1 - ay]]) {
+      if (p === 0) { if (q < 0) return false; continue; }
+      const t = q / p;
+      if (p < 0) { if (t > t1) return false; if (t > t0) t0 = t; } else { if (t < t0) return false; if (t < t1) t1 = t; }
+    }
+    return t0 <= t1;
+  };
   for (const s of trace.segments) {
     if (s.i < minI) continue;
-    // Liang–Barsky clip of the segment against the rectangle
-    let t0 = 0, t1 = 1;
-    const dx = s.x1 - s.x0, dy = s.y1 - s.y0;
-    let ok = true;
-    for (const [p, q] of [[-dx, s.x0 - x0], [dx, x1 - s.x0], [-dy, s.y0 - y0], [dy, y1 - s.y0]]) {
-      if (p === 0) { if (q < 0) { ok = false; break; } continue; }
-      const t = q / p;
-      if (p < 0) { if (t > t1) { ok = false; break; } if (t > t0) t0 = t; } else { if (t < t0) { ok = false; break; } if (t < t1) t1 = t; }
-    }
-    if (ok && t0 <= t1) return true;
+    if (s.pts) {
+      for (let k = 0; k + 3 < s.pts.length; k += 2) if (crosses(s.pts[k], s.pts[k + 1], s.pts[k + 2], s.pts[k + 3])) return true;
+    } else if (crosses(s.x0, s.y0, s.x1, s.y1)) return true;
   }
   return false;
 }

@@ -254,6 +254,11 @@ button, input, select { font: inherit; color: inherit; }
 .chip.fixed-toggle .swatch { background: var(--static); }
 .matbar .sep { width: 1px; height: 22px; background: var(--border); margin: 0 4px; flex: none; }
 .matbar.only-fixed [data-mat], .matbar.only-fixed .sep { display: none; }
+.matbar .kind { display: none; }
+.matbar.planet-mode .kind { display: inline-flex; }
+.matbar.planet-mode [data-mat], .matbar.planet-mode .fixed-toggle, .matbar.planet-mode .sep:not(.kind) { display: none; }
+.matbar.planet-mode .sep.kind { display: block; }
+.chip.free-toggle .swatch { background: linear-gradient(135deg, var(--accent-soft), var(--accent)); }
 
 /* ---------- inspector ---------- */
 
@@ -426,13 +431,23 @@ kbd { font: 12px ui-monospace, monospace; border: 1px solid var(--border); borde
 /* ---------- phones ---------- */
 
 /* shorter desktop windows: tighter tools, so all of them fit without scrolling */
-@media (min-width: 761px) and (max-height: 900px) {
+@media (min-width: 761px) and (max-height: 1080px) {
   .toolbar { max-height: calc(100% - 128px); gap: 1px; }
   .tool { height: 40px; gap: 0; font-size: 11px; }
   .tool svg { width: 22px; height: 22px; }
 }
-@media (min-width: 761px) and (max-height: 780px) {
+@media (min-width: 761px) and (max-height: 840px) {
   .tool { height: 35px; font-size: 10px; }
+  .tool svg { width: 20px; height: 20px; }
+}
+@media (min-width: 761px) and (max-height: 750px) {
+  .tool { height: 32px; }
+  .tool svg { width: 18px; height: 18px; }
+}
+/* very short windows: two columns rather than a scrolling strip */
+@media (min-width: 761px) and (max-height: 700px) {
+  .toolbar { display: grid; grid-template-columns: repeat(2, auto); }
+  .tool { height: 36px; }
   .tool svg { width: 20px; height: 20px; }
 }
 

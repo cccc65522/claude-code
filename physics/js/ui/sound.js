@@ -218,6 +218,28 @@ export class Sound {
     this.burst('bandpass', 2400, 2, 0.12, 0.14);
   }
 
+  // Something falling into a black hole: a deep falling tone and a rush of noise. Water: a short low sizzle.
+  gulp(size = 1, drops = false) {
+    if (!this.enabled || !this.ctx || this.ctx.state !== 'running') return;
+    const ctx = this.ctx, now = ctx.currentTime;
+    if (now - (this.lastGulp || 0) < (drops ? 0.15 : 0.06)) return;
+    this.lastGulp = now;
+    if (drops) { this.burst('lowpass', 500, 1, 0.08, 0.18); return; }
+    const o = ctx.createOscillator();
+    o.type = 'sine';
+    const f0 = 180 / Math.min(2.5, Math.max(0.6, size));
+    o.frequency.setValueAtTime(f0, now);
+    o.frequency.exponentialRampToValueAtTime(f0 * 0.22, now + 0.45);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.exponentialRampToValueAtTime(0.3, now + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.5);
+    o.connect(g).connect(this.master);
+    o.start(now);
+    o.stop(now + 0.55);
+    this.burst('lowpass', 900, 1, 0.14, 0.35);
+  }
+
   chime() {
     if (!this.enabled || !this.ctx || this.ctx.state !== 'running') return;
     const ctx = this.ctx, now = ctx.currentTime;

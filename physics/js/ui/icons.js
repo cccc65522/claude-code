@@ -14,6 +14,7 @@ const P = {
   water: '<path d="M12 3c3 4.5 6 7.8 6 11a6 6 0 0 1-12 0c0-3.2 3-6.5 6-11z"/><path d="M9 15a3 3 0 0 0 3 3"/>',
   magnet: '<path d="M6 4v8a6 6 0 0 0 12 0V4"/><path d="M6 4h4v8a2 2 0 0 0 4 0V4h4"/><path d="M6 8h4M14 8h4"/>',
   portal: '<ellipse cx="8" cy="12" rx="3" ry="8"/><ellipse cx="16" cy="12" rx="3" ry="8"/><path d="M2 12h3M19 12h3"/>',
+  planet: '<circle cx="12" cy="12" r="5.5"/><ellipse cx="12" cy="12" rx="10.5" ry="3.6" transform="rotate(-20 12 12)"/><circle cx="10" cy="10.5" r="1.2"/>',
   fire: '<path d="M12 21a6 6 0 0 0 6-6c0-3.5-2.5-5.5-3.5-8.5-.7 2-1.8 3-3 3.5.3-2.5-.5-5-2.5-7 0 4-5 6.5-5 12a6 6 0 0 0 6 6z"/><path d="M12 21a2.5 2.5 0 0 1-2.5-2.5c0-1.8 1.5-2.6 2.5-4.5 1 1.9 2.5 2.7 2.5 4.5A2.5 2.5 0 0 1 12 21z"/>',
   eraser: '<path d="M8 20h12"/><path d="M5 15l9-9a2 2 0 0 1 3 0l2 2a2 2 0 0 1 0 3l-8 8H8z"/><path d="M9 11l5 5"/>',
   bomb: '<circle cx="11" cy="14" r="6"/><path d="M15 9l2-2"/><path d="M18 3l.5 2M21 6l-2 .5M20 3l-1.5 1.5"/>',

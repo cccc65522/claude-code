@@ -5,7 +5,8 @@
 // check it wins, check that doing nothing loses, and check that nudging the solution a little still wins. Because
 // the engine is deterministic across browsers, a solution that passes in Node passes on an iPhone too.
 //
-// tools: which tools are available. limits: {shapes, pins, motors, ropes, springs, welds}.
+// tools: which tools are available. limits: {shapes, pins, motors, ropes, springs, welds, portals, planets}.
+// bounds (optional): the ball leaving this rectangle loses at once (for levels without a floor, like space).
 
 import { SceneBuilder, ropePieces, localOf } from './build.js';
 import { waterBlock } from './fluid.js';
@@ -503,6 +504,30 @@ LEVELS.push({
     const u = user();
     const n = Math.SQRT1_2;
     u.add({ shape: { t: 'box', w: 1.4, h: 0.16 }, x: -1.5 + n * 0.01, y: 1.1 + n * 0.01, a: -Math.PI / 4, m: 'stone', tag: 'portal', pid: 1, fixed: true });
+    return { bodies: u.bodies, joints: [] };
+  }
+});
+
+LEVELS.push({
+  id: 'slingshot',
+  name: '引力弹弓',
+  hint: '这里是失重的太空，小球正往右飘，直直撞向一个黑洞。放一颗星球把它的路拉弯，让它落到右上方的蓝色星球上。星球离小球的路越近，拉得越狠；从中心往外拖可以放大星球。',
+  tools: ['planet'],
+  limits: { planets: 1 },
+  time: 14,
+  view: { x: -1, y: 0, w: 22, h: 12 },
+  bounds: { x: -1, y: 0, w: 36, h: 24 }, // drifting out here means it's gone for good
+  goal: { x: 6, y: 2.5, w: 4.4, h: 4.4 },
+  build() {
+    const b = new SceneBuilder();
+    b.ball(-9, -3, 0.3, { ...BALL, v: [2.5, 0] });
+    b.hole(6, -3.5, 0.25, { ...L, fixed: true });
+    b.planet(6, 2.5, 1.4, 10, { ...L, fixed: true, col: '#4f9de0' }); // home
+    return b.scene({ g: [0, 0] });
+  },
+  solution() {
+    const u = user();
+    u.planet(-5.5, 0.4, 1, 10, { fixed: true });
     return { bodies: u.bodies, joints: [] };
   }
 });

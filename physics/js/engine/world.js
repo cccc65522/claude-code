@@ -98,6 +98,7 @@ export class Body {
     this.awake = this.type === DYNAMIC && def.awake !== false;
     this.sleepTime = 0;
     this.noSleep = 0;
+    this.gm = 0; // a planet's or black hole's pull (gravity.js)
     this.userData = def.userData ?? null;
     // heat (see heat.js): level, on fire, seconds of burning left (null: not lit yet), ice melted so far
     this.heat = 0; this.burning = false; this.fuel = null; this.melt = 0;
@@ -175,6 +176,7 @@ export class Body {
       this.world.moveProxy(f, 0, 0);
     }
     if (this.world.magnetism) this.world.magnetism.dirty = true;
+    if (this.world.gravitation && this.gm) this.world.gravitation.dirty = true;
     this.world.wake(this);
     this.world.wakeNeighbours(this);
   }
@@ -191,6 +193,7 @@ export class Body {
     this.awake = t === DYNAMIC;
     this.sleepTime = 0;
     if (this.world.magnetism) this.world.magnetism.dirty = true;
+    if (this.world.gravitation && this.gm) this.world.gravitation.dirty = true;
   }
 
   applyImpulse(ix, iy, px = this.cx, py = this.cy) {
@@ -280,6 +283,7 @@ export class World {
     this.heat = null; // fire, melting ice (heat.js), created by scene.js when something can burn or melt
     this.magnetism = null; // magnets (magnet.js), created by scene.js when there is a magnet
     this.portals = null; // portals (portal.js), created by scene.js when there is a portal
+    this.gravitation = null; // planets and black holes (gravity.js), created by scene.js when there is one
     this.ground = new Body(this, { type: 'static' });
     this.ground.id = 0;
     this.stats = { contacts: 0, awake: 0, ms: 0 };
@@ -306,6 +310,7 @@ export class World {
     if (b.soft) b.soft.remove(b);
     if (this.magnetism) this.magnetism.dirty = true;
     if (this.portals && b.tag === 'portal') this.portals.dirty = true;
+    if (this.gravitation && b.gm) this.gravitation.dirty = true;
     b.world = null;
   }
 
@@ -548,10 +553,12 @@ export class World {
     this.updateContacts(dt);
     for (const sb of this.softBodies) sb.apply(dt);
     if (this.magnetism) this.magnetism.apply();
+    if (this.gravitation) this.gravitation.apply();
     this.solve(dt);
     if (this.fracture) this.fracture(this);
     this.fluid.step(dt);
     if (this.heat) this.heat.step(dt);
+    if (this.gravitation) this.gravitation.swallow();
     this.updatePairs();
     this.time += dt;
     this.stepCount++;
@@ -593,7 +600,9 @@ export class World {
     for (const j of joints) j.prepare(ctx);
     this.prepareContacts(contacts, ctx);
 
+    const grav = this.gravitation;
     for (let sub = 0; sub < substeps; sub++) {
+      if (grav) grav.kick(bodies, h);
       for (const b of bodies) {
         const damp = 1 / (1 + h * b.linearDamping);
         b.vx = (b.vx + h * (b.invMass * b.fx + gx * b.gravityScale)) * damp;

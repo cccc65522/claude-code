@@ -83,7 +83,7 @@ export const bodyCount = page => page.evaluate(() => window.__zw.app.world.bodie
 export const jointCount = page => page.evaluate(() => window.__zw.app.world.joints.length);
 export const lastBody = page => page.evaluate(() => {
   const b = window.__zw.app.world.bodies.at(-1);
-  return { x: b.x, y: b.y, angle: b.angle, shape: b.shapeSpec.t, mat: b.mat, fixed: b.isStatic, awake: b.awake };
+  return { x: b.x, y: b.y, angle: b.angle, shape: b.shapeSpec.t, mat: b.mat, fixed: b.isStatic, awake: b.awake, tag: b.tag };
 });
 
 // Run the simulation for n fixed steps without waiting for real time.

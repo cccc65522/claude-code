@@ -5,7 +5,7 @@ import { runLevel, levelScene, usage, placementProblem, LevelRun } from '../../j
 import { buildWorld, saveScene } from '../../js/engine/scene.js';
 import { DEMOS } from '../../js/engine/demos.js';
 
-const TOOL_FOR = { pins: 'pin', motors: 'motor', ropes: 'rope', springs: 'spring', welds: 'weld', portals: 'portal' };
+const TOOL_FOR = { pins: 'pin', motors: 'motor', ropes: 'rope', springs: 'spring', welds: 'weld', portals: 'portal', planets: 'planet' };
 
 const shift = (user, dx, dy) => ({
   bodies: user.bodies.map(b => ({ ...b, x: Math.round((b.x + dx) * 1e4) / 1e4, y: Math.round((b.y + dy) * 1e4) / 1e4 })),
@@ -49,7 +49,7 @@ for (const level of allLevels()) {
     for (const b of world.bodies) {
       if (b.locked || b.tag === 'link') continue;
       assert.equal(placementProblem(world, b, level), null, `shape at (${b.x}, ${b.y})`);
-      assert.ok(!b.isStatic || level.allowFixed || b.tag === 'portal', 'player shapes are only fixed where the level allows it (portals always are)');
+      assert.ok(!b.isStatic || level.allowFixed || ['portal', 'planet', 'hole'].includes(b.tag), 'player shapes are only fixed where the level allows it (portals and planets always are)');
     }
     // every rope or joint end on the player's shapes sits inside both bodies, as the tools require
     for (const j of world.joints) {

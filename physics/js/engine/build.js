@@ -3,6 +3,7 @@
 
 import { cosSin } from './math.js';
 import { waterBlock } from './fluid.js';
+import { planetGm, holeGm } from './gravity.js';
 
 const r4 = x => Math.round(x * 1e4) / 1e4;
 const sq = x => x * x;
@@ -103,6 +104,16 @@ export class SceneBuilder {
   // A portal at (x, y) facing angle a + 90° (a = 0: facing up), linked to the other portal with the same pid.
   portal(x, y, a, pid, w = 1.4, opt = {}) {
     return this.add({ shape: { t: 'box', w, h: 0.16 }, x, y, a, m: 'stone', tag: 'portal', pid, fixed: true, ...extra(opt) });
+  }
+
+  // A planet of radius r whose pull at its surface is g (m/s²); opt.v sets it moving.
+  planet(x, y, r, g = 10, opt = {}) {
+    return this.add({ shape: { t: 'circle', r }, x, y, a: opt.a || 0, m: opt.m || 'stone', tag: 'planet', gm: planetGm(r, g), ...extra(opt) });
+  }
+
+  // A black hole with horizon radius r.
+  hole(x, y, r, opt = {}) {
+    return this.add({ shape: { t: 'circle', r }, x, y, a: 0, m: 'stone', tag: 'hole', gm: holeGm(r), ...extra(opt) });
   }
 
   // Thick polyline from world points.

@@ -629,3 +629,52 @@ test('portals: open one on the floor and one in the air, a ball dropped in flies
   await expect(page.getByRole('dialog', { name: '过关：穿墙' })).toBeVisible({ timeout: 15000 });
   expectNoProblems(problems);
 });
+
+test('planets: weightless, a ball falls toward a planet; collapse it into a black hole that swallows the ball; the 黑洞 chip; level 引力弹弓', async ({ page }) => {
+  const problems = trackErrors(page);
+  await open(page);
+  await setView(page, VIEW);
+  await page.locator('[data-cmd="menu"]').click();
+  await page.getByRole('menuitemcheckbox', { name: '失重（太空）' }).click();
+  expect(await page.evaluate(() => [window.__zw.app.world.gravity.x, window.__zw.app.world.gravity.y])).toEqual([0, 0]);
+  await page.keyboard.press('Escape');
+  await tool(page, 'planet');
+  await click(page, 0, 4);
+  await expect(page.locator('#toast')).toContainText('星球');
+  const planet = await lastBody(page);
+  expect(planet.tag).toBe('planet');
+  await tool(page, 'circle');
+  await click(page, 3, 4);
+  await page.locator('#play').click();
+  // nothing pulls it down any more, but the planet pulls it sideways
+  await page.waitForFunction(() => { const b = window.__zw.app.world.bodies.find(b => b.shapeSpec.t === 'circle' && b.tag !== 'planet'); return b.x < 2.4 && Math.abs(b.y - 4) < 0.05; }, null, { timeout: 8000 });
+  await page.locator('[data-cmd="reset"]').click();
+  // select the planet and collapse it
+  await tool(page, 'hand');
+  await click(page, 0, 4);
+  await expect(page.locator('#inspector h3')).toContainText('星球');
+  await page.locator('#inspector button', { hasText: '坍缩成黑洞' }).click();
+  await expect(page.locator('#inspector h3')).toContainText('黑洞');
+  expect(await page.evaluate(() => window.__zw.app.world.bodies.filter(b => b.tag === 'hole').length)).toBe(1);
+  await page.locator('#play').click();
+  await page.waitForFunction(() => !window.__zw.app.world.bodies.some(b => b.shapeSpec.t === 'circle' && b.tag !== 'hole'), null, { timeout: 8000 });
+  await page.locator('[data-cmd="reset"]').click();
+  // the 黑洞 chip in the bar above the canvas makes the next one a black hole
+  await tool(page, 'planet');
+  await page.locator('#matbar [data-kind="hole"]').click();
+  await click(page, -5, 6);
+  expect((await lastBody(page)).tag).toBe('hole');
+  await expect(page.locator('#toast')).toContainText('黑洞');
+
+  // level 引力弹弓: one planet bends the drifting ball onto the blue planet
+  await page.goto('/?fresh&level=slingshot');
+  await page.waitForFunction(() => window.__zw && window.__zw.app.levelMode);
+  await tool(page, 'planet');
+  await click(page, -5.5, 0.4);
+  await expect(page.locator('#hud-usage')).toContainText('星球 1/1');
+  await page.locator('#play').click();
+  const win = page.getByRole('dialog', { name: '过关：引力弹弓' });
+  await expect(win).toBeVisible({ timeout: 15000 });
+  await expect(win).toContainText('1 颗星球');
+  expectNoProblems(problems);
+});

@@ -1,7 +1,7 @@
 // 造物 promises that a scene simulates bit-for-bit the same in every browser (its engine only uses operations
 // whose results the JavaScript spec pins down exactly, and computes its own sines and cosines). Its own tests
 // compare Chromium with Node; this runs the same scenes — rigid bodies, water, breaking glass, jelly, laser light,
-// fire and melting ice, magnets, explosions, portals, and every level's reference answer — in WebKit (Safari's JavaScriptCore) and compares the state fingerprints
+// fire and melting ice, magnets, explosions, portals, planets and black holes (with light bent round them), and every level's reference answer — in WebKit (Safari's JavaScriptCore) and compares the state fingerprints
 // (and the traced light) with Node.
 import { test, expect } from '@playwright/test';
 import { buildWorld } from '../physics/js/engine/scene.js';
@@ -11,13 +11,13 @@ import { LevelRun, levelScene, canonical } from '../physics/js/engine/level-run.
 import { traceLasers } from '../physics/js/engine/optics.js';
 
 // demo id, steps
-const SCENES = [['mixer', 240], ['ragdolls', 180], ['dam', 120], ['glass', 90], ['jelly', 150], ['prism', 1], ['lightshow', 120], ['fire', 300], ['magnets', 240], ['demolition', 240], ['portals', 240]];
+const SCENES = [['mixer', 240], ['ragdolls', 180], ['dam', 120], ['glass', 90], ['jelly', 150], ['prism', 1], ['lightshow', 120], ['fire', 300], ['magnets', 240], ['demolition', 240], ['portals', 240], ['space', 240], ['blackhole', 240]];
 
 function inNode() {
   const scenes = SCENES.map(([id, n]) => {
     const w = buildWorld(demo(id).build());
     for (let i = 0; i < n; i++) w.step(1 / 60);
-    return [w.fingerprint(), JSON.stringify(traceLasers(w).segments.map(t => [t.x0, t.y0, t.x1, t.y1, t.i]))];
+    return [w.fingerprint(), JSON.stringify(traceLasers(w).segments.map(t => [t.x0, t.y0, t.x1, t.y1, t.i, t.pts || null]))];
   });
   const levels = allLevels().map(l => {
     const r = new LevelRun(l, canonical(levelScene(l, l.solution()))).run();
@@ -39,7 +39,7 @@ test('造物 simulates bit-for-bit the same in Safari’s engine as in Node', as
     const fingerprints = scenes.map(([id, n]) => {
       const w = buildWorld(demo(id).build());
       for (let i = 0; i < n; i++) w.step(1 / 60);
-      return [w.fingerprint(), JSON.stringify(traceLasers(w).segments.map(t => [t.x0, t.y0, t.x1, t.y1, t.i]))];
+      return [w.fingerprint(), JSON.stringify(traceLasers(w).segments.map(t => [t.x0, t.y0, t.x1, t.y1, t.i, t.pts || null]))];
     });
     const levels = allLevels().map(l => {
       const r = new LevelRun(l, canonical(levelScene(l, l.solution()))).run();

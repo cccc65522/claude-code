@@ -5,6 +5,7 @@ import { material } from '../engine/materials.js';
 import { fuelOf, THERMAL } from '../engine/heat.js';
 import { Magnetism, isMagnet, polesOf } from '../engine/magnet.js';
 import { passable, portalColor } from '../engine/portal.js';
+import { isHole, radiusOf, GRAVITY } from '../engine/gravity.js';
 
 const TAU = Math.PI * 2;
 
@@ -62,6 +63,33 @@ function blob(color) {
   g.fillRect(0, 0, 64, 64);
   sprites.set(color, c);
   return c;
+}
+
+// How planets of each material look: the colour of their air and what is on their surface.
+const PLANET_LOOK = {
+  stone: { air: '#9fd3ff', marks: 'craters' },
+  wood: { air: '#ffd9a0', marks: 'bands' },
+  rubber: { air: '#ffb0a0', marks: 'bands' },
+  ice: { air: '#c8f1ff', marks: 'caps' },
+  metal: { air: '#d7e2f0', marks: 'rings' },
+  tnt: { air: '#ffb38a', marks: 'craters' }
+};
+
+// Where the background grid is drawn, pulled into the dip that a planet or black hole makes (only for show):
+// a point at distance r from the centre is drawn δ(r) nearer to it. r − δ(r) still grows with r, so the grid
+// never folds over.
+function wellsOf(world, alpha) {
+  const out = [];
+  if (!world.gravitation) return out;
+  for (const b of world.bodies) {
+    if (!b.gm || (b.tag !== 'planet' && b.tag !== 'hole')) continue;
+    const r = radiusOf(b), hole = b.tag === 'hole';
+    out.push({
+      x: b.px + (b.x - b.px) * alpha, y: b.py + (b.y - b.py) * alpha,
+      k: hole ? 1.2 * r * r : 0.3 * r * r, c: hole ? 0.3 * r : 0.2 * r, R: hole ? r * GRAVITY.lens : r * 5
+    });
+  }
+  return out;
 }
 
 function polyBounds(pts) {
@@ -149,6 +177,7 @@ export class Renderer {
     const mat = material(b.mat);
     const glass = mat.breakable === true;
     if (b.tag === 'magnet') { this.drawMagnet(b, spec, px, highlight); return; }
+    if (b.tag === 'planet' && spec.t === 'circle') { this.drawPlanet(b, spec, px, highlight, alpha); return; }
     // fixed things are drawn in the ground colour, except glass, which should always look like glass
     let fill = b.isStatic && !glass ? th.static : b.color || mat.color;
     let edge = b.isStatic && !glass ? th.staticEdge : this.edgeColor(b);
@@ -524,6 +553,211 @@ export class Renderer {
     ctx.globalAlpha = 1;
   }
 
+  // A planet: its material's colour with surface marks that turn with it, in a thin glowing atmosphere, lit from
+  // the top left. Selected, it also shows how far its pull reaches (the circle where it pulls with 1 m/s²).
+  drawPlanet(b, spec, px, highlight, alpha) {
+    const ctx = this.ctx, mat = material(b.mat), r = spec.r;
+    const base = b.color || mat.color, look = PLANET_LOOK[b.mat] || PLANET_LOOK.stone;
+    const air = ctx.createRadialGradient(0, 0, r * 0.96, 0, 0, r * 1.3);
+    air.addColorStop(0, look.air + (this.theme.dark ? '99' : 'cc'));
+    air.addColorStop(1, look.air + '00');
+    ctx.fillStyle = air;
+    ctx.beginPath(); ctx.arc(0, 0, r * 1.3, 0, TAU); ctx.fill();
+    ctx.beginPath(); ctx.arc(0, 0, r, 0, TAU);
+    ctx.fillStyle = base;
+    ctx.fill();
+    ctx.save();
+    ctx.clip();
+    // surface marks from a little generator seeded by the body id (only for looks)
+    let seed = (b.id * 7919) % 233280;
+    const rnd = () => (seed = (seed * 9301 + 49297) % 233280) / 233280;
+    if (look.marks === 'craters') {
+      for (let i = 0; i < 8; i++) {
+        const a = rnd() * TAU, d = Math.sqrt(rnd()) * r * 0.85, cr = r * (0.07 + rnd() * 0.15);
+        const x = Math.cos(a) * d, y = Math.sin(a) * d;
+        ctx.beginPath(); ctx.arc(x, y, cr, 0, TAU);
+        ctx.fillStyle = shade(base, 0.84); ctx.fill();
+        ctx.beginPath(); ctx.arc(x + cr * 0.18, y - cr * 0.18, cr * 0.75, 0, TAU);
+        ctx.fillStyle = shade(base, 0.72); ctx.globalAlpha = 0.55; ctx.fill(); ctx.globalAlpha = 1;
+      }
+    } else if (look.marks === 'bands') {
+      for (let i = 0; i < 7; i++) {
+        const y = -r + (i + 0.3 + rnd() * 0.4) * (2 * r / 7), hb = r * (0.06 + rnd() * 0.12);
+        ctx.fillStyle = i % 2 ? shade(base, 0.8) : '#ffffff';
+        ctx.globalAlpha = i % 2 ? 0.7 : 0.22;
+        ctx.beginPath();
+        ctx.moveTo(-r, y - hb);
+        for (let k = 0; k <= 8; k++) ctx.lineTo(-r + k * r / 4, y - hb + Math.sin(k * 1.3 + i) * hb * 0.35);
+        ctx.lineTo(r, y + hb);
+        for (let k = 8; k >= 0; k--) ctx.lineTo(-r + k * r / 4, y + hb + Math.sin(k * 1.1 + i * 2) * hb * 0.35);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    } else if (look.marks === 'caps') {
+      ctx.fillStyle = '#ffffff';
+      ctx.globalAlpha = 0.85;
+      ctx.beginPath(); ctx.ellipse(0, r * 0.95, r * 0.75, r * 0.32, 0, 0, TAU); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(r * 0.1, -r * 0.97, r * 0.6, r * 0.25, 0, 0, TAU); ctx.fill();
+      ctx.globalAlpha = 0.35;
+      for (let i = 0; i < 4; i++) { ctx.beginPath(); ctx.arc((rnd() - 0.5) * r, (rnd() - 0.5) * r, r * (0.1 + rnd() * 0.12), 0, TAU); ctx.fill(); }
+      ctx.globalAlpha = 1;
+    } else {
+      ctx.strokeStyle = shade(base, 0.7);
+      ctx.lineWidth = Math.max(px, r * 0.03);
+      for (let i = 1; i <= 3; i++) { ctx.beginPath(); ctx.arc(0, 0, r * i / 4, 0, TAU); ctx.stroke(); }
+      ctx.beginPath(); ctx.moveTo(-r, 0); ctx.lineTo(r, 0); ctx.moveTo(0, -r); ctx.lineTo(0, r); ctx.stroke();
+    }
+    ctx.restore();
+    ctx.beginPath(); ctx.arc(0, 0, r, 0, TAU);
+    ctx.strokeStyle = this.edgeColor(b);
+    ctx.lineWidth = Math.min(1.6 * px, 0.08);
+    ctx.stroke();
+    if (!this.warp) {
+      // light and shade that don't turn with it
+      const x = b.px + (b.x - b.px) * alpha, y = b.py + (b.y - b.py) * alpha;
+      this.worldTransform();
+      const g = ctx.createRadialGradient(x - r * 0.4, y + r * 0.4, r * 0.05, x, y, r * 1.02);
+      g.addColorStop(0, 'rgba(255,255,255,0.3)');
+      g.addColorStop(0.45, 'rgba(255,255,255,0)');
+      g.addColorStop(0.8, 'rgba(0,0,0,0.14)');
+      g.addColorStop(1, 'rgba(0,0,0,0.42)');
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill();
+      if (highlight) {
+        ctx.strokeStyle = this.theme.accent;
+        ctx.lineWidth = 3 * px;
+        ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.stroke();
+        const reach = Math.sqrt(b.gm);
+        if (reach > r * 1.2) {
+          ctx.lineWidth = 1.5 * px;
+          ctx.globalAlpha = 0.6;
+          ctx.setLineDash([6 * px, 6 * px]);
+          ctx.beginPath(); ctx.arc(x, y, reach, 0, TAU); ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.globalAlpha = 1;
+        }
+      }
+    } else if (highlight) this.highlightPath(spec, px, b);
+  }
+
+  // A black hole: the horizon (black: nothing comes back out), a thin bright ring of light just outside it, and
+  // hot gas swirling in, faster the closer it is (as orbits are: ω ∝ r^−1.5). Drawn over what moves, so what
+  // falls in disappears behind the horizon.
+  drawHole(b, alpha, now, selected) {
+    const ctx = this.ctx, r = radiusOf(b), px = 1 / this.camera.scale;
+    const x = b.px + (b.x - b.px) * alpha, y = b.py + (b.y - b.py) * alpha;
+    this.worldTransform();
+    const g = ctx.createRadialGradient(x, y, r, x, y, r * 3.2);
+    g.addColorStop(0, 'rgba(255,196,110,0.9)');
+    g.addColorStop(0.15, 'rgba(255,128,48,0.5)');
+    g.addColorStop(0.45, 'rgba(214,64,150,0.14)');
+    g.addColorStop(1, 'rgba(110,40,170,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(x, y, r * 3.2, 0, TAU); ctx.fill();
+    ctx.lineCap = 'round';
+    for (let i = 0; i < 16; i++) {
+      const u = (i * 0.618034) % 1, k = 1.1 + u * 1.5;
+      const spin = 2.4 / (k * Math.sqrt(k));
+      const a0 = i * 2.39996 + now * 0.0011 * spin, len = 0.5 + ((i * 0.377) % 1) * 1.3;
+      ctx.beginPath();
+      ctx.arc(x, y, r * k, a0, a0 + len);
+      ctx.strokeStyle = i % 3 ? '#ffae42' : '#fff3cf';
+      ctx.globalAlpha = 0.2 + 0.6 * (1 - u);
+      ctx.lineWidth = Math.max(1.2 * px, r * (0.035 + 0.05 * (1 - u)));
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 0.95;
+    ctx.beginPath(); ctx.arc(x, y, r * 1.045, 0, TAU);
+    ctx.strokeStyle = '#fff6dc';
+    ctx.lineWidth = Math.max(1.6 * px, r * 0.06);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+    ctx.beginPath(); ctx.arc(x, y, r, 0, TAU);
+    ctx.fillStyle = '#000000';
+    ctx.fill();
+    if (selected) {
+      ctx.strokeStyle = this.theme.accent;
+      ctx.lineWidth = 2 * px;
+      ctx.setLineDash([5 * px, 4 * px]);
+      ctx.beginPath(); ctx.arc(x, y, r * 1.35 + 4 * px, 0, TAU); ctx.stroke();
+      ctx.setLineDash([]);
+    }
+  }
+
+  // Fading paths behind things that move under planets' pull, so orbits show (only for looks).
+  updateTrails(world, alpha) {
+    const trails = this.trails || (this.trails = new Map());
+    const on = world.gravitation && world.gravitation.list.length;
+    if (!on) { if (trails.size) trails.clear(); return; }
+    const stamp = (this.trailStamp = (this.trailStamp || 0) + 1);
+    for (const b of world.bodies) {
+      if (b.type !== 2 || b.tag === 'jelly' || b.tag === 'link' || !b.fixtures.length) continue;
+      let t = trails.get(b);
+      if (!b.awake) { if (t) t.stamp = stamp; continue; }
+      const x = b.px + (b.x - b.px) * alpha + (b.cx - b.x), y = b.py + (b.y - b.py) * alpha + (b.cy - b.y);
+      if (!t) { if (trails.size >= 80) continue; t = { pts: [], stamp }; trails.set(b, t); }
+      t.stamp = stamp;
+      const n = t.pts.length;
+      if (n) {
+        const dx = x - t.pts[n - 2], dy = y - t.pts[n - 1], d2 = dx * dx + dy * dy;
+        if (d2 > 9) t.pts.length = 0; // went through a portal
+        else if (d2 < 0.0025) continue;
+      }
+      t.pts.push(x, y);
+      if (t.pts.length > 240) t.pts.splice(0, 2);
+    }
+    for (const [b, t] of trails) if (t.stamp !== stamp || !b.world) trails.delete(b);
+  }
+
+  drawTrails() {
+    if (!this.trails || !this.trails.size) return;
+    const ctx = this.ctx, cam = this.camera;
+    this.screenTransform();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 2;
+    for (const [b, t] of this.trails) {
+      const p = t.pts, n = p.length / 2;
+      if (n < 3) continue;
+      ctx.strokeStyle = b.tag === 'planet' ? (PLANET_LOOK[b.mat] || PLANET_LOOK.stone).air : b.color || material(b.mat).color;
+      // in pieces, fading towards the old end
+      const parts = 6;
+      for (let k = 0; k < parts; k++) {
+        const i0 = Math.floor(k * (n - 1) / parts), i1 = Math.floor((k + 1) * (n - 1) / parts);
+        if (i1 <= i0) continue;
+        ctx.globalAlpha = 0.08 + 0.55 * (k + 1) / parts;
+        ctx.beginPath();
+        for (let i = i0; i <= i1; i++) {
+          const s = cam.toScreen(p[2 * i], p[2 * i + 1]);
+          if (i === i0) ctx.moveTo(s.x, s.y); else ctx.lineTo(s.x, s.y);
+        }
+        ctx.stroke();
+      }
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  // Something falling into a black hole: stretched along the way in and squeezed across it, spinning, glowing,
+  // shrinking to nothing at the centre.
+  drawSwallow(e, t) {
+    const ctx = this.ctx, b = e.body;
+    const ease = t * t, hx = e.hole.x, hy = e.hole.y;
+    const x = e.x + (hx - e.x) * ease, y = e.y + (hy - e.y) * ease;
+    const dir = Math.atan2(hy - e.y, hx - e.x);
+    ctx.save();
+    this.worldTransform();
+    ctx.translate(x, y);
+    ctx.rotate(dir);
+    ctx.scale((1 + 2.5 * t) * (1 - t) + 1e-3, (1 - t) * (1 - t) + 1e-3);
+    ctx.rotate(e.a + t * 6 - dir);
+    this.shapePath(b.shapeSpec);
+    ctx.globalAlpha = 1 - t * 0.5;
+    const color = t > 0.35 ? '#ffb347' : b.color || material(b.mat).color;
+    if (b.shapeSpec.t === 'line') { ctx.strokeStyle = color; ctx.lineWidth = b.shapeSpec.w; ctx.stroke(); } else { ctx.fillStyle = color; ctx.fill(); }
+    ctx.restore();
+    ctx.globalAlpha = 1;
+  }
+
   screenTransform() {
     this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
   }
@@ -650,8 +884,17 @@ export class Renderer {
     }
     for (const pass of [0, 1]) {
       for (const s of segs) {
-        const a = cam.toScreen(s.x0, s.y0), b = cam.toScreen(s.x1, s.y1);
-        ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y);
+        ctx.beginPath();
+        if (s.pts) {
+          ctx.lineJoin = 'round';
+          for (let k = 0; k < s.pts.length; k += 2) {
+            const p = cam.toScreen(s.pts[k], s.pts[k + 1]);
+            if (k) ctx.lineTo(p.x, p.y); else ctx.moveTo(p.x, p.y);
+          }
+        } else {
+          const a = cam.toScreen(s.x0, s.y0), b = cam.toScreen(s.x1, s.y1);
+          ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y);
+        }
         if (s.white && !this.theme.dark) {
           // white light on a light page: a warm glow and a dark-edged white core, so it still shows
           if (!pass) { ctx.strokeStyle = '#f0b93e'; ctx.globalAlpha = 0.35 * s.i; ctx.lineWidth = 8; ctx.stroke(); continue; }
@@ -758,24 +1001,54 @@ export class Renderer {
     ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, TAU); ctx.fill();
   }
 
-  drawGrid() {
+  drawGrid(wells = []) {
     const ctx = this.ctx, cam = this.camera, th = this.theme;
     const { minX, minY, maxX, maxY } = cam.bounds();
     let step = 1;
     while (step * cam.scale < 14) step *= 5;
     const major = step * 5;
     ctx.lineWidth = 1;
+    const near = [];
+    for (const w of wells) if (w.x + w.R > minX && w.x - w.R < maxX && w.y + w.R > minY && w.y - w.R < maxY) near.push(w);
+    // a grid line through a dip: a polyline, its points pulled in
+    const P = { x: 0, y: 0 };
+    const pull = (x, y) => {
+      P.x = x; P.y = y;
+      for (const w of near) {
+        const dx = x - w.x, dy = y - w.y, r = Math.sqrt(dx * dx + dy * dy);
+        if (r >= w.R || r < 1e-6) continue;
+        const f = 1 - (r * r) / (w.R * w.R), d = w.k / (r + w.c) * f * f;
+        P.x -= dx / r * Math.min(d, r); P.y -= dy / r * Math.min(d, r);
+      }
+      return cam.toScreen(P.x, P.y);
+    };
+    const bent = (x0, y0, x1, y1) => {
+      for (const w of near) {
+        // does the line pass through this dip?
+        const vx = x1 - x0, vy = y1 - y0, l2 = vx * vx + vy * vy;
+        const t = Math.max(0, Math.min(1, ((w.x - x0) * vx + (w.y - y0) * vy) / l2));
+        const qx = x0 + vx * t - w.x, qy = y0 + vy * t - w.y;
+        if (qx * qx + qy * qy < w.R * w.R) return true;
+      }
+      return false;
+    };
+    const line = (x0, y0, x1, y1) => {
+      if (!near.length || !bent(x0, y0, x1, y1)) {
+        const a = cam.toScreen(x0, y0), b = cam.toScreen(x1, y1);
+        if (x0 === x1) { const sx = Math.round(a.x) + 0.5; ctx.moveTo(sx, 0); ctx.lineTo(sx, cam.height); } else { const sy = Math.round(a.y) + 0.5; ctx.moveTo(0, sy); ctx.lineTo(cam.width, sy); }
+        return;
+      }
+      const n = Math.max(8, Math.ceil(Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0)) * cam.scale / 5));
+      for (let i = 0; i <= n; i++) {
+        const t = i / n, p = pull(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t);
+        if (i) ctx.lineTo(p.x, p.y); else ctx.moveTo(p.x, p.y);
+      }
+    };
     for (const [s, color] of [[step, th.grid], [major, th.gridMajor]]) {
       ctx.strokeStyle = color;
       ctx.beginPath();
-      for (let x = Math.ceil(minX / s) * s; x <= maxX; x += s) {
-        const sx = Math.round(cam.toScreen(x, 0).x) + 0.5;
-        ctx.moveTo(sx, 0); ctx.lineTo(sx, cam.height);
-      }
-      for (let y = Math.ceil(minY / s) * s; y <= maxY; y += s) {
-        const sy = Math.round(cam.toScreen(0, y).y) + 0.5;
-        ctx.moveTo(0, sy); ctx.lineTo(cam.width, sy);
-      }
+      for (let x = Math.ceil(minX / s) * s; x <= maxX; x += s) line(x, minY, x, maxY);
+      for (let y = Math.ceil(minY / s) * s; y <= maxY; y += s) line(minX, y, maxX, y);
       ctx.stroke();
     }
   }
@@ -818,6 +1091,35 @@ export class Renderer {
       ctx.setLineDash([]);
       this.star(r.x + r.w / 2, r.y + r.h / 2, Math.min(r.w, r.h) * 0.22, th.goal);
       ctx.globalAlpha = 1;
+    }
+  }
+
+  // Before a level starts: an arrow on a ball that is already moving (in space it drifts from the start).
+  drawLaunch(world, time) {
+    const ctx = this.ctx, cam = this.camera;
+    for (const b of world.bodies) {
+      const v = Math.hypot(b.vx, b.vy);
+      if (b.tag !== 'ball' || v < 0.05) continue;
+      const ux = b.vx / v, uy = b.vy / v, r = radiusOf(b);
+      const len = Math.max(0.7, Math.min(2.4, v * 0.55));
+      const a = cam.toScreen(b.x + ux * (r + 0.12), b.y + uy * (r + 0.12)), e = cam.toScreen(b.x + ux * (r + 0.12 + len), b.y + uy * (r + 0.12 + len));
+      const dx = e.x - a.x, dy = e.y - a.y, n = Math.hypot(dx, dy) || 1, hx = dx / n, hy = dy / n;
+      const head = Math.max(7, Math.min(14, cam.scale * 0.28));
+      ctx.save();
+      ctx.strokeStyle = ctx.fillStyle = this.theme.accent;
+      ctx.globalAlpha = 0.65 + 0.25 * Math.sin(time * 4);
+      ctx.lineWidth = Math.max(2, Math.min(4, cam.scale * 0.06));
+      ctx.lineCap = 'round';
+      ctx.setLineDash([7, 6]);
+      ctx.lineDashOffset = -time * 24;
+      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(e.x - hx * head * 0.8, e.y - hy * head * 0.8); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.moveTo(e.x, e.y);
+      ctx.lineTo(e.x - hx * head - hy * head * 0.55, e.y - hy * head + hx * head * 0.55);
+      ctx.lineTo(e.x - hx * head + hy * head * 0.55, e.y - hy * head - hx * head * 0.55);
+      ctx.closePath(); ctx.fill();
+      ctx.restore();
     }
   }
 
@@ -1066,6 +1368,15 @@ export class Renderer {
           ctx.fill();
         }
         ctx.restore();
+      } else if (e.kind === 'swallow') {
+        this.drawSwallow(e, t);
+      } else if (e.kind === 'gulp') {
+        // a flash on the horizon where water fell in
+        const k = cam.scale;
+        ctx.globalAlpha = 0.7 * (1 - t);
+        ctx.strokeStyle = '#ffe6a8';
+        ctx.lineWidth = 3 * (1 - t) + 1;
+        ctx.beginPath(); ctx.arc(c.x, c.y, e.r * k * (1.05 + 0.4 * t), 0, TAU); ctx.stroke();
       } else if (e.kind === 'win') {
         for (let i = 0; i < 24; i++) {
           const a = i / 24 * TAU, d = 20 + 160 * t;
@@ -1242,9 +1553,11 @@ export class Renderer {
     this.screenTransform();
     ctx.fillStyle = th.bg;
     ctx.fillRect(0, 0, this.camera.width, this.camera.height);
-    this.drawGrid();
+    this.drawGrid(world.gravitation ? wellsOf(world, alpha) : []);
     if (level) this.drawLevel(level, time);
     const view = this.camera.bounds();
+    this.updateTrails(world, alpha);
+    this.drawTrails();
     if (world.magnetism && this.showField !== false) this.drawField(world, view);
     const pad = 2;
     if (world.portals) world.portals.update();
@@ -1261,7 +1574,7 @@ export class Renderer {
     for (let pass = 0; pass < order.length; pass++) {
       if (pass === 1) for (const e of portals.ends) this.drawPortal(e, now, true, false);
       for (const b of world.bodies) {
-        if (!order[pass](b) || (b.tag === 'jelly' && b.soft) || !visible(b)) continue; // jelly: drawn with its soft body
+        if (!order[pass](b) || (b.tag === 'jelly' && b.soft) || b.tag === 'hole' || !visible(b)) continue; // jelly: drawn with its soft body
         const e = this.portalOf(b, ends);
         if (e) this.drawThrough(b, e, b.awake ? alpha : 1, selection && selection.body === b);
         else this.drawBody(b, b.awake ? alpha : 1, selection && selection.body === b);
@@ -1271,7 +1584,12 @@ export class Renderer {
     this.screenTransform();
     if (world.magnetism) this.drawPoleLetters(world, alpha);
     this.drawWater(world.fluid, view);
+    if (world.gravitation) {
+      for (const b of world.bodies) if (isHole(b) && visible(b)) this.drawHole(b, b.awake ? alpha : 1, now, selection && selection.body === b);
+      this.screenTransform();
+    }
     if (beams) this.drawBeams(beams);
+    if (state.launch) this.drawLaunch(world, time);
     this.updateFire(world, performance.now());
     if (this.flames.length) this.drawFire(world);
     for (const j of world.joints) this.drawJoint(j, alpha, selection && selection.joint === j, time);

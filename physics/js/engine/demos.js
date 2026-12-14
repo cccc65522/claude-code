@@ -1,7 +1,8 @@
 // Built-in demo scenes. Each one returns scene JSON plus a camera view {x, y, w} (centre and visible width, m).
 
 import { SceneBuilder } from './build.js';
-import { rng } from './math.js';
+import { rng, cosSin } from './math.js';
+import { planetGm, holeGm } from './gravity.js';
 
 const RAINBOW = ['#ef6461', '#f39c4a', '#f7c948', '#8fcf5f', '#4cb7a5', '#4f9de0', '#7c74e0', '#c86fd0'];
 
@@ -528,5 +529,81 @@ DEMOS.push({
     b.poly([[9.2, 2.6], [10.4, 2.6], [9.8, 3.7]], { m: 'glass', fixed: true });
     b.box(5.9, 1.2, 0.3, 2.4, S); // keeps the flying tower out of the light's portal
     return b.scene();
+  }
+});
+
+// Starting state for something on a circular orbit of radius r round a fixed body of pull gm at (cx, cy),
+// at angle a, going anticlockwise.
+function orbitAt(gm, cx, cy, r, a, hole = 0) {
+  const v = hole ? Math.sqrt(gm * r) / (r - hole) : Math.sqrt(gm / r), q = cosSin(a, {});
+  return { x: cx + q.c * r, y: cy + q.s * r, v: [Math.round(-q.s * v * 1e4) / 1e4, Math.round(q.c * v * 1e4) / 1e4] };
+}
+
+// Water in rings round (cx, cy) from radius r0 to r1, every drop on a circular orbit of a body of pull gm (or
+// moving with velocity v when gm is 0).
+function waterRings(cx, cy, r0, r1, gm, v = [0, 0], hole = 0) {
+  const out = [], s = 0.13, r4 = x => Math.round(x * 1e4) / 1e4;
+  for (let r = r0, ring = 0; r <= r1 + 1e-9; r += s, ring++) {
+    const n = Math.floor(2 * Math.PI * r / s);
+    for (let k = 0; k < n; k++) {
+      const q = cosSin((k + ring * 0.5) / n * 2 * Math.PI, {});
+      const w = !gm ? 0 : hole ? Math.sqrt(gm * r) / (r - hole) : Math.sqrt(gm / r);
+      out.push(r4(cx + q.c * r), r4(cy + q.s * r), r4(v[0] - q.s * w), r4(v[1] + q.c * w));
+    }
+  }
+  return out;
+}
+
+DEMOS.push({
+  id: 'space',
+  name: '太空',
+  desc: '失重的太空里，一颗固定的太阳吸着一切：小行星带、带着海洋的蓝色星球、一颗拖着长尾巴的彗星都绕着它转（越靠里转得越快）。拖着星球甩一下试试，或者用「星球」工具再放一颗',
+  view: { x: 0, y: 0, w: 30, h: 19 },
+  build() {
+    const b = new SceneBuilder();
+    const sun = planetGm(1.6, 80);
+    b.planet(0, 0, 1.6, 80, { fixed: true, m: 'rubber', col: '#f6b13c' });
+    // a small rocky planet close in
+    const p1 = orbitAt(sun, 0, 0, 2.6, 2.4);
+    b.planet(p1.x, p1.y, 0.3, 4, { v: p1.v });
+    // an asteroid belt
+    for (let k = 0; k < 12; k++) {
+      const o = orbitAt(sun, 0, 0, 4.6 + ((k * 0.618) % 1 - 0.5) * 0.5, k / 12 * 2 * Math.PI + 0.3);
+      b.ball(o.x, o.y, Math.round((0.08 + ((k * 0.37) % 1) * 0.06) * 1e4) / 1e4, { m: 'stone', v: o.v, col: '#8d8478' });
+    }
+    // a blue planet with an ocean (the water goes round with it)
+    const p2 = orbitAt(sun, 0, 0, 8.6, 0.5);
+    b.planet(p2.x, p2.y, 0.5, 12, { v: p2.v, col: '#4f9de0' });
+    b.drops = waterRings(b.bodies[b.bodies.length - 1].x, b.bodies[b.bodies.length - 1].y, 0.59, 0.73, 0, p2.v);
+    // a comet on a long ellipse
+    b.ball(-12, 0, 0.14, { m: 'ice', v: [0, -3.28] });
+    return b.scene({ g: [0, 0] });
+  }
+});
+
+DEMOS.push({
+  id: 'blackhole',
+  name: '黑洞',
+  desc: '黑洞把周围的一切都往里吸：一圈水绕着它转，慢慢旋进去被吞掉；方块在外面的轨道上转；石球、铁板、橡胶块一个接一个掉进去，被拉长、吞掉。左边三束激光从它旁边经过：离得最近的那束掉了进去，中间那束绕着它转了一圈，最外面那束只是拐了个弯',
+  view: { x: -0.5, y: 0.5, w: 30, h: 17 },
+  build() {
+    const b = new SceneBuilder();
+    const r = 0.6, gm = holeGm(r);
+    b.hole(0, 0, r, { fixed: true });
+    // things on orbits further out
+    for (let k = 0; k < 6; k++) {
+      const o = orbitAt(gm, 0, 0, 5.6 + (k % 2) * 0.7, k / 6 * 2 * Math.PI + 0.4, r);
+      b.box(o.x, o.y, 0.32, 0.32, { m: k % 2 ? 'rubber' : 'stone', v: o.v, a: k * 0.5 }); // nothing the lasers could set alight
+    }
+    // things falling in: far out, and too slow sideways to stay on an orbit (the further out, the later)
+    const fall = (r, a) => { const q = cosSin(a, {}); return { x: q.c * r, y: q.s * r, v: [Math.round(-q.s * 0.4 * 1e4) / 1e4, Math.round(q.c * 0.4 * 1e4) / 1e4] }; };
+    const f1 = fall(6, 3.3), f2 = fall(9, 0.35), f3 = fall(12.5, -1.2);
+    b.ball(f1.x, f1.y, 0.3, { m: 'stone', v: f1.v });
+    b.box(f2.x, f2.y, 1.4, 0.2, { m: 'metal', v: f2.v, a: 0.6 });
+    b.box(f3.x, f3.y, 0.45, 0.45, { m: 'rubber', v: f3.v });
+    // red lasers passing it at different distances
+    for (const y of [1.05, 1.7, 2.7]) b.add({ shape: { t: 'box', w: 0.6, h: 0.26 }, x: -13.5, y, a: 0, m: 'metal', tag: 'laser', beam: 'red', fixed: true, col: '#3a3f4a' });
+    b.drops = waterRings(0, 0, 2.9, 3.18, gm, [0, 0], r);
+    return b.scene({ g: [0, 0] });
   }
 });

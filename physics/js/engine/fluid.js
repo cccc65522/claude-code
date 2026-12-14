@@ -25,6 +25,7 @@ const K_NEAR = 300; // near pressure
 const VISCOSITY = 0.08; // XSPH velocity smoothing
 const FRICTION = 0.08; // tangential slip against bodies
 const MAX_SPEED = 15;
+const LOCAL_G = { x: 0, y: 0 };
 
 // Rest density of the kernel Σ(1 − r/h)² for particles on a square grid at the rest spacing.
 function restDensity() {
@@ -184,6 +185,7 @@ export class Fluid {
   substep(hs, dt) {
     const { x, y, vx, vy, px, py, rho, rhoN, dx, dy } = this;
     const n = this.n, g = this.world.gravity;
+    if (this.world.gravitation) this.world.gravitation.pullWater(this, hs, dt);
     for (let i = 0; i < n; i++) {
       vx[i] += hs * g.x;
       vy[i] += hs * g.y;
@@ -365,10 +367,18 @@ export class Fluid {
   // Still water presses on a resting body all the time; it only matters when it can move the body: when the
   // buoyancy is more than its weight (rising water lifts it) or the water pushes it sideways hard enough.
   wakeSleepers() {
-    const g = this.world.gravity, gl = Math.sqrt(g.x * g.x + g.y * g.y);
+    const grav = this.world.gravitation, src = grav && this.sleepers.length ? grav.sources() : null;
     for (const b of this.sleepers) {
       b.waterHit = false;
       if (b.awake) continue;
+      // the gravity where the body is: the world's, plus planets and black holes nearby
+      let g = this.world.gravity;
+      if (src && src.length) {
+        grav.pullAt(b.cx, b.cy, LOCAL_G, b, src);
+        LOCAL_G.x += g.x; LOCAL_G.y += g.y;
+        g = LOCAL_G;
+      }
+      const gl = Math.sqrt(g.x * g.x + g.y * g.y);
       const weight = b.mass * gl * Math.abs(b.gravityScale);
       let up, side;
       if (gl > 0) {

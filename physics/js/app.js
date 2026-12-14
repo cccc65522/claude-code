@@ -1,6 +1,6 @@
 // 造物 — the app: one world, a camera, tools, playback with a fixed time step, undo, rewind, levels.
 
-import { buildWorld, saveScene, addBody, addJointBetween, setMaterial, shapesFor } from './engine/scene.js';
+import { buildWorld, saveScene, addBody, addJointBetween, setMaterial, shapesFor, bodySpec } from './engine/scene.js';
 import { ropePieces } from './engine/build.js';
 import { MATERIALS, MATERIAL_KEYS, material } from './engine/materials.js';
 import { Recorder } from './engine/recorder.js';
@@ -9,6 +9,7 @@ import { traceLasers } from './engine/optics.js';
 import { Heat, HEAT, reacts, flammable } from './engine/heat.js';
 import { blast, BOMB } from './engine/blast.js';
 import { PORTAL, portalColor, surfaceNear } from './engine/portal.js';
+import { GRAVITY, planetGm, holeGm, isHole, radiusOf } from './engine/gravity.js';
 import { DEMOS, demo } from './engine/demos.js';
 import { allLevels, level as getLevel } from './engine/levels.js';
 import { LevelRun, levelScene, usage, placementProblem } from './engine/level-run.js';
@@ -27,8 +28,11 @@ const MAX_HISTORY = 60;
 const BLANK = { v: 1, g: [0, -10], bodies: [{ shape: { t: 'box', w: 80, h: 1 }, x: 0, y: -0.5, a: 0, m: 'stone', fixed: true }], joints: [] };
 const SHAPE_NAMES = { circle: '圆', box: '方块', poly: '多边形', line: '线条' };
 const JOINT_NAMES = { pin: '钉子', spring: '弹簧', rod: '连杆', weld: '粘合', rope: '绳子' };
-const LIMIT_NAMES = { shapes: '形状', pins: '钉子', motors: '马达', ropes: '绳子', springs: '弹簧', welds: '粘合', water: '水', portals: '传送门' };
-const TOOL_LIMIT = { pin: 'pins', motor: 'motors', rope: 'ropes', spring: 'springs', weld: 'welds', water: 'water', portal: 'portals' };
+const LIMIT_NAMES = { shapes: '形状', pins: '钉子', motors: '马达', ropes: '绳子', springs: '弹簧', welds: '粘合', water: '水', portals: '传送门', planets: '星球' };
+const TOOL_LIMIT = { pin: 'pins', motor: 'motors', rope: 'ropes', spring: 'springs', weld: 'welds', water: 'water', portal: 'portals', planet: 'planets' };
+// materials a planet can be made of (not glass, jelly, a balloon or TNT)
+const PLANET_MATS = ['stone', 'wood', 'rubber', 'ice', 'metal'];
+const PLANET_SIZE = { planet: [0.3, 5, 1], hole: [0.2, 1.5, 0.45] }; // smallest, largest, a tap
 const params = new URLSearchParams(location.search);
 const TOOL_KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '-', '='];
 // where new drops go around the pointer, in units of the drop spacing
@@ -372,6 +376,71 @@ class App {
     return b;
   }
 
+  // ---------- planets and black holes ----------
+
+  planetRadius(r) {
+    const [lo, hi] = PLANET_SIZE[this.planetKind === 'hole' ? 'hole' : 'planet'];
+    return Math.round(Math.max(lo, Math.min(hi, r)) * 100) / 100;
+  }
+
+  // Where a new planet (or black hole) of radius r would pull with 1 m/s².
+  planetReach(r) {
+    return Math.sqrt(this.planetKind === 'hole' ? holeGm(r) : planetGm(r));
+  }
+
+  // A planet or black hole (this.planetKind) at (x, y): fixed, unless 会动 is on in the bar above.
+  addPlanet(x, y, r = null) {
+    const limit = this.limitReached('planet');
+    if (limit) { toast(limit); this.invalidate(); return null; }
+    const hole = this.planetKind === 'hole', kind = hole ? 'hole' : 'planet';
+    r = r === null ? PLANET_SIZE[kind][2] : this.planetRadius(r);
+    const r4 = v => Math.round(v * 1e4) / 1e4;
+    const spec = { shape: { t: 'circle', r }, x: r4(x), y: r4(y), a: 0, m: 'stone', tag: kind, gm: hole ? holeGm(r) : planetGm(r) };
+    if (!this.planetFree || this.levelMode) spec.fixed = true;
+    this.beginEdit();
+    const b = addBody(this.world, spec);
+    if (this.levelMode) {
+      const problem = placementProblem(this.world, b, this.level);
+      if (problem) { this.removeBody(b); this.dropEdit(); toast(problem); return null; }
+    }
+    this.flash(b);
+    this.committed();
+    const zeroG = !this.world.gravity.x && !this.world.gravity.y;
+    if (hole && !this.holeTip) {
+      this.holeTip = true;
+      toast('黑洞：越过它边缘的东西、水都会被吞掉，从旁边飞过的激光会被弯过去', 3600);
+    } else if (!hole && !this.planetTip) {
+      this.planetTip = true;
+      toast(zeroG || this.levelMode ? '星球放好了：周围的东西和水都会被它吸过去' : '星球放好了：周围的东西都会被它吸过去。打开菜单里的「失重」，扔出去的东西就会绕着它转', 3800);
+    }
+    return b;
+  }
+
+  // Turn a planet into a black hole: it shrinks to a fraction of its size and swallows what comes near.
+  collapse(b) {
+    if (this.running) return;
+    const spec = bodySpec(b);
+    const r = Math.max(PLANET_SIZE.hole[0], Math.min(PLANET_SIZE.hole[1], Math.round(spec.shape.r * 0.4 * 100) / 100));
+    Object.assign(spec, { shape: { t: 'circle', r }, tag: 'hole', m: 'stone', gm: holeGm(r) });
+    this.beginEdit();
+    this.removeBody(b);
+    const h2 = addBody(this.world, spec);
+    this.committed();
+    this.select({ body: h2 });
+    this.renderer.addEffect({ kind: 'gulp', x: h2.x, y: h2.y, r: spec.shape.r * 2.5, life: 600 });
+    this.sound.gulp(2);
+  }
+
+  // Switch weightlessness on or off (the world's own gravity; planets pull either way).
+  setZeroG(on) {
+    if (this.levelMode) return;
+    if (on && this.settings.tilt) this.setTilt(false);
+    this.beginEdit();
+    if (on) this.world.setGravity(0, 0); else this.world.setGravity(0, -10);
+    this.committed();
+    toast(on ? '失重了：东西不再往下掉，只被星球吸着。扔出去的东西会绕着星球转' : '重力回来了', 2600);
+  }
+
   // A bar magnet from its south end (x0, y0) to its north end (x1, y1), or 1.2 m long pointing right.
   addMagnet(x0, y0, x1, y1) {
     const limit = this.limitReached('shape');
@@ -661,7 +730,8 @@ class App {
     // a magnet is always metal: its bar only offers 固定 (where the level allows it)
     const bar = $('#matbar');
     bar.classList.toggle('only-fixed', id === 'magnet');
-    bar.hidden = !(['draw', 'box', 'circle'].includes(id) || (id === 'magnet' && bar.querySelector('.fixed-toggle')));
+    bar.classList.toggle('planet-mode', id === 'planet');
+    bar.hidden = !(['draw', 'box', 'circle', 'planet'].includes(id) || (id === 'magnet' && bar.querySelector('.fixed-toggle')));
     this.invalidate();
   }
 
@@ -775,6 +845,20 @@ class App {
       }
       if (portals.waterMoved) { this.sound.warp(2); portals.waterMoved = 0; }
     }
+    const grav = this.world.gravitation;
+    if (grav && grav.events.length) {
+      for (const e of grav.events) {
+        const hole = { x: e.hole.cx, y: e.hole.cy };
+        if (e.kind === 'swallow') {
+          this.sound.gulp(e.body.extent * 2);
+          this.renderer.addEffect({ kind: 'swallow', body: e.body, hole, x: e.x, y: e.y, a: e.a, life: 420 });
+        } else {
+          this.sound.gulp(1, true);
+          this.renderer.addEffect({ kind: 'gulp', x: hole.x, y: hole.y, r: radiusOf(e.hole), life: 300 });
+        }
+      }
+      if (this.selection?.body && !this.selection.body.world) this.select(null);
+    }
   }
 
   frame(now) {
@@ -798,7 +882,8 @@ class App {
     if (this.input.active != null) this.tools[this.tool].tick?.(dt);
     const burning = this.world.heat ? this.world.bodies.reduce((n, b) => n + (b.burning ? 1 : 0), 0) : 0;
     if (burning && this.running) this.sound.crackle(burning, dt);
-    const animating = this.renderer.effects.length || this.renderer.flames.length || burning || this.levelMode || this.world.joints.some(j => j.enableMotor);
+    const animating = this.renderer.effects.length || this.renderer.flames.length || burning || this.levelMode || this.world.joints.some(j => j.enableMotor) ||
+      (this.world.gravitation && this.world.bodies.some(isHole));
     if (!this.needsRender && !animating) return;
     this.needsRender = false;
     const beams = this.world.bodies.some(b => b.tag === 'laser') ? traceLasers(this.world) : null;
@@ -809,6 +894,7 @@ class App {
       selection: this.selection,
       preview: this.preview,
       level: this.levelMode ? this.level : null,
+      launch: this.levelMode && this.levelPhase === 'edit',
       time: now / 1000
     });
   }
@@ -925,26 +1011,31 @@ class App {
     this.levelPhase = result;
     this.updateChrome();
     if (result === 'won') {
-      const used = usage(buildWorld(this.levelEditScene), this.level).shapes;
+      const u = usage(buildWorld(this.levelEditScene), this.level), used = u.shapes;
       const prev = this.progress[this.level.id];
       if (!prev || !prev.done || used < prev.shapes) this.progress[this.level.id] = { done: true, shapes: used };
       store.save('progress', this.progress);
       const g = this.level.goal;
       this.renderer.addEffect({ kind: 'win', x: g.x, y: g.y, life: 1200 });
       this.sound.chime();
-      setTimeout(() => this.showWin(used), 700);
+      setTimeout(() => this.showWin(u), 700);
     } else {
       toast('没成功……调整一下再试', 2000);
       this.lostTimer = setTimeout(() => { if (this.levelPhase === 'lost') this.levelStop(); }, 1300);
     }
   }
 
-  showWin(used) {
+  showWin(u) {
     const levels = allLevels();
     const i = levels.indexOf(this.level);
     const next = levels[i + 1];
+    // what the player used: shapes, and portals or planets where the level is about those
+    const parts = [];
+    if (u.shapes || !(u.portals || u.planets)) parts.push(`${u.shapes} 个形状`);
+    if (u.portals) parts.push(`${u.portals} 个传送门`);
+    if (u.planets) parts.push(`${u.planets} 颗星球`);
     const body = h('div', {},
-      h('p', {}, `用了 ${used} 个形状，${(this.levelRun?.steps * STEP || 0).toFixed(1)} 秒送进了终点。`),
+      h('p', {}, `用了 ${parts.join('、')}，${(this.levelRun?.steps * STEP || 0).toFixed(1)} 秒送进了终点。`),
       h('div', { class: 'dialog-actions' },
         h('button', { class: 'btn', onclick: () => { closeDialog(); this.levelStop(); } }, '再玩一次'),
         h('button', { class: 'btn', onclick: () => { closeDialog(); this.openLevels(); } }, '选关'),
@@ -1015,6 +1106,18 @@ class App {
       fixed.addEventListener('click', () => { this.fixedNew = !this.fixedNew; this.updateMatbar(); });
       items.push(h('span', { class: 'sep' }), fixed);
     }
+    // the planet tool's bar: a planet or a black hole, and whether it moves
+    const kind = (k, label, sw) => {
+      const c = h('button', { class: 'chip kind', role: 'radio', 'data-kind': k, 'aria-checked': 'false' }, h('span', { class: 'swatch', style: `background:${sw}` }), label);
+      c.addEventListener('click', () => { this.planetKind = k; this.updateMatbar(); });
+      return c;
+    };
+    items.push(kind('planet', '星球', 'radial-gradient(circle at 35% 35%, #d8d2c6, #7d766b)'), kind('hole', '黑洞', 'radial-gradient(circle, #000 45%, #ffae42 60%, #6e28aa)'));
+    if (!this.levelMode) {
+      const free = h('button', { class: 'chip kind free-toggle', role: 'checkbox', 'aria-checked': 'false', title: '放出来的星球也会被别的星球吸着动' }, h('span', { class: 'swatch' }), '会动');
+      free.addEventListener('click', () => { this.planetFree = !this.planetFree; this.updateMatbar(); });
+      items.push(h('span', { class: 'sep kind' }), free);
+    }
     bar.replaceChildren(...items);
     this.updateMatbar();
   }
@@ -1023,6 +1126,9 @@ class App {
     for (const c of document.querySelectorAll('#matbar [data-mat]')) c.setAttribute('aria-checked', String(c.dataset.mat === this.material && !this.fixedNew));
     const f = $('#matbar .fixed-toggle');
     if (f) f.setAttribute('aria-checked', String(this.fixedNew));
+    for (const c of document.querySelectorAll('#matbar [data-kind]')) c.setAttribute('aria-checked', String(c.dataset.kind === (this.planetKind || 'planet')));
+    const free = $('#matbar .free-toggle');
+    if (free) free.setAttribute('aria-checked', String(!!this.planetFree));
   }
 
   updateChrome() {
@@ -1064,14 +1170,47 @@ class App {
       if (this.editable(s.body)) parts.push(h('div', { class: 'row actions' }, h('button', { class: 'btn small danger', 'data-icon': 'trash', onclick: () => this.deleteSelection() }, h('span', {}, '删除'))));
     } else if (s.body) {
       const b = s.body, sp = b.shapeSpec;
-      const portal = b.tag === 'portal';
-      const name = b.tag === 'link' ? '绳子的一节' : b.tag === 'ball' ? '小球' : b.tag === 'laser' ? '激光器' : b.tag === 'magnet' ? '磁铁' : portal ? '传送门' : SHAPE_NAMES[sp.t];
+      const portal = b.tag === 'portal', planet = b.tag === 'planet', hole = b.tag === 'hole';
+      const name = b.tag === 'link' ? '绳子的一节' : b.tag === 'ball' ? '小球' : b.tag === 'laser' ? '激光器' : b.tag === 'magnet' ? '磁铁' : portal ? '传送门' : planet ? '星球' : hole ? '黑洞' : SHAPE_NAMES[sp.t];
       const size = sp.t === 'circle' ? `半径 ${sp.r.toFixed(2)} 米` : sp.t === 'box' ? `${sp.w.toFixed(2)} × ${sp.h.toFixed(2)} 米` : `${b.fixtures.length} 块凸多边形`;
       parts.push(h('h3', {}, name, close));
       if (portal) {
         const linked = this.world.bodies.filter(o => o.tag === 'portal' && o.pid === b.pid).length >= 2;
         parts.push(h('div', { class: 'sub' }, h('span', { class: 'pair-dot', style: `background:${portalColor(b.pid)}` }), linked ? ` 第 ${b.pid} 对 · 开口 ${sp.w.toFixed(2)} 米` : ` 还没连上：再放一个传送门和它配对`));
+      } else if (planet) {
+        const g = b.gm / (sp.r * sp.r);
+        parts.push(h('div', { class: 'sub' }, `${material(b.mat).name} · ${b.isStatic ? '固定' : `${b.mass.toFixed(1)} 千克`} · ${size} · 表面引力 ${g.toFixed(g < 10 ? 1 : 0)} 米/秒²`));
+      } else if (hole) {
+        parts.push(h('div', { class: 'sub' }, `${b.isStatic ? '固定' : `${b.mass.toFixed(1)} 千克`} · 视界半径 ${sp.r.toFixed(2)} 米。越过视界的东西和水都会被吞掉，从旁边飞过的光会被弯过去`));
       } else parts.push(h('div', { class: 'sub' }, b.isStatic ? `固定 · ${size}` : `${material(b.mat).name} · ${b.mass.toFixed(2)} 千克 · ${size}`));
+      if (this.editable(b) && planet) {
+        const strength = (g, label) => h('button', { class: 'chip', role: 'radio', 'aria-checked': String(Math.abs(b.gm - planetGm(sp.r, g)) < 1e-3), onclick: () => {
+          this.beginEdit();
+          b.gm = planetGm(sp.r, g);
+          if (this.world.gravitation) this.world.gravitation.dirty = true;
+          this.committed();
+        } }, label);
+        const [g1, g2, g3] = GRAVITY.levels;
+        parts.push(h('div', { class: 'mats' }, strength(g1, '引力轻'), strength(g2, '中'), strength(g3, '重'),
+          this.levelMode ? null : h('button', { class: 'chip', onclick: () => this.collapse(b) }, h('span', { class: 'swatch', style: 'background:radial-gradient(circle, #000 45%, #ffae42 60%, #6e28aa)' }), '坍缩成黑洞')));
+      }
+      if (this.editable(b) && hole) {
+        const size = (r, label) => h('button', { class: 'chip', role: 'radio', 'aria-checked': String(Math.abs(sp.r - r) < 1e-6), onclick: () => {
+          if (this.running) return;
+          this.beginEdit();
+          const spec = { t: 'circle', r };
+          for (const f of b.fixtures) this.world.removeProxy(f);
+          b.fixtures.length = 0;
+          b.shapeSpec = spec;
+          for (const s of shapesFor(spec)) b.addFixture(s, { density: material(b.mat).density, sensor: true });
+          b.resetMass();
+          b.gm = holeGm(r);
+          if (this.world.gravitation) this.world.gravitation.dirty = true;
+          this.world.wake(b);
+          this.committed();
+        } }, label);
+        parts.push(h('div', { class: 'mats' }, size(0.3, '小'), size(0.45, '中'), size(0.8, '大')));
+      }
       if (this.editable(b) && portal) {
         const width = (w, label) => h('button', { class: 'chip', role: 'radio', 'aria-checked': String(Math.abs(sp.w - w) < 1e-6), onclick: () => {
           if (this.running) return;
@@ -1119,7 +1258,7 @@ class App {
       }
       if (this.editable(b)) {
         // a rigid body can't turn into jelly in place (jelly is made of particles)
-        const mats = b.tag === 'laser' || b.tag === 'magnet' || portal ? null : h('div', { class: 'mats' }, ...MATERIAL_KEYS.filter(k => !MATERIALS[k].soft).map(k => {
+        const mats = b.tag === 'laser' || b.tag === 'magnet' || portal || hole ? null : h('div', { class: 'mats' }, ...MATERIAL_KEYS.filter(k => planet ? PLANET_MATS.includes(k) : !MATERIALS[k].soft).map(k => {
           const c = h('button', { class: 'chip', role: 'radio', 'aria-checked': String(b.mat === k), onclick: () => {
             this.beginEdit();
             setMaterial(this.world, b, k);
@@ -1147,8 +1286,8 @@ class App {
           this.committed();
         };
         parts.push(h('div', { class: 'row actions' },
-          h('button', { class: 'btn small', 'data-icon': 'rotl', title: '逆时针转 15°（Q）', onclick: rot(1) }, h('span', {}, '转')),
-          h('button', { class: 'btn small', 'data-icon': 'rotr', title: '顺时针转 15°（E）', onclick: rot(-1) }, h('span', {}, '转')),
+          hole ? null : h('button', { class: 'btn small', 'data-icon': 'rotl', title: '逆时针转 15°（Q）', onclick: rot(1) }, h('span', {}, '转')),
+          hole ? null : h('button', { class: 'btn small', 'data-icon': 'rotr', title: '顺时针转 15°（E）', onclick: rot(-1) }, h('span', {}, '转')),
           this.levelMode || portal ? null : h('button', { class: 'btn small', 'data-icon': 'copy', onclick: () => this.duplicate(b) }, h('span', {}, '复制')),
           h('button', { class: 'btn small danger', 'data-icon': 'trash', onclick: () => this.deleteSelection() }, h('span', {}, '删除'))));
       }
@@ -1282,6 +1421,7 @@ class App {
         { label: '清空画布', icon: 'trash', action: () => this.clearAll() },
         '-');
       if (phone) items.push({ label: '慢动作', toggle: this.slow, action: v => { this.slow = v; this.updateChrome(); } });
+      items.push({ label: '失重（太空）', toggle: !this.world.gravity.x && !this.world.gravity.y, action: v => this.setZeroG(v) });
       if (typeof DeviceOrientationEvent !== 'undefined' && ('ontouchstart' in window)) {
         items.push({ label: '重力跟着手机倾斜', toggle: this.settings.tilt, action: v => this.setTilt(v) });
       }
