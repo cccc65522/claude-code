@@ -59,9 +59,11 @@ jobs:
       - run: npm ci
       - name: Unit tests and build
         run: ${{ matrix.check }}
+      # --with-deps runs apt-get, which fails now and then when a package mirror the runner image
+      # lists answers 403: retry before giving up.
       - name: Install Chromium for Playwright
         if: matrix.e2e
-        run: npx playwright install --with-deps chromium
+        run: for i in 1 2 3; do npx playwright install --with-deps chromium && exit 0; sleep 20; done; exit 1
       - name: End-to-end tests
         if: matrix.e2e
         run: npm run test:e2e -- --trace off
@@ -85,10 +87,17 @@ jobs:
         working-directory: smoke
         run: |
           npm ci
-          npx playwright install --with-deps webkit
+          for i in 1 2 3; do npx playwright install --with-deps webkit && break; [ $i = 3 ] && exit 1; sleep 20; done
       - name: Smoke test in WebKit
         working-directory: smoke
         run: npx playwright test
+      - name: Keep the failure screenshots
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: safari-smoke-failures
+          path: smoke/test-results/
+          retention-days: 14
 
   # After every app's tests pass on the default branch, publish the site to gh-pages
   # (GitHub Pages serves that branch). scripts/build-site.sh decides what goes where.
@@ -150,5 +159,12 @@ jobs:
         working-directory: smoke
         run: |
           npm ci
-          npx playwright install --with-deps webkit
+          for i in 1 2 3; do npx playwright install --with-deps webkit && break; [ $i = 3 ] && exit 1; sleep 20; done
           SMOKE_URL="https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/" npx playwright test
+      - name: Keep the failure screenshots
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: live-smoke-failures
+          path: smoke/test-results/
+          retention-days: 14
