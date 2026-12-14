@@ -1,9 +1,9 @@
 // Circuit analysis: truth tables, combinational feedback loops, statistics.
-import { compile, findCircuit, type Netlist } from './compile.ts';
-import { chipInterface, isGate, pinLabel, STATEFUL_KINDS } from './parts.ts';
+import { compile, findCircuit, isFatal, type Netlist } from './compile.ts';
+import { chipInterface, interfaceWidth, isGate, pinLabel, STATEFUL_KINDS } from './parts.ts';
 import { minimize, minimizePOS, type Implicant } from './qm.ts';
 import { Simulator } from './sim.ts';
-import type { Project } from './types.ts';
+import type { Part, Project } from './types.ts';
 import { VAL_NAME, type Val } from './values.ts';
 
 export const MAX_TABLE_INPUTS = 10;
@@ -88,14 +88,59 @@ export function combinationalLoops(nl: Netlist): string[][] {
   return loops;
 }
 
+/** One column of a table: a one-bit pin, or one bit of a bus pin (number input/display). */
+interface BitColumn {
+  id: string;
+  label: string;
+  part: Part;
+  /** Bit of the bus, or -1 for a one-bit pin. */
+  bit: number;
+}
+
+/** Expand interface pins into one column per bit; a bus is listed most significant bit first. */
+function bitColumns(parts: readonly Part[], prefix: string): BitColumn[] {
+  const out: BitColumn[] = [];
+  parts.forEach((p, i) => {
+    const w = interfaceWidth(p);
+    const label = pinLabel(p, i, prefix);
+    if (w === 1) out.push({ id: p.id, label, part: p, bit: -1 });
+    else for (let b = w - 1; b >= 0; b--) out.push({ id: `${p.id}#${b}`, label: `${label}${b}`, part: p, bit: b });
+  });
+  return out;
+}
+
+/** Drive the input columns with the bits of `r` (first column = most significant bit). */
+function applyInputs(sim: Simulator, cols: readonly BitColumn[], r: number): void {
+  const words = new Map<string, number>();
+  cols.forEach((c, k) => {
+    const v = (r >> (cols.length - 1 - k)) & 1;
+    if (c.bit < 0) sim.setInput(c.part.id, v);
+    else words.set(c.part.id, (words.get(c.part.id) ?? 0) | (v << c.bit));
+  });
+  for (const [id, v] of words) sim.setInput(id, v);
+}
+
+/** Read the output columns: one-bit pins directly, bus pins bit by bit. */
+function readOutputs(sim: Simulator, cols: readonly BitColumn[]): Val[] {
+  const buses = new Map<string, Val[]>();
+  return cols.map((c) => {
+    if (c.bit < 0) return sim.pinValue(c.part.id, 'i');
+    let bits = buses.get(c.part.id);
+    if (!bits) buses.set(c.part.id, (bits = sim.busValue(c.part.id, 'i', interfaceWidth(c.part))));
+    return bits[c.bit];
+  });
+}
+
 export function truthTable(project: Project, circuitId: string, maxInputs = MAX_TABLE_INPUTS): TableResult {
   const circuit = findCircuit(project, circuitId);
   if (!circuit) return { ok: false, error: '找不到电路' };
-  const { inputs, outputs } = chipInterface(circuit);
-  if (outputs.length === 0) return { ok: false, error: '电路里没有“输出引脚”，无法生成真值表。' };
-  if (inputs.length > maxInputs) return { ok: false, error: `输入引脚有 ${inputs.length} 个，最多支持 ${maxInputs} 个。` };
+  const iface = chipInterface(circuit);
+  const inputs = bitColumns(iface.inputs, 'I');
+  const outputs = bitColumns(iface.outputs, 'O');
+  if (outputs.length === 0) return { ok: false, error: '电路里没有“输出引脚”或“数值显示”，无法生成真值表。' };
+  if (inputs.length > maxInputs) return { ok: false, error: `输入一共有 ${inputs.length} 位，最多支持 ${maxInputs} 位。` };
   const nl = compile(project, circuitId);
-  if (nl.errors.some((e) => e.kind !== 'dangling-wire')) return { ok: false, error: nl.errors[0].message };
+  if (nl.errors.some(isFatal)) return { ok: false, error: nl.errors.find(isFatal)!.message };
   const notes: string[] = [];
   const loops = combinationalLoops(nl);
   const stateful = nl.comps.filter((c) => STATEFUL_KINDS.has(c.kind) && c.kind !== 'button');
@@ -106,15 +151,14 @@ export function truthTable(project: Project, circuitId: string, maxInputs = MAX_
 
   const sim = new Simulator(nl);
   const rows: Val[][] = [];
-  const inPaths = inputs.map((p) => p.id);
   const n = inputs.length;
   let oscillated = false;
   for (let r = 0; r < 1 << n; r++) {
     sim.reset();
-    inPaths.forEach((path, k) => sim.setInput(path, ((r >> (n - 1 - k)) & 1) as 0 | 1));
+    applyInputs(sim, inputs, r);
     const res = sim.settle();
     if (!res.stable) oscillated = true;
-    rows.push(outputs.map((o) => sim.pinValue(o.id, 'i')));
+    rows.push(readOutputs(sim, outputs));
   }
   if (oscillated) notes.push('某些输入组合下电路振荡，无法稳定。');
 
@@ -140,8 +184,8 @@ export function truthTable(project: Project, circuitId: string, maxInputs = MAX_
   return {
     ok: true,
     table: {
-      inputs: inputs.map((p, i) => ({ id: p.id, label: pinLabel(p, i, 'I') })),
-      outputs: outputs.map((p, i) => ({ id: p.id, label: pinLabel(p, i, 'O') })),
+      inputs: inputs.map((c) => ({ id: c.id, label: c.label })),
+      outputs: outputs.map((c) => ({ id: c.id, label: c.label })),
       rows,
       sequential: stateful.length > 0 || loops.length > 0,
       notes,
@@ -174,9 +218,26 @@ export interface CircuitStats {
 }
 
 /** Longest combinational path (in gates) from any source to any sink; loops are skipped. */
-export function logicDepth(nl: Netlist): number {
+export interface CriticalPath {
+  /** Gate delays along the longest combinational path. */
+  depth: number;
+  /** Components on the path, from where the signal starts to the last gate. */
+  comps: number[];
+  /** Nets the path runs along. */
+  nets: number[];
+}
+
+const delayOf = (kind: string) => (isGate(kind as never) || kind === 'tri' || kind === 'mux' || kind === 'rom' ? 1 : 0);
+
+/**
+ * Longest combinational path (in gate delays) from any source — an input, constant or
+ * the output of a flip-flop or memory — to any gate. Feedback loops are cut where found.
+ */
+export function criticalPath(nl: Netlist): CriticalPath {
   const n = nl.comps.length;
   const memo = new Int32Array(n).fill(-1);
+  const pred = new Int32Array(n).fill(-1);
+  const predNet = new Int32Array(n).fill(-1);
   const visiting = new Uint8Array(n);
   const depthOf = (i: number): number => {
     if (memo[i] >= 0) return memo[i];
@@ -184,19 +245,48 @@ export function logicDepth(nl: Netlist): number {
     visiting[i] = 1;
     const c = nl.comps[i];
     let best = 0;
-    if (!STATEFUL_KINDS.has(c.kind) && c.kind !== 'in' && c.kind !== 'const') {
-      for (const net of c.ins) for (const slot of nl.drivers[net]) {
-        const d = slotOwner(nl, slot);
-        if (d >= 0) best = Math.max(best, depthOf(d));
-      }
+    if (!STATEFUL_KINDS.has(c.kind) && c.kind !== 'in' && c.kind !== 'const' && c.kind !== 'bin') {
+      for (const net of c.ins)
+        for (const slot of nl.drivers[net]) {
+          const d = slotOwner(nl, slot);
+          if (d < 0) continue;
+          const dd = depthOf(d);
+          // Keep the deepest driver (the first one on ties).
+          if (pred[i] < 0 || dd > best) {
+            best = dd;
+            pred[i] = d;
+            predNet[i] = net;
+          }
+        }
     }
     visiting[i] = 0;
-    memo[i] = best + (isGate(c.kind) || c.kind === 'tri' || c.kind === 'mux' ? 1 : 0);
+    memo[i] = best + delayOf(c.kind);
     return memo[i];
   };
+  let end = -1;
   let max = 0;
-  for (let i = 0; i < n; i++) max = Math.max(max, depthOf(i));
-  return max;
+  for (let i = 0; i < n; i++) {
+    const d = depthOf(i);
+    if (d > max) {
+      max = d;
+      end = i;
+    }
+  }
+  const comps: number[] = [];
+  const nets: number[] = [];
+  const seen = new Set<number>();
+  for (let i = end; i >= 0 && !seen.has(i); i = pred[i]) {
+    seen.add(i);
+    comps.unshift(i);
+    if (predNet[i] >= 0) nets.unshift(predNet[i]);
+  }
+  if (end >= 0) nets.push(...nl.comps[end].outs);
+  return { depth: max, comps, nets };
+}
+
+/** Longest combinational path from any source to any sink, in gates; loops are skipped. */
+export function logicDepth(nl: Netlist): number {
+  return criticalPath(nl).depth;
 }
 
 function slotOwner(nl: Netlist, slot: number): number {
@@ -259,7 +349,7 @@ export function stateTable(project: Project, circuitId: string): StateResult {
   const circuit = findCircuit(project, circuitId);
   if (!circuit) return { ok: false, error: '找不到电路' };
   const nl = compile(project, circuitId);
-  if (nl.errors.some((e) => e.kind !== 'dangling-wire')) return { ok: false, error: nl.errors[0].message };
+  if (nl.errors.some(isFatal)) return { ok: false, error: nl.errors.find(isFatal)!.message };
   // State bits: flip-flops of this circuit top to bottom, then those inside chips.
   const flops = nl.comps
     .map((c, i) => ({ c, i }))
@@ -272,9 +362,11 @@ export function stateTable(project: Project, circuitId: string): StateResult {
   const periods = new Set(clocks.map((c) => Math.max(1, Math.round(c.part.period ?? 1))));
   if (periods.size > 1) return { ok: false, error: '电路里有几个周期不同的时钟，无法确定“一个时钟周期”。' };
   const period = [...periods][0];
-  const { inputs, outputs } = chipInterface(circuit);
-  if (inputs.length > MAX_FSM_INPUTS) return { ok: false, error: `输入引脚有 ${inputs.length} 个，状态表最多支持 ${MAX_FSM_INPUTS} 个。` };
-  const outs = [...outputs, ...circuit.parts.filter((p) => p.kind === 'led')];
+  const iface = chipInterface(circuit);
+  const inputs = bitColumns(iface.inputs, 'I');
+  if (inputs.length > MAX_FSM_INPUTS) return { ok: false, error: `输入一共有 ${inputs.length} 位，状态表最多支持 ${MAX_FSM_INPUTS} 位。` };
+  const lamps = circuit.parts.filter((p) => p.kind === 'led');
+  const outs = bitColumns([...iface.outputs, ...lamps], 'O');
 
   const sim = new Simulator(nl);
   const nf = flops.length;
@@ -284,9 +376,9 @@ export function stateTable(project: Project, circuitId: string): StateResult {
     for (let input = 0; input < 1 << ni; input++) {
       sim.reset();
       flops.forEach(({ i }, k) => (sim.q[i] = (state >> (nf - 1 - k)) & 1));
-      inputs.forEach((p, k) => sim.setInput(p.id, ((input >> (ni - 1 - k)) & 1) as 0 | 1));
+      applyInputs(sim, inputs, input);
       sim.settle();
-      const out = outs.map((p) => sim.pinValue(p.id, 'i'));
+      const out = readOutputs(sim, outs);
       // One full clock cycle: the clock rises after `period` ticks and falls after another `period`.
       for (let t = 0; t < 2 * period; t++) sim.tick();
       let next = 0;
@@ -319,8 +411,8 @@ export function stateTable(project: Project, circuitId: string): StateResult {
     ok: true,
     table: {
       flops: flops.map(({ c }, k) => ({ id: c.path, label: flopLabel(c, k) })),
-      inputs: inputs.map((p, i) => ({ id: p.id, label: pinLabel(p, i, 'I') })),
-      outputs: outs.map((p, i) => ({ id: p.id, label: p.label?.trim() || (p.kind === 'led' ? `灯${i + 1}` : `O${i + 1}`) })),
+      inputs: inputs.map((c) => ({ id: c.id, label: c.label })),
+      outputs: outs.map((c) => (c.part.kind === 'led' && !c.part.label?.trim() ? { id: c.id, label: `灯${lamps.indexOf(c.part) + 1}` } : { id: c.id, label: c.label })),
       rows,
       reachable: [...reachable].sort((a, b) => a - b),
       moore,

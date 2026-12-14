@@ -3,7 +3,8 @@ import { test } from 'node:test';
 import { truthTable } from '../../src/engine/analyze.ts';
 import { compile, findCircuit } from '../../src/engine/compile.ts';
 import { EXAMPLES } from '../../src/engine/examples.ts';
-import { chipInterface } from '../../src/engine/parts.ts';
+import { chipInterface, partSpec } from '../../src/engine/parts.ts';
+import { emptyProject } from '../../src/engine/builder.ts';
 import { PackageError, packageParts } from '../../src/engine/package.ts';
 import { Simulator } from '../../src/engine/sim.ts';
 import type { Project } from '../../src/engine/types.ts';
@@ -101,4 +102,67 @@ test('nothing to package', () => {
   const p = example('half-adder');
   const switches = p.main.parts.filter((x) => x.kind === 'in').map((x) => x.id);
   assert.throws(() => packageParts(p, 'main', switches, { chipId: 'x', name: 'x', newId }), PackageError);
+});
+
+
+test('chips with bus pins: number inputs/displays inside become bus pins outside', () => {
+  const p = EXAMPLES.find((e) => e.id === 'bus-chip')!.build();
+  const nl = compile(p);
+  assert.deepEqual(nl.errors, []);
+  const inst = p.main.parts.find((x) => x.id === 'add1')!;
+  assert.deepEqual(
+    partSpec(inst, p).pins.map((s) => [s.label, s.width ?? 1]),
+    [['A', 4], ['B', 4], ['A+B', 5]]
+  );
+  const sim = new Simulator(nl);
+  const read = (id: string) => sim.busValue(id, 'i', 5).reduce<number>((s, v, i) => s + (v << i), 0);
+  sim.settle();
+  assert.equal(read('XY'), 13);
+  assert.equal(read('XZ'), 21);
+  sim.setInput('X', 15);
+  sim.settle();
+  assert.equal(read('XY'), 19);
+  // Live values inside an instance, through its path.
+  assert.equal(sim.busValue('add2/S', 'i', 5).reduce<number>((s, v, i) => s + (v << i), 0), 27);
+});
+
+test('truth tables list a bus bit by bit, most significant bit first', () => {
+  const p = EXAMPLES.find((e) => e.id === 'bus-chip')!.build();
+  // Two 4-bit inputs = 8 input bits = 256 rows; the 5-bit sum is listed bit by bit.
+  const res = truthTable(p, 'add4');
+  assert.ok(res.ok);
+  if (!res.ok) return;
+  assert.deepEqual(res.table.inputs.map((s) => s.label), ['A3', 'A2', 'A1', 'A0', 'B3', 'B2', 'B1', 'B0']);
+  assert.deepEqual(res.table.outputs.map((s) => s.label), ['A+B4', 'A+B3', 'A+B2', 'A+B1', 'A+B0']);
+  res.table.rows.forEach((row, r) => {
+    const sum = (r >> 4) + (r & 15);
+    assert.equal(row.map(String).join(''), sum.toString(2).padStart(5, '0'), `row ${r}`);
+  });
+});
+
+test('packaging across bus wires gives the chip bus pins of the same width', () => {
+  const p = emptyProject();
+  p.main = {
+    id: 'main',
+    name: 'm',
+    parts: [
+      { id: 'addr', kind: 'bin', x: 0, y: 0, rot: 0, dbits: 3, num: 5 },
+      { id: 'rom', kind: 'rom', x: 6, y: 0, rot: 0, abits: 3, dbits: 4, data: [1, 2, 3, 4, 5, 6, 7, 8], bus: true },
+      { id: 'out', kind: 'num', x: 16, y: 0, rot: 0, dbits: 4 }
+    ],
+    wires: [
+      { id: 'w1', a: { part: 'addr', pin: 'o' }, b: { part: 'rom', pin: 'a' } },
+      { id: 'w2', a: { part: 'rom', pin: 'd' }, b: { part: 'out', pin: 'i' } }
+    ]
+  };
+  const res = packageParts(p, 'main', ['rom'], { chipId: 'lut', name: '查表', newId });
+  const chip = res.project.chips.find((c) => c.id === 'lut')!;
+  const { inputs, outputs } = chipInterface(chip);
+  assert.deepEqual(inputs.map((x) => [x.kind, x.dbits]), [['bin', 3]]);
+  assert.deepEqual(outputs.map((x) => [x.kind, x.dbits]), [['num', 4]]);
+  const nl = compile(res.project);
+  assert.deepEqual(nl.errors, []);
+  const sim = new Simulator(nl);
+  sim.settle();
+  assert.equal(sim.busValue('out', 'i', 4).reduce<number>((s, v, i) => s + (v << i), 0), 6);
 });

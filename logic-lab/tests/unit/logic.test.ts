@@ -237,3 +237,19 @@ test('truth table designer: name checks', () => {
   assert.match(checkNames(['A'], ['A'])!, /重复/);
   assert.match(checkNames([], ['Y'])!, /至少/);
 });
+
+import { criticalPath } from '../../src/engine/analyze.ts';
+import { fullAdderChip } from '../../src/engine/examples.ts';
+
+test('critical path of a full adder runs input → XOR → AND → OR (3 gates)', () => {
+  const p = emptyProject();
+  p.chips = [fullAdderChip()];
+  const nl = compile(p, 'fa');
+  const cp = criticalPath(nl);
+  assert.equal(cp.depth, 3);
+  assert.deepEqual(cp.comps.map((i) => nl.comps[i].kind), ['in', 'xor', 'and', 'or']);
+  assert.equal(cp.nets.length, 4, 'three hops plus the output');
+  // Consecutive components are joined by the listed nets.
+  cp.comps.slice(1).forEach((ci, k) => assert.ok(nl.comps[ci].ins.includes(cp.nets[k])));
+  assert.equal(criticalPath(compile(emptyProject())).depth, 0);
+});
