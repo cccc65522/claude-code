@@ -1166,7 +1166,7 @@ function moreMenu(anchor) {
     { label: '历史对局', action: historyDialog },
     '-',
     { label: '复制棋谱', action: copyRecord },
-    { label: '复制分享链接', action: copyShareLink },
+    { label: matchMedia('(pointer: coarse)').matches && navigator.share ? '分享链接' : '复制分享链接', action: copyShareLink },
     { label: '复制局面（FEN）', action: () => copyText(app.game.pos.toFen(), '已复制局面') },
     { label: '保存局面图片', action: savePicture },
     { label: '摆棋…', action: startEdit },
@@ -1233,8 +1233,17 @@ async function savePicture() {
   toast('已保存局面图片');
 }
 
-function copyShareLink() {
+async function copyShareLink() {
   const url = `${location.origin}${location.pathname}${shareHash(app.game)}`;
+  // Phones: the share sheet sends it straight to a chat; elsewhere copy it.
+  if (matchMedia('(pointer: coarse)').matches && navigator.share) {
+    try {
+      await navigator.share({ title: '象棋对局', text: app.opening || '象棋对局', url });
+      return;
+    } catch (e) {
+      if (e.name === 'AbortError') return;
+    }
+  }
   copyText(url, app.game.records.length ? '已复制链接，对方打开就能复盘这盘棋' : '已复制链接');
 }
 

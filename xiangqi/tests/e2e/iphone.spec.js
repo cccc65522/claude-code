@@ -55,3 +55,24 @@ test('a lesson with taps fits the phone', async ({ page }) => {
   await expect(page.locator('.modal')).toContainText('用了 2 步');
   expectNoProblems(problems);
 });
+
+test('on a phone the share link and the picture go to the share sheet', async ({ page }) => {
+  const problems = trackErrors(page);
+  await page.addInitScript(() => {
+    window.__shared = [];
+    navigator.share = async data => { window.__shared.push({ url: data.url, files: (data.files || []).map(f => f.name) }); };
+    navigator.canShare = () => true;
+  });
+  await open(page);
+  await start(page, { mode: 'pvp' });
+  await clickMove(page, 'h2', 'e2', { touch: true });
+  await page.locator('[data-cmd=menu]').tap();
+  await page.getByRole('menuitem', { name: '分享链接' }).tap();
+  await page.locator('[data-cmd=menu]').tap();
+  await page.getByRole('menuitem', { name: '保存局面图片' }).tap();
+  await page.waitForFunction(() => window.__shared.length === 2);
+  const shared = await page.evaluate(() => window.__shared);
+  expect(shared[0].url).toMatch(/#m=h2e2$/);
+  expect(shared[1].files[0]).toMatch(/^xiangqi-.*\.png$/);
+  expectNoProblems(problems);
+});
