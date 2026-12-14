@@ -65,6 +65,7 @@ export class EditView {
           onclick: e => { app.noteLen = n; for (const b of e.target.parentElement.children) b.setAttribute('aria-pressed', String(b === e.target)); }
         }, label))),
         h('button.chip.hum-btn', { title: '对着麦克风唱或哼一段，自动变成音符', onclick: () => app.hum.open(track, pattern) }, '哼唱'),
+        h('button.chip.compose-btn', { title: '按这条音轨的旋律自动配和弦、鼓、贝斯和伴奏', onclick: () => app.compose.open() }, '编曲'),
         h('select', {
           'aria-label': '画笔', title: '点一下放一个音，还是一整个和弦（按当前调的音阶搭建）',
           onchange: e => { app.brush = e.target.value; }

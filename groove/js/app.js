@@ -19,6 +19,7 @@ import { renderSong, bufferToWav } from './audio/render.js';
 import { songToMidi, importMidi } from './core/midi.js';
 import { encodeShare, decodeShare, shareToken } from './core/share.js';
 import { Hum } from './ui/hum.js';
+import { Compose } from './ui/compose.js';
 import { stepDuration } from './core/schedule.js';
 
 const STORE = 'groove-song-v1';
@@ -51,6 +52,7 @@ class App {
     };
     this.keys = new Keyboard(this);
     this.hum = new Hum(this);
+    this.compose = new Compose(this);
     this.bindChrome();
     this.renderAll();
     this.frame = this.frame.bind(this);
@@ -504,6 +506,7 @@ class App {
       else if (act === 'open-file') $('#file-input').click();
       else if (act === 'export-midi') this.exportMidi();
       else if (act === 'share') this.share();
+      else if (act === 'compose') this.compose.open();
       else if (act === 'open-midi') $('#midi-input').click();
       else if (act === 'midi') this.keys.connectMidi();
       else if (act === 'help') $('#help').showModal();
