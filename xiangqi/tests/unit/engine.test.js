@@ -206,7 +206,20 @@ test('opening book lines are all legal and give choices at the root', () => {
   const rnd = seeded(9);
   const picks = new Set(Array.from({ length: 50 }, () => toChinese(new Position(), pickBookMove(new Position(), rnd).mv)));
   assert.ok(picks.size >= 3, 'weighted random choice varies');
-  assert.equal(LINES.length, 13);
+  assert.equal(LINES.length, 28);
+  // Each line added later (index 13 on) is recognised by its own name at its last move.
+  // (Two of the first lines end in positions another line reaches too, so they're left out.)
+  for (const [name, line] of LINES.slice(13)) {
+    const p = new Position();
+    let last = '';
+    for (const t of line.split(' ')) {
+      const mv = fromChinese(p, t);
+      const e = bookMoves(p).find(x => x.mv === mv);
+      if (e) last = e.name;
+      p.makeMove(mv);
+    }
+    assert.equal(last, name);
+  }
 });
 
 test('the search finds proven mates in every puzzle, with the right length', () => {
@@ -220,6 +233,43 @@ test('the search finds proven mates in every puzzle, with the right length', () 
     const g = new Game(pz.fen);
     for (const m of r.pv) g.play(m);
     assert.equal(g.result?.winner, RED, `${pz.name}: PV ends in mate`);
+  }
+});
+
+test('a mate found early does not hide a shorter one, and the reported line mates', () => {
+  // The engine used to report mate in 4 here: a mate score stored by a shallow search was
+  // trusted at any depth, so the quiet key move of the mate in 3 was never looked at again.
+  for (const fen of [
+    '3a1a3/4k4/R8/8P/9/9/4N4/9/5K3/9 w - - 0 1',
+    '9/2Ck5/b4P3/9/6b2/5R3/9/9/5K3/9 w - - 0 1',
+    '9/3k5/2r4R1/9/8P/9/9/9/5K3/1C7 w - - 0 1'
+  ]) {
+    assert.equal(mateLength(new Position(fen), 5), 5, 'proven mate in 3');
+    const r = findBestMove(new Position(fen), { timeMs: 1500 });
+    assert.equal(MATE - r.score, 5, fen);
+    const g = new Game(fen);
+    for (const m of r.pv) g.play(m);
+    assert.equal(g.result?.winner, RED, `the line mates: ${fen}`);
+  }
+});
+
+test('generated puzzles have exactly one winning first move', () => {
+  for (const pz of PUZZLES.filter(p => Number(p.id.slice(1)) >= 10)) {
+    const pos = new Position(pz.fen);
+    const plies = 2 * pz.moves - 1;
+    const winning = pos.legalMoves().filter(mv => {
+      pos.makeMove(mv);
+      let ok = true;
+      for (const r of pos.legalMoves()) {
+        pos.makeMove(r);
+        if (!forcedWin(pos, plies - 2)) ok = false;
+        pos.undoMove();
+        if (!ok) break;
+      }
+      pos.undoMove();
+      return ok;
+    });
+    assert.equal(winning.length, 1, `${pz.name}: one key move`);
   }
 });
 
